@@ -668,6 +668,26 @@ All `@Roles(STORES_QUALITY)`, company from the token, quantities only (never `un
 outstanding qty (the UI caps it). 4. A post may allocate less than received; the remainder is never stocked (UI warns).
 5. OpenAPI documents `GrnLineInputDto.received_quantity` minimum 1 but the DTO validates `@IsPositive()`.
 
+**Stores stock reads (30 Nov 2026, no migration):** `src/modules/purchase-desk/stores-stock.*`. Tests: `test/flow.e2e-spec.ts`
+(BR-06 block "Stores quarantine (SQ0)" / "Stores inventory (SI0)" + the "Stores quarantine: Purchase supplier return" block before
+BR-08). For the Stores Quarantine + Inventory pills. **STORES_QUALITY only**, read-only, quantities only. `/stock/*` stays
+PURCHASE + MANAGEMENT (not opened to Stores).
+- `GET /stores/quarantine`: one row per posted GRN line and hold type (HELD = `held_quantity`, REJECTED = `rejected_quantity`, qty > 0)
+  + item (Item Master id via the bridge), GRN / PO line no., PO, supplier, job / SO no., posted-by (disposition audit row),
+  `status` IN_QUARANTINE / RETURNED_TO_SUPPLIER (returned >= held + rejected; the BR-06 supplier return sends the whole remainder),
+  `returned_at` (first SUPPLIER_RETURN journal row), derived `next_step` (HELD -> PURCHASE_DECIDES, REJECTED ->
+  SUPPLIER_RETURN_BY_PURCHASE, returned -> RETURNED) and `reason` = null. Filters `status`, `hold_type`, `search` (item code / name,
+  GRN, PO, supplier); `counts_by_status` (search only). `ledger_mismatches` (max 50): items whose QUARANTINE ledger balance differs
+  from held + rejected - returned on posted GRN lines (e.g. stock put into quarantine with no GRN).
+- `GET /stores/inventory/items` (APPROVED / ACTIVE Item Master rows for the picker; `ids=` resolves any status; `search`) and
+  `GET /stores/inventory/items/:id` (item + `fdn_allocatable`, ACTIVE reservations, every location balance of the company).
+
+**OPEN DECISIONS (Stores stock reads, flagged, not resolved):**
+1. No hold / reject reason is captured at GRN post (Stores desk decision 2), so `reason` is always null.
+2. Supplier return stays PURCHASE only (client-confirmed); there is no "accept held stock" path (QUARANTINE -> MAIN has no writer),
+   so a HELD line can only leave quarantine by a supplier return today.
+3. `returned_quantity` is pooled per GRN line (not split by HELD / REJECTED): both rows flip to RETURNED together.
+
 **Purchase MR inbox (19 Nov 2026, no migration):** `src/modules/purchase-desk/material-requests-desk.*`. Tests:
 `test/purchase-mr-inbox.e2e-spec.ts`. `GET /purchase/material-requests` (PURCHASE, MANAGEMENT; company from the token) for the
 "Requests" pill. Additive: `GET /material-requests` (raw rows) is unchanged; the detail panel uses `GET /jobs/:id/material-requests`.

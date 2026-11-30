@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import request from 'supertest';
 import {
@@ -627,6 +628,59 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect([po.grns[0].accepted_quantity, po.grns[0].rejected_quantity, po.grns[0].held_quantity].map(Number)).toEqual([8, 1, 1]);
       expect(Number(po.lines[0].outstanding_quantity)).toBe(0);
     });
+
+    it('Stores quarantine (SQ0): the held 1 + rejected 1 show IN_QUARANTINE with source GRN / PO and next step; Stores only', async () => {
+      const po = ok(await api('get', `/purchase-orders/${s.po}`, P()));
+      s.poNumber = po.po_number;
+      const page = ok(await api('get', `/stores/quarantine?search=${encodeURIComponent(po.po_number)}`, f.stores));
+      expect(page).toMatchObject({ total: 2, page: 1, page_size: 25, counts_by_status: { IN_QUARANTINE: 2, RETURNED_TO_SUPPLIER: 0 } });
+      const grn = ok(await api('get', `/stores/grns/${s.grn}`, f.stores));
+      const common = {
+        grn_line_id: s.grnLine, qty: '1', status: 'IN_QUARANTINE', reason: null, item_id: s.item, grn_id: s.grn,
+        grn_number: grn.grn_number, line_no: grn.lines[0].line_no, po_id: s.po, po_number: po.po_number,
+        supplier_name: po.supplier_name_snapshot, job_number: po.job_number, returned_at: null,
+        posted_by_name: grn.lines[0].posted_by_name,
+      };
+      const byType = Object.fromEntries(page.rows.map((r: any) => [r.hold_type, r]));
+      expect(byType.HELD).toMatchObject({ ...common, next_step: 'PURCHASE_DECIDES' });
+      expect(byType.REJECTED).toMatchObject({ ...common, next_step: 'SUPPLIER_RETURN_BY_PURCHASE' });
+      expect(byType.HELD.item_code).toBe(grn.lines[0].item_code);
+      expect(JSON.stringify(page)).not.toMatch(/unit_price|currency|value_pre_tax|landed/);
+      // the item's QUARANTINE ledger balance (2) equals its open GRN quarantine qty -> no mismatch reported
+      expect(page.ledger_mismatches.map((m: any) => m.item_id)).not.toContain(s.item);
+      expect(ok(await api('get', `/stores/quarantine?search=${encodeURIComponent(po.po_number)}&hold_type=HELD`, f.stores)).rows
+        .map((r: any) => r.hold_type)).toEqual(['HELD']);
+      const ret = ok(await api('get', `/stores/quarantine?search=${encodeURIComponent(po.po_number)}&status=RETURNED_TO_SUPPLIER`, f.stores));
+      expect(ret).toMatchObject({ total: 0, counts_by_status: { IN_QUARANTINE: 2 } });
+      for (const who of [P(), f.mgmt, f.sales, f.engineer, f.finance, f.admin]) fails(await api('get', '/stores/quarantine', who), 403);
+      fails(await api('get', '/stores/quarantine'), 401);
+      fails(await api('get', '/stores/quarantine?status=HELD', f.stores), 400);
+      fails(await api('get', '/stores/quarantine?company_id=x', f.stores), 400);
+      const foreignStores = await employeeIn(c, await otherCompany(c), 'PUR', 'STORES_QUALITY', 'SQ0');
+      expect(ok(await api('get', `/stores/quarantine?search=${encodeURIComponent(po.po_number)}`, foreignStores)).total).toBe(0);
+    });
+
+    it('Stores inventory (SI0): item picker + per-item availability (MAIN 8, QUARANTINE 2, allocatable 8); Stores only', async () => {
+      const code = (await c.query(`SELECT item_code FROM fdn_item_master WHERE id=$1`, [s.item])).rows[0].item_code;
+      const pick = ok(await api('get', `/stores/inventory/items?search=${encodeURIComponent(code)}`, f.stores));
+      expect(pick.rows).toEqual([expect.objectContaining({ id: s.item, item_code: code })]);
+      expect(Object.keys(pick.rows[0]).sort()).toEqual(['base_uom', 'id', 'item_code', 'standard_name', 'status']);
+      expect(ok(await api('get', `/stores/inventory/items?ids=${s.item}`, f.stores)).rows.map((r: any) => r.id)).toEqual([s.item]);
+      const d = ok(await api('get', `/stores/inventory/items/${s.item}`, f.stores));
+      expect(d).toMatchObject({ id: s.item, item_code: code, allocatable: '8', reserved: '0' });
+      const sum = (role: string) => d.balances.filter((b: any) => b.role === role).reduce((a: number, b: any) => a + Number(b.qty_on_hand), 0);
+      expect([sum('MAIN_STORE'), sum('QUARANTINE')]).toEqual([8, 2]);
+      expect(JSON.stringify(d)).not.toMatch(/price|cost|value/);
+      for (const who of [P(), f.mgmt, f.sales, f.engineer, f.finance, f.admin]) {
+        fails(await api('get', '/stores/inventory/items', who), 403);
+        fails(await api('get', `/stores/inventory/items/${s.item}`, who), 403);
+      }
+      fails(await api('get', `/stores/inventory/items/${randomUUID()}`, f.stores), 404);
+      fails(await api('get', '/stores/inventory/items/not-a-uuid', f.stores), 400);
+      fails(await api('get', '/stores/inventory/items?ids=nope', f.stores), 400);
+      // /stock/* is NOT opened to Stores
+      fails(await api('get', '/stock/items', f.stores), 403);
+    });
   });
 
   // ============================================================== BR-05 reservation
@@ -835,6 +889,24 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(h.test_run_id).toBe(t5);
       ok(await api('post', `/jobs/${s.job}/dispatch-release`, P(), { note: 'release' }));
       fails(await api('post', `/jobs/${s.job}/dispatch-release`, P(), {}), 400, /already dispatch-released/);
+    });
+  });
+
+  // ============================================================== Stores quarantine outcome (after BR-07: nothing later reads this item's quarantine)
+  describe('Stores quarantine: Purchase supplier return shows as the outcome', () => {
+    it('Stores cannot return; Purchase returns the line -> both rows RETURNED_TO_SUPPLIER with returned_at', async () => {
+      fails(await api('post', `/grn-lines/${s.grnLine}/supplier-return`, f.stores), 403);
+      ok(await api('post', `/grn-lines/${s.grnLine}/supplier-return`, P()));
+      const page = ok(await api('get', `/stores/quarantine?search=${encodeURIComponent(s.poNumber)}`, f.stores));
+      expect(page.counts_by_status).toEqual({ IN_QUARANTINE: 0, RETURNED_TO_SUPPLIER: 2 });
+      for (const r of page.rows) {
+        expect(r).toMatchObject({ grn_line_id: s.grnLine, status: 'RETURNED_TO_SUPPLIER', next_step: 'RETURNED' });
+        expect(r.returned_at).toBeTruthy();
+      }
+      expect(page.ledger_mismatches.map((m: any) => m.item_id)).not.toContain(s.item);
+      const d = ok(await api('get', `/stores/inventory/items/${s.item}`, f.stores));
+      const sum = (role: string) => d.balances.filter((b: any) => b.role === role).reduce((a: number, b: any) => a + Number(b.qty_on_hand), 0);
+      expect([sum('QUARANTINE'), sum('SUPPLIER_RETURN')]).toEqual([0, 2]);
     });
   });
 

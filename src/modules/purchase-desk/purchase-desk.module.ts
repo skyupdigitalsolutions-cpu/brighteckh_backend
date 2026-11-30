@@ -18,6 +18,8 @@ import { PurchaseOrdersDeskService } from './purchase-orders-desk.service';
 import { StockDeskController } from './stock-desk.controller';
 import { StockDeskService } from './stock-desk.service';
 import { ManagementPoController } from './management-po.controller';
+import { StoresStockController } from './stores-stock.controller';
+import { StoresStockService } from './stores-stock.service';
 import { Br06Module } from '../br06/br06.module';
 
 /** Read endpoints (+ the unit-detail edit) for the Purchase desktop UI, plus the Sales quote worklist Stores receiving reads and BR-11 Sales & Supply desk reads. See CLAUDE.md §4i. */
@@ -25,8 +27,8 @@ import { Br06Module } from '../br06/br06.module';
   imports: [Br06Module],
   controllers: [PurchaseDeskBr02Controller, PurchaseDeskBr04Controller, LookupsController, PurchaseOverviewController, SalesDeskController,
     StoresDeskController, SalesSupplyDeskController, MaterialRequestsDeskController, PurchaseOrdersDeskController, StockDeskController,
-    ManagementPoController],
+    ManagementPoController, StoresStockController],
   providers: [PurchaseDeskService, JobProgressService, PurchaseOverviewService, SalesQuotesService, StoresDeskService, SalesSupplyDeskService,
-    MaterialRequestsDeskService, PurchaseOrdersDeskService, StockDeskService],
+    MaterialRequestsDeskService, PurchaseOrdersDeskService, StockDeskService, StoresStockService],
 })
 export class PurchaseDeskModule {}
