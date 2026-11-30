@@ -16,6 +16,7 @@ import { CompanyConfigModule } from './modules/company-config/company-config.mod
 import { Br09Module } from './modules/br09/br09.module';
 import { Br10Module } from './modules/br10/br10.module';
 import { Br11Module } from './modules/br11/br11.module';
+import { Br12Module } from './modules/br12/br12.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
@@ -41,6 +42,7 @@ import { AdminSettingsModule } from './modules/admin-settings/admin-settings.mod
     Br09Module,
     Br10Module,
     Br11Module,
+    Br12Module,
     DashboardModule,
     UploadsModule,
     PurchaseDeskModule,

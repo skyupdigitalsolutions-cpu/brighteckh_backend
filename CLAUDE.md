@@ -64,6 +64,8 @@ was missing — built + live-tested. Build the API modules incrementally:
 8. **BR-10** (management MIS + RBAC) — DONE, migration 017, src/modules/br10. See §4g.
 9. **BR-11** (Sales & Supply / direct product sales) — DONE, migrations 018/019, src/modules/br11
    + BR-06 SALES_ORDER routes + BR-08 PRODUCT_SALES routes. See §4h.
+10. **BR-12** (customer returns / RMA for BR-11 product sales) — DONE, migrations 029/030, src/modules/br12
+   + BR-08 SALES_RETURN credit note / refund adapter + BR-11 replacement-outward adapter. See §4l.
 
 Each module: `*.module.ts`, `*.controller.ts`, `*.service.ts`, DTOs with
 `class-validator`. Services use `PgService.tx()` for writes, `PrismaService` for
@@ -220,7 +222,8 @@ with the client in the build session.
 2. ~~Unregistered (no-GSTIN) customers cannot be invoiced.~~ RESOLVED by migration 028: they get a non-GST CASH BILL (§4k).
 3. All quote line types use the default HSN 998732 @ 18%. MATERIAL lines (spare parts) may
    need a goods HSN/rate — add rows to `br08_gst_rate_config` once Finance confirms.
-4. Credit notes are full-value only; no partial credit note. Money reversed by a credit note
+4. Credit notes are full-value only for WARRANTY_FAILURE / INVOICE_CORRECTION. (029 adds the partial, line-based
+   SALES_RETURN credit note + customer refunds for BR-12 returns, §4l.) Money reversed by a full credit note
    sits as unallocated customer credit on the receipt — refund / adjustment process undefined.
 5. A job closed by full payment stays CLOSED if its invoice is later cancelled by an
    INVOICE_CORRECTION credit note; it can be re-invoiced, but there is no "reopen" status.
@@ -840,6 +843,80 @@ Client-confirmed (26 Nov 2026 answers). Tests: `test/flow.e2e-spec.ts` (BR-08 "c
    job. Product-sale warranty (BR-11 items) is still not modelled (BR-11 open decision 6), so no item-level term was added.
 3. The term is read when the check runs, not snapshotted at dispatch / invoice: changing an assembly's term moves open windows.
 4. Who owns warranty terms: built as SYSTEM_ADMIN (Admin Settings); the master owner (Purchase / BR-01) may be the right editor.
+
+## 4l. BR-12 customer returns / RMA (product sales) — migrations 029/030, src/modules/br12 (30 Nov 2026)
+
+Source: BR-12 Rev01 client review package (3 SOPs 12A/B/C, decision register 12A-01..12C-10 + D01..D11, adapter proposals;
+"CLIENT REVIEW / NOT APPROVED", all 30 recommendations accepted 24 Nov 2026). **The package's fresh-staging SQL is NOT applied**
+(it targets br08_invoice_drafts / accounting_posts / credit_note_drafts and its own counters / audit table, which do not exist
+here). 029 maps it to this schema (mapping table in the 029 header); 030 = Prisma relation fix (same pattern as 004/010/019).
+Tests: `test/br12.e2e-spec.ts` (23 tests: the full story + every SOP mandatory negative test).
+- **Ownership:** BR-12 owns requests, decisions, evidence and links only. Stock moves ONLY through `fdn_post_movement` /
+  `fdn_reserve` (BR-12 stores the request + the returned journal id = acknowledgement); credit notes and refunds are BR-08 rows;
+  replacement shipments are BR-11 rows. BR-12 never creates a BR-02 JIN / Job ID (a genuine repair is LINKED to a NEW job made
+  by the normal BR-02 inward, same customer, created after the return was received). Audit = `activity_audit_log`.
+- **All writes go through DB functions** (`br12_*`, `br11_*replacement*`, `br08_issue_sales_return_credit_note`); a
+  transaction-local `br12.ctx` guard refuses direct DML on every BR-12 / adapter table.
+- **12A:** Sales registers against an ORIGINAL BR-11 sales order (customer must equal the SO customer, same company, SO
+  VERIFIED / PART_DELIVERED / DELIVERED / CLOSED), multi-line, each line qty <= POD-delivered - already AUTHORISED on other RMAs.
+  The CONFIGURED `customer_return_authority_role` authorises / rejects / holds (unset = blocked; the DB re-checks the cumulative
+  qty under a lock on the SO lines, so concurrent approvals serialise). Approval needs the configured
+  `customer_return_window_days` from the latest POD (ELIGIBLE, else refused), assigns `RMA-<CODE>-000001` (company counter, no
+  reset) and snapshots the freight payer. Lines are immutable once registered. Undecided requests can be cancelled.
+- **12B:** Purchase records partial receipts `RREC-<CODE>-000001` (only THIS RMA's lines, no over-receipt; another receiving
+  company needs an APPROVED custody exception). Verification needs >= 1 RECEIPT_PHOTO per line, then posts RECEIPT into
+  QUARANTINE (idempotent key `br12-rq-<line>`); the line becomes QUARANTINED only with the journal id. The last photo of a
+  verified line can never be removed. ENGINEER inspects quarantined lines once (NO_FAULT / RETURNABLE / REFURBISH /
+  REPAIR_REQUIRED / CUSTOMER_DAMAGE / UNFIT). Purchase can close the unreceived remainder of a line (reason).
+- **12C dispositions** (Purchase; quarantined + inspected; sum of qty <= received): RESTOCK (inspection NO_FAULT / RETURNABLE ->
+  ledger TRANSFER QUARANTINE -> MAIN_STORE), QUARANTINE / REFURBISH (stay in quarantine), REJECT (ledger ISSUE out of
+  QUARANTINE back to the customer, ref required), REPLACE (BR-11 replacement outward), CREDIT / REFUND (BR-08), REPAIR_INWARD
+  (inspection REPAIR_REQUIRED -> link a new BR-02 job). `br12_disposition_done()` verifies each handoff against the OWNING rows
+  (acknowledged journal / dispatched replacement outward with its ledger ISSUE / issued SALES_RETURN credit note / refunds =
+  credit-note total / linked job), never a BR-12 flag.
+- **BR-08 adapter:** `br08_credit_notes.reason_code` SALES_RETURN = PARTIAL, line-based (`br08_credit_note_lines`: returned qty x
+  the invoiced unit price, tax at the invoiced line rates; credited <= invoiced per line). Same CN series, FINANCE only,
+  immutable; it does NOT cancel the invoice, release its quantity or reverse payments (invoice / BR-11 order accounting
+  unchanged). One cancelling credit note per invoice is still enforced (partial unique index). Issued only through
+  `POST /return-credit-requests/:id/issue-credit-note` (the request matched the live PRODUCT_SALES invoice line; none = held,
+  12C-07). `br08_customer_refunds` (`POST /credit-notes/:id/refunds`, FINANCE, `Idempotency-Key`): only against a SALES_RETURN
+  credit note, customer must match, refunds <= credit-note total, bank reference required, append-only; same key + same
+  refund returns the same posting, a different refund on a used key = 409. `GET /credit-notes/:id/sales-return`.
+- **BR-11 adapter:** `br11_replacement_outwards` (`/replacement-outwards`, PURCHASE), separate from sales-order outwards so the
+  original line's shipped / invoiceable qty never changes (no double billing). Customer / item / line come from the original
+  sale (DB guard); needs a REPLACE disposition (received + inspected) or an APPROVED advance-replacement exception. Dispatch
+  needs the packing photo + custody handover evidence, then `fdn_reserve` (confirmed stock, else INSUFFICIENT_STOCK 409) +
+  ISSUE out of MAIN_STORE + reservation CONSUMED, numbered `ROUT-<CODE>-000001`; POD -> DELIVERED.
+- **Advance replacement** (before the return arrives): Sales / Purchase request (consent + commercial-risk evidence), the
+  CONFIGURED `REPLACEMENT_APPROVAL` role decides (not the requester); approval creates the replacement request; the unit's
+  later REPLACE disposition settles it.
+- **Closure** (Purchase, `br12_closure_blocker`): REJECTED = no receipts + a Sales REJECTION / OUTCOME / CLOSURE communication
+  after the decision (no fake receipt / GRN); AUTHORISED = every receipt VERIFIED, every line received + closed-short =
+  authorised, every received qty disposed, every disposition handoff verified, a Sales OUTCOME / CLOSURE communication after
+  the last disposition. Closing never touches the BR-11 order or BR-08 documents.
+
+**CONFIG GATES (CLIENT-UNCONFIRMED, unset = BLOCKED with the reason, never defaulted):**
+- RMA authority = `company_policy_config.customer_return_authority_role` (026-loaded value SALES).
+- Return window = `customer_return_window_days` (15 loaded); exclusions / per-customer accepted terms are NOT modelled (12A-03, D01).
+- Advance replacement approver = `br09_authority_config.REPLACEMENT_APPROVAL` (loaded SALES).
+- Cross-company custody approver = `company_policy_config.cross_company_custody_authority_role` (NEW in 029, unseeded):
+  every cross-company receipt is blocked until it is set.
+- SLA: not activated (12C-10 / D05); reads return `sla.status = PENDING_CONFIG` (no due dates, no breach).
+
+**OPEN DECISIONS (BR-12, flagged, not resolved):**
+1. RMA authority conflict: SOP 12A-01 says the Purchase Executive approves; the loaded config (26 Nov) says customer return
+   (RMA) = SALES. Built to the CONFIG (Sales registers AND approves when it is SALES -- no maker-checker).
+2. Cross-company receipts post to the SELLING company's ledger (QUARANTINE); no inter-company stock transfer / custody
+   reconciliation exists (D03).
+3. Inspection is required before EVERY disposition (the SOP's "where applicable" is undefined).
+4. QUARANTINE / REFURBISH dispositions are terminal for the RMA; the refurbish work and later scrap / supplier claim are not
+   modelled. REJECT ships the goods back as a ledger ISSUE with a reference only (no delivery-challan document).
+5. Refunds are capped by the credit note, not reconciled against what the customer actually paid (D08); a credit note on an
+   UNPAID invoice can still be refunded. Credit-note settlement against an open invoice (adjustment) is undefined.
+6. Replacement price / spec differences (12C-03) are not modelled: a replacement ships the same item at no charge.
+7. Return logistics events / freight exceptions beyond the payer snapshot are not modelled (12A-10).
+8. Repair inward links an existing NEW BR-02 job; the BR-09 case link (12B-10 "linked to BR-09") is not automated.
+9. The INELIGIBLE (outside-window) path has no override approver (12A-03): approval is simply refused.
 
 ## 4e. Working calendar — migration 012, src/modules/calendar
 

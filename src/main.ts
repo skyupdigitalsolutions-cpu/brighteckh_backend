@@ -60,6 +60,9 @@ async function bootstrap() {
       .addTag('Sales & Supply desk', 'BR-11 product-sales lists: enquiries, quotation worklist (derived stage), Sales Orders, outwards. Read-only, no supplier cost')
       .addTag('Management desk', 'MANAGEMENT view-only reads with no supplier money (supplier PO register + PO)')
       .addTag('Admin settings', 'SYSTEM_ADMIN Settings panel: every company profile, authorisers, policies, calendar, numbering; global GST rates and test-start SLA')
+      .addTag('BR-12 Returns / RMA', 'Customer returns for BR-11 product sales: request -> RMA -> receipt (photos, quarantine ledger) -> inspection -> disposition -> replacement / credit / refund -> closure')
+      .addTag('BR-11 Replacement outwards (BR-12 adapter)', 'Replacement shipments for an RMA: separate from sales-order outwards; ledger reserve + ISSUE')
+      .addTag('BR-08 Sales-return credit notes + refunds (BR-12 adapter)', 'Partial SALES_RETURN credit notes and customer refunds capped by them')
       .addTag('Health')
       .build();
     SwaggerModule.setup('api/docs', app, tidyHeaderParams(SwaggerModule.createDocument(app, cfg)));

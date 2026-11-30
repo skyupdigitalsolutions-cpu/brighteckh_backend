@@ -32,6 +32,7 @@ model activity_audit_log {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
 model assemblies {
   id                      String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   assembly_code           String                    @unique @db.VarChar(32)
@@ -230,6 +231,7 @@ model br03_internal_notifications {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
 model br03_item_catalog_bridge {
   id                                                                                                            String                         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   br01_item_id                                                                                                  String                         @unique @db.Uuid
@@ -1829,10 +1831,37 @@ model br07_test_sla_targets {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br08_credit_note_lines {
+  id                       String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id               String                   @db.Uuid
+  credit_note_id           String                   @db.Uuid
+  line_no                  Int
+  invoice_sales_line_id    String                   @db.Uuid
+  sales_order_line_id      String                   @db.Uuid
+  description              String
+  hsn_sac                  String                   @db.VarChar(8)
+  quantity                 Decimal                  @db.Decimal(16, 4)
+  uom                      String                   @db.VarChar(16)
+  unit_price_paise         BigInt
+  taxable_paise            BigInt
+  cgst_rate                Decimal                  @db.Decimal(5, 2)
+  sgst_rate                Decimal                  @db.Decimal(5, 2)
+  igst_rate                Decimal                  @db.Decimal(5, 2)
+  cgst_paise               BigInt
+  sgst_paise               BigInt
+  igst_paise               BigInt
+  line_total_paise         BigInt
+  br08_credit_notes        br08_credit_notes        @relation(fields: [credit_note_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br08_invoice_sales_lines br08_invoice_sales_lines @relation(fields: [invoice_sales_line_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([credit_note_id, line_no])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model br08_credit_notes {
   id                                                                  String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   company_id                                                          String                     @db.Uuid
-  invoice_id                                                          String                     @unique @db.Uuid
+  invoice_id                                                          String                     @db.Uuid
   customer_id                                                         String                     @db.Uuid
   credit_note_number                                                  String                     @unique @db.VarChar(60)
   credit_note_seq                                                     BigInt
@@ -1852,18 +1881,40 @@ model br08_credit_notes {
   payments_reversed_paise                                             BigInt                     @default(0)
   issued_by_id                                                        String                     @db.Uuid
   issued_at                                                           DateTime                   @default(now()) @db.Timestamptz(6)
+  br08_credit_note_lines                                              br08_credit_note_lines[]
   customers                                                           customers                  @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   legal_entities                                                      legal_entities             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   br08_invoices                                                       br08_invoices              @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   employees                                                           employees                  @relation(fields: [company_id, issued_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   service_jobs_br08_credit_notes_failed_job_idToservice_jobs          service_jobs?              @relation("br08_credit_notes_failed_job_idToservice_jobs", fields: [failed_job_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   service_jobs_br08_credit_notes_warranty_return_job_idToservice_jobs service_jobs?              @relation("br08_credit_notes_warranty_return_job_idToservice_jobs", fields: [warranty_return_job_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br08_customer_refunds                                               br08_customer_refunds[]
   br08_payment_allocations                                            br08_payment_allocations[]
   br09_credit_note_requests                                           br09_credit_note_requests?
 
   @@unique([company_id, fiscal_year, credit_note_seq])
   @@unique([company_id, id])
-  @@unique([company_id, invoice_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br08_customer_refunds {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id        String            @db.Uuid
+  credit_note_id    String            @db.Uuid
+  customer_id       String            @db.Uuid
+  amount_paise      BigInt
+  payment_mode      String            @db.VarChar(30)
+  payment_reference String            @db.VarChar(120)
+  refunded_on       DateTime          @db.Date
+  idempotency_key   String            @db.VarChar(120)
+  posted_by_id      String            @db.Uuid
+  posted_at         DateTime          @default(now()) @db.Timestamptz(6)
+  customers         customers         @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  legal_entities    legal_entities    @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees         employees         @relation(fields: [company_id, posted_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br08_credit_notes br08_credit_notes @relation(fields: [credit_note_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, idempotency_key])
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -2028,28 +2079,30 @@ model br08_invoice_lines {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model br08_invoice_sales_lines {
-  id                     String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id             String                 @db.Uuid
-  invoice_id             String                 @db.Uuid
+  id                     String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id             String                   @db.Uuid
+  invoice_id             String                   @db.Uuid
   line_no                Int
-  sales_order_line_id    String                 @db.Uuid
-  item_id                String                 @db.Uuid
+  sales_order_line_id    String                   @db.Uuid
+  item_id                String                   @db.Uuid
   description            String
-  hsn_sac                String                 @db.VarChar(8)
-  quantity               Decimal                @db.Decimal(16, 4)
-  uom                    String                 @db.VarChar(16)
+  hsn_sac                String                   @db.VarChar(8)
+  quantity               Decimal                  @db.Decimal(16, 4)
+  uom                    String                   @db.VarChar(16)
   unit_price_paise       BigInt
   taxable_paise          BigInt
-  cgst_rate              Decimal                @db.Decimal(5, 2)
-  sgst_rate              Decimal                @db.Decimal(5, 2)
-  igst_rate              Decimal                @db.Decimal(5, 2)
+  cgst_rate              Decimal                  @db.Decimal(5, 2)
+  sgst_rate              Decimal                  @db.Decimal(5, 2)
+  igst_rate              Decimal                  @db.Decimal(5, 2)
   cgst_paise             BigInt
   sgst_paise             BigInt
   igst_paise             BigInt
   line_total_paise       BigInt
-  br08_invoices          br08_invoices          @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-  br11_sales_order_lines br11_sales_order_lines @relation(fields: [company_id, sales_order_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-  fdn_item_master        fdn_item_master        @relation(fields: [item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br08_credit_note_lines br08_credit_note_lines[]
+  br08_invoices          br08_invoices            @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br11_sales_order_lines br11_sales_order_lines   @relation(fields: [company_id, sales_order_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  fdn_item_master        fdn_item_master          @relation(fields: [item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br12_credit_requests   br12_credit_requests[]
 
   @@unique([invoice_id, line_no])
   @@index([sales_order_line_id], map: "idx_br08_sales_lines_sol")
@@ -2094,7 +2147,7 @@ model br08_invoices {
   cancelled_by_credit_note_id                                     String?                     @db.Uuid
   invoice_type                                                    String                      @default("REPAIR") @db.VarChar(14)
   bill_kind                                                       String                      @default("TAX_INVOICE") @db.VarChar(12)
-  br08_credit_notes                                               br08_credit_notes?
+  br08_credit_notes                                               br08_credit_notes[]
   br08_invoice_jobs                                               br08_invoice_jobs[]
   br08_invoice_lines                                              br08_invoice_lines[]
   br08_invoice_sales_lines                                        br08_invoice_sales_lines[]
@@ -2108,6 +2161,7 @@ model br08_invoices {
   br08_sales_invoice_sources                                      br08_sales_invoice_sources?
   br09_credit_note_requests                                       br09_credit_note_requests[]
   br09_support_cases                                              br09_support_cases[]
+  br12_credit_requests                                            br12_credit_requests[]
 
   @@unique([company_id, id])
   @@unique([company_id, bill_kind, fiscal_year, invoice_seq], map: "br08_invoices_company_kind_fy_seq_key")
@@ -2202,6 +2256,29 @@ model br09_authority_config {
   employees          employees?     @relation(fields: [updated_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([company_id, decision_kind])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br09_case_evidence {
+  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id           String                @db.Uuid
+  case_id              String                @db.Uuid
+  claim_decision_id    String?               @db.Uuid
+  evidence_type        String                @db.VarChar(16)
+  file_uri             String
+  file_name            String                @db.VarChar(255)
+  description          String?
+  submitted_by_kind    String                @db.VarChar(8)
+  received_at          DateTime              @db.Timestamptz(6)
+  recorded_by_id       String                @db.Uuid
+  recorded_at          DateTime              @default(now()) @db.Timestamptz(6)
+  br09_support_cases   br09_support_cases    @relation(fields: [company_id, case_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br09_claim_decisions br09_claim_decisions? @relation(fields: [company_id, claim_decision_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  legal_entities       legal_entities        @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees            employees             @relation(fields: [company_id, recorded_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+  @@index([case_id, recorded_at], map: "idx_br09_evidence_case")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -2330,6 +2407,23 @@ model br09_goodwill_approvals {
   employees            employees            @relation(fields: [company_id, approved_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   br09_claim_decisions br09_claim_decisions @relation(fields: [company_id, decision_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   legal_entities       legal_entities       @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, decision_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br09_refund_replacement_reviews {
+  id                   String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id           String               @db.Uuid
+  decision_id          String               @unique @db.Uuid
+  outcome              String               @db.VarChar(10)
+  note                 String
+  reviewed_by_id       String               @db.Uuid
+  reviewer_role_code   String               @db.VarChar(40)
+  reviewed_at          DateTime             @default(now()) @db.Timestamptz(6)
+  br09_claim_decisions br09_claim_decisions @relation(fields: [company_id, decision_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  legal_entities       legal_entities       @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees            employees            @relation(fields: [company_id, reviewed_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([company_id, decision_id])
 }
@@ -2899,6 +2993,50 @@ model br11_quote_revisions {
   @@unique([quote_id, revision_no])
 }
 
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br11_replacement_outwards {
+  id                                                                                String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                                        String                      @db.Uuid
+  outward_number                                                                    String?                     @unique @db.VarChar(30)
+  br12_replacement_request_id                                                       String                      @unique @db.Uuid
+  original_sales_order_line_id                                                      String                      @db.Uuid
+  customer_id                                                                       String                      @db.Uuid
+  item_id                                                                           String                      @db.Uuid
+  uom                                                                               String                      @db.VarChar(16)
+  qty                                                                               Decimal                     @db.Decimal(16, 4)
+  dispatch_mode                                                                     String                      @db.VarChar(16)
+  recipient_name                                                                    String                      @db.VarChar(150)
+  destination_address                                                               String
+  carrier_name                                                                      String?                     @db.VarChar(180)
+  tracking_reference                                                                String?                     @db.VarChar(180)
+  status                                                                            String                      @default("DRAFT") @db.VarChar(12)
+  created_by_id                                                                     String                      @db.Uuid
+  created_at                                                                        DateTime                    @default(now()) @db.Timestamptz(6)
+  packing_photo_uri                                                                 String?
+  custody_handover_evidence_uri                                                     String?
+  ledger_reservation_id                                                             String?                     @db.Uuid
+  ledger_issue_journal_id                                                           String?                     @unique @db.Uuid
+  dispatched_by_id                                                                  String?                     @db.Uuid
+  dispatched_at                                                                     DateTime?                   @db.Timestamptz(6)
+  delivered_at                                                                      DateTime?                   @db.Timestamptz(6)
+  received_by_name                                                                  String?                     @db.VarChar(150)
+  pod_uri                                                                           String?
+  delivery_recorded_by_id                                                           String?                     @db.Uuid
+  br12_replacement_requests                                                         br12_replacement_requests   @relation(fields: [company_id, br12_replacement_request_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees_br11_replacement_outwards_company_id_created_by_idToemployees           employees                   @relation("br11_replacement_outwards_company_id_created_by_idToemployees", fields: [company_id, created_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  customers                                                                         customers                   @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees_br11_replacement_outwards_company_id_delivery_recorded_by_idToemployees employees?                  @relation("br11_replacement_outwards_company_id_delivery_recorded_by_idToemployees", fields: [company_id, delivery_recorded_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees_br11_replacement_outwards_company_id_dispatched_by_idToemployees        employees?                  @relation("br11_replacement_outwards_company_id_dispatched_by_idToemployees", fields: [company_id, dispatched_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  legal_entities                                                                    legal_entities              @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br11_sales_order_lines                                                            br11_sales_order_lines      @relation(fields: [company_id, original_sales_order_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  fdn_item_master                                                                   fdn_item_master             @relation(fields: [item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  fdn_inventory_journal                                                             fdn_inventory_journal?      @relation(fields: [ledger_issue_journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  fdn_inventory_reservations                                                        fdn_inventory_reservations? @relation(fields: [ledger_reservation_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+  @@unique([company_id, br12_replacement_request_id], map: "br11_replacement_outwards_company_request_uniq")
+}
+
 model br11_sale_quotations {
   id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   company_id           String                 @db.Uuid
@@ -3006,10 +3144,12 @@ model br11_sales_order_lines {
   br08_invoice_sales_lines            br08_invoice_sales_lines[]
   br11_inventory_reservation_requests br11_inventory_reservation_requests[]
   br11_outward_lines                  br11_outward_lines[]
+  br11_replacement_outwards           br11_replacement_outwards[]
   br11_sales_change_requests          br11_sales_change_requests[]
   br11_quote_lines                    br11_quote_lines                      @relation(fields: [company_id, quote_revision_id, quote_line_id], references: [company_id, revision_id, id], onDelete: NoAction, onUpdate: NoAction)
   br11_sales_orders                   br11_sales_orders                     @relation(fields: [company_id, sales_order_id, quote_revision_id], references: [company_id, id, quote_revision_id], onDelete: NoAction, onUpdate: NoAction)
   fdn_item_master                     fdn_item_master                       @relation(fields: [item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_lines                   br12_return_lines[]
 
   @@unique([company_id, id])
   @@unique([company_id, sales_order_id, id])
@@ -3048,10 +3188,342 @@ model br11_sales_orders {
   legal_entities                                                   legal_entities                    @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   br11_quote_revisions                                             br11_quote_revisions              @relation(fields: [company_id, quote_id, quote_revision_id], references: [company_id, quote_id, id], onDelete: NoAction, onUpdate: NoAction)
   employees_br11_sales_orders_company_id_verified_by_idToemployees employees?                        @relation("br11_sales_orders_company_id_verified_by_idToemployees", fields: [company_id, verified_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_cases                                                br12_return_cases[]
 
   @@unique([company_id, id])
   @@unique([company_id, id, quote_revision_id])
   @@index([company_id, status], map: "idx_br11_orders_status")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_advance_replacement_exceptions {
+  id                                                                                  String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                                          String                     @db.Uuid
+  return_line_id                                                                      String                     @db.Uuid
+  qty                                                                                 Decimal                    @db.Decimal(16, 4)
+  explanation                                                                         String
+  customer_consent_uri                                                                String
+  commercial_risk_reference                                                           String
+  requested_by_id                                                                     String                     @db.Uuid
+  requested_at                                                                        DateTime                   @default(now()) @db.Timestamptz(6)
+  status                                                                              String                     @default("PENDING") @db.VarChar(10)
+  decided_by_id                                                                       String?                    @db.Uuid
+  decided_at                                                                          DateTime?                  @db.Timestamptz(6)
+  decision_reason                                                                     String?
+  approver_role_code                                                                  String?                    @db.VarChar(40)
+  employees_br12_advance_replacement_exceptions_company_id_requested_by_idToemployees employees                  @relation("br12_advance_replacement_exceptions_company_id_requested_by_idToemployees", fields: [company_id, requested_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "br12_advance_replacement_except_company_id_requested_by_id_fkey")
+  br12_return_lines                                                                   br12_return_lines          @relation(fields: [company_id, return_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "br12_advance_replacement_excepti_company_id_return_line_id_fkey")
+  employees_br12_advance_replacement_exceptions_company_id_decided_by_idToemployees   employees?                 @relation("br12_advance_replacement_exceptions_company_id_decided_by_idToemployees", fields: [company_id, decided_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "br12_advance_replacement_exceptio_company_id_decided_by_id_fkey")
+  br12_replacement_requests                                                           br12_replacement_requests?
+
+  @@unique([company_id, id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_authorisation_events {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id        String            @db.Uuid
+  return_case_id    String            @db.Uuid
+  decision          String            @db.VarChar(10)
+  reason            String
+  decided_by_id     String            @db.Uuid
+  role_code         String            @db.VarChar(40)
+  decided_at        DateTime          @default(now()) @db.Timestamptz(6)
+  employees         employees         @relation(fields: [company_id, decided_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_cases br12_return_cases @relation(fields: [company_id, return_case_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_communications {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id        String            @db.Uuid
+  return_case_id    String            @db.Uuid
+  kind              String            @db.VarChar(22)
+  channel           String            @db.VarChar(10)
+  recipient         String
+  summary           String
+  evidence_uri      String?
+  sent_by_id        String            @db.Uuid
+  sent_at           DateTime          @default(now()) @db.Timestamptz(6)
+  br12_return_cases br12_return_cases @relation(fields: [company_id, return_case_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees         employees         @relation(fields: [company_id, sent_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_credit_requests {
+  id                       String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id               String                   @db.Uuid
+  disposition_id           String                   @unique @db.Uuid
+  invoice_id               String                   @db.Uuid
+  invoice_sales_line_id    String                   @db.Uuid
+  qty                      Decimal                  @db.Decimal(16, 4)
+  requested_by_id          String                   @db.Uuid
+  requested_at             DateTime                 @default(now()) @db.Timestamptz(6)
+  br08_credit_note_id      String?                  @unique @db.Uuid
+  issued_by_id             String?                  @db.Uuid
+  issued_at                DateTime?                @db.Timestamptz(6)
+  br12_dispositions        br12_dispositions        @relation(fields: [company_id, disposition_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br08_invoices            br08_invoices            @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees                employees                @relation(fields: [company_id, requested_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br08_invoice_sales_lines br08_invoice_sales_lines @relation(fields: [invoice_sales_line_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, disposition_id], map: "br12_credit_requests_company_disposition_uniq")
+  @@unique([company_id, id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_custody_exceptions {
+  id                                                                      String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                              String                 @db.Uuid
+  return_case_id                                                          String                 @db.Uuid
+  receiving_company_id                                                    String                 @db.Uuid
+  custody_evidence_uri                                                    String
+  requested_by_id                                                         String                 @db.Uuid
+  requested_at                                                            DateTime               @default(now()) @db.Timestamptz(6)
+  status                                                                  String                 @default("PENDING") @db.VarChar(10)
+  decided_by_id                                                           String?                @db.Uuid
+  decided_at                                                              DateTime?              @db.Timestamptz(6)
+  decision_reason                                                         String?
+  approver_role_code                                                      String?                @db.VarChar(40)
+  employees_br12_custody_exceptions_company_id_decided_by_idToemployees   employees?             @relation("br12_custody_exceptions_company_id_decided_by_idToemployees", fields: [company_id, decided_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees_br12_custody_exceptions_company_id_requested_by_idToemployees employees              @relation("br12_custody_exceptions_company_id_requested_by_idToemployees", fields: [company_id, requested_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_cases                                                       br12_return_cases      @relation(fields: [company_id, return_case_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  legal_entities                                                          legal_entities         @relation(fields: [receiving_company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_receipts                                                    br12_return_receipts[]
+
+  @@unique([company_id, id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_dispositions {
+  id                         String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                 String                     @db.Uuid
+  receipt_line_id            String                     @db.Uuid
+  inspection_id              String                     @db.Uuid
+  disposition                String                     @db.VarChar(14)
+  qty                        Decimal                    @db.Decimal(16, 4)
+  reason                     String
+  replacement_request_id     String?                    @db.Uuid
+  return_to_customer_ref     String?
+  decided_by_id              String                     @db.Uuid
+  decided_at                 DateTime                   @default(now()) @db.Timestamptz(6)
+  br12_credit_requests       br12_credit_requests?
+  br12_replacement_requests  br12_replacement_requests? @relation(fields: [company_id, replacement_request_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "br12_disposition_replacement_fk")
+  employees                  employees                  @relation(fields: [company_id, decided_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_technical_inspections br12_technical_inspections @relation(fields: [company_id, inspection_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_receipt_lines         br12_receipt_lines         @relation(fields: [company_id, receipt_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_inventory_postings    br12_inventory_postings[]
+  br12_repair_links          br12_repair_links?
+
+  @@unique([company_id, id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_inventory_postings {
+  id                    String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id            String                 @db.Uuid
+  receipt_line_id       String                 @db.Uuid
+  disposition_id        String?                @db.Uuid
+  movement              String                 @db.VarChar(20)
+  qty                   Decimal                @db.Decimal(16, 4)
+  idempotency_key       String                 @db.VarChar(120)
+  state                 String                 @default("REQUESTED") @db.VarChar(12)
+  ledger_journal_id     String?                @unique @db.Uuid
+  requested_at          DateTime               @default(now()) @db.Timestamptz(6)
+  acknowledged_at       DateTime?              @db.Timestamptz(6)
+  br12_dispositions     br12_dispositions?     @relation(fields: [company_id, disposition_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_receipt_lines    br12_receipt_lines     @relation(fields: [company_id, receipt_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  fdn_inventory_journal fdn_inventory_journal? @relation(fields: [ledger_journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, idempotency_key])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_receipt_lines {
+  id                         String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                 String                      @db.Uuid
+  receipt_id                 String                      @db.Uuid
+  return_line_id             String                      @db.Uuid
+  received_qty               Decimal                     @db.Decimal(16, 4)
+  receipt_condition          String                      @db.VarChar(10)
+  serial_observed            String?
+  accessories_observed       Json                        @default("[]")
+  discrepancy_note           String?
+  status                     String                      @default("PENDING_VERIFICATION") @db.VarChar(22)
+  br12_dispositions          br12_dispositions[]
+  br12_inventory_postings    br12_inventory_postings[]
+  br12_return_receipts       br12_return_receipts        @relation(fields: [company_id, receipt_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_lines          br12_return_lines           @relation(fields: [company_id, return_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_evidence       br12_return_evidence[]
+  br12_technical_inspections br12_technical_inspections?
+
+  @@unique([company_id, id])
+  @@unique([receipt_id, return_line_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_repair_links {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id        String            @db.Uuid
+  disposition_id    String            @unique @db.Uuid
+  service_job_id    String?           @unique @db.Uuid
+  linked_by_id      String?           @db.Uuid
+  linked_at         DateTime?         @db.Timestamptz(6)
+  br12_dispositions br12_dispositions @relation(fields: [company_id, disposition_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  service_jobs      service_jobs?     @relation(fields: [company_id, service_job_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, disposition_id], map: "br12_repair_links_company_disposition_uniq")
+  @@unique([company_id, id])
+  @@unique([company_id, service_job_id], map: "br12_repair_links_company_job_uniq")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_replacement_requests {
+  id                                  String                               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                          String                               @db.Uuid
+  return_line_id                      String                               @db.Uuid
+  advance_exception_id                String?                              @unique @db.Uuid
+  qty                                 Decimal                              @db.Decimal(16, 4)
+  requested_by_id                     String                               @db.Uuid
+  requested_at                        DateTime                             @default(now()) @db.Timestamptz(6)
+  br11_replacement_outwards           br11_replacement_outwards?
+  br12_dispositions                   br12_dispositions[]
+  br12_advance_replacement_exceptions br12_advance_replacement_exceptions? @relation(fields: [company_id, advance_exception_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees                           employees                            @relation(fields: [company_id, requested_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_lines                   br12_return_lines                    @relation(fields: [company_id, return_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, advance_exception_id], map: "br12_replacement_requests_company_exception_uniq")
+  @@unique([company_id, id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_return_cases {
+  id                                                                 String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                         String                      @db.Uuid
+  rma_number                                                         String?                     @unique @db.VarChar(30)
+  customer_id                                                        String                      @db.Uuid
+  sales_order_id                                                     String                      @db.Uuid
+  case_type                                                          String                      @db.VarChar(20)
+  source_channel                                                     String                      @db.VarChar(10)
+  source_evidence_uri                                                String?
+  complaint_summary                                                  String
+  status                                                             String                      @default("REGISTERED") @db.VarChar(12)
+  registered_by_id                                                   String                      @db.Uuid
+  registered_at                                                      DateTime                    @default(now()) @db.Timestamptz(6)
+  decided_by_id                                                      String?                     @db.Uuid
+  decided_at                                                         DateTime?                   @db.Timestamptz(6)
+  decision_reason                                                    String?
+  approver_role_code                                                 String?                     @db.VarChar(40)
+  return_window_days                                                 Int?
+  last_delivered_at                                                  DateTime?                   @db.Timestamptz(6)
+  policy_outcome                                                     String?                     @db.VarChar(10)
+  freight_payer                                                      String?                     @db.VarChar(10)
+  closed_by_id                                                       String?                     @db.Uuid
+  closed_at                                                          DateTime?                   @db.Timestamptz(6)
+  closure_reason                                                     String?
+  br12_authorisation_events                                          br12_authorisation_events[]
+  br12_communications                                                br12_communications[]
+  br12_custody_exceptions                                            br12_custody_exceptions[]
+  employees_br12_return_cases_company_id_closed_by_idToemployees     employees?                  @relation("br12_return_cases_company_id_closed_by_idToemployees", fields: [company_id, closed_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  customers                                                          customers                   @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees_br12_return_cases_company_id_decided_by_idToemployees    employees?                  @relation("br12_return_cases_company_id_decided_by_idToemployees", fields: [company_id, decided_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  legal_entities                                                     legal_entities              @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees_br12_return_cases_company_id_registered_by_idToemployees employees                   @relation("br12_return_cases_company_id_registered_by_idToemployees", fields: [company_id, registered_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br11_sales_orders                                                  br11_sales_orders           @relation(fields: [company_id, sales_order_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_evidence                                               br12_return_evidence[]
+  br12_return_lines                                                  br12_return_lines[]
+  br12_return_receipts                                               br12_return_receipts[]
+
+  @@unique([company_id, id])
+  @@index([company_id, status], map: "idx_br12_case_company")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_return_evidence {
+  id                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id         String              @db.Uuid
+  return_case_id     String              @db.Uuid
+  receipt_line_id    String?             @db.Uuid
+  evidence_kind      String              @db.VarChar(16)
+  file_uri           String
+  file_name          String?             @db.VarChar(255)
+  recorded_by_id     String              @db.Uuid
+  recorded_at        DateTime            @default(now()) @db.Timestamptz(6)
+  br12_receipt_lines br12_receipt_lines? @relation(fields: [company_id, receipt_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees          employees           @relation(fields: [company_id, recorded_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_cases  br12_return_cases   @relation(fields: [company_id, return_case_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_return_lines {
+  id                                  String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                          String                                @db.Uuid
+  return_case_id                      String                                @db.Uuid
+  sales_order_line_id                 String                                @db.Uuid
+  item_id                             String                                @db.Uuid
+  uom                                 String                                @db.VarChar(16)
+  unit_price_paise                    BigInt
+  requested_qty                       Decimal                               @db.Decimal(16, 4)
+  authorised_qty                      Decimal?                              @db.Decimal(16, 4)
+  reason                              String
+  customer_serial_snapshot            String?
+  status                              String                                @default("REQUESTED") @db.VarChar(12)
+  closed_short_qty                    Decimal                               @default(0) @db.Decimal(16, 4)
+  closed_short_reason                 String?
+  br12_advance_replacement_exceptions br12_advance_replacement_exceptions[]
+  br12_receipt_lines                  br12_receipt_lines[]
+  br12_replacement_requests           br12_replacement_requests[]
+  br12_return_cases                   br12_return_cases                     @relation(fields: [company_id, return_case_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br11_sales_order_lines              br11_sales_order_lines                @relation(fields: [company_id, sales_order_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  fdn_item_master                     fdn_item_master                       @relation(fields: [item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+  @@unique([return_case_id, sales_order_line_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_return_receipts {
+  id                                                                  String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                          String                   @db.Uuid
+  return_case_id                                                      String                   @db.Uuid
+  receipt_number                                                      String                   @unique @db.VarChar(30)
+  receiving_company_id                                                String                   @db.Uuid
+  custody_exception_id                                                String?                  @db.Uuid
+  received_by_id                                                      String                   @db.Uuid
+  received_at                                                         DateTime                 @default(now()) @db.Timestamptz(6)
+  source_document_uri                                                 String?
+  notes                                                               String?
+  status                                                              String                   @default("RECEIVED") @db.VarChar(10)
+  verified_by_id                                                      String?                  @db.Uuid
+  verified_at                                                         DateTime?                @db.Timestamptz(6)
+  br12_receipt_lines                                                  br12_receipt_lines[]
+  br12_custody_exceptions                                             br12_custody_exceptions? @relation(fields: [company_id, custody_exception_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees_br12_return_receipts_company_id_received_by_idToemployees employees                @relation("br12_return_receipts_company_id_received_by_idToemployees", fields: [company_id, received_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_return_cases                                                   br12_return_cases        @relation(fields: [company_id, return_case_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees_br12_return_receipts_company_id_verified_by_idToemployees employees?               @relation("br12_return_receipts_company_id_verified_by_idToemployees", fields: [company_id, verified_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  legal_entities                                                      legal_entities           @relation(fields: [receiving_company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br12_technical_inspections {
+  id                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id         String              @db.Uuid
+  receipt_line_id    String              @unique @db.Uuid
+  inspector_id       String              @db.Uuid
+  outcome            String              @db.VarChar(16)
+  observed_fault     String
+  evidence_uri       String?
+  inspected_at       DateTime            @default(now()) @db.Timestamptz(6)
+  br12_dispositions  br12_dispositions[]
+  employees          employees           @relation(fields: [company_id, inspector_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br12_receipt_lines br12_receipt_lines  @relation(fields: [company_id, receipt_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+  @@unique([company_id, receipt_line_id], map: "br12_technical_inspections_company_line_uniq")
 }
 
 model calendar_holidays {
@@ -3097,6 +3569,28 @@ model company_number_counters {
   legal_entities legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([company_id, number_kind])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model company_policy_config {
+  company_id                           String         @id @db.Uuid
+  max_discount_percent                 Decimal?       @db.Decimal(5, 2)
+  customer_return_window_days          Int?
+  supplier_return_window_min_days      Int?
+  supplier_return_window_max_days      Int?
+  return_freight_payer                 String?        @db.VarChar(10)
+  quote_followup_days                  Int?
+  rma_turnaround_target_working_days   Int?
+  customer_return_authority_role       String?        @db.VarChar(40)
+  supplier_refund_authority_role       String?        @db.VarChar(40)
+  kpi_signoff_authority_role           String?        @db.VarChar(40)
+  note                                 String?
+  updated_by_id                        String?        @db.Uuid
+  updated_at                           DateTime       @default(now()) @db.Timestamptz(6)
+  supplier_return_authority_role       String?        @db.VarChar(40)
+  cross_company_custody_authority_role String?        @db.VarChar(40)
+  legal_entities                       legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees                            employees?     @relation(fields: [updated_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
 
 model custody_locations {
@@ -3152,13 +3646,16 @@ model customers {
   br05_customer_orders            br05_customer_orders[]
   br05_payment_followup_schedules br05_payment_followup_schedules[]
   br08_credit_notes               br08_credit_notes[]
+  br08_customer_refunds           br08_customer_refunds[]
   br08_dispatch_batches           br08_dispatch_batches[]
   br08_invoices                   br08_invoices[]
   br08_payment_receipts           br08_payment_receipts[]
   br09_support_cases              br09_support_cases[]
   br10_sales_customer_assignments br10_sales_customer_assignments[]
   br11_outward_batches            br11_outward_batches[]
+  br11_replacement_outwards       br11_replacement_outwards[]
   br11_sales_enquiries            br11_sales_enquiries[]
+  br12_return_cases               br12_return_cases[]
   legal_entities                  legal_entities                    @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   gst_states                      gst_states?                       @relation(fields: [state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
   inward_receipts                 inward_receipts[]
@@ -3274,6 +3771,7 @@ model employees {
   br07_test_runs_br07_test_runs_company_id_engineer_idToemployees                                               br07_test_runs[]                      @relation("br07_test_runs_company_id_engineer_idToemployees")
   br07_test_runs_br07_test_runs_company_id_result_recorded_by_idToemployees                                     br07_test_runs[]                      @relation("br07_test_runs_company_id_result_recorded_by_idToemployees")
   br08_credit_notes                                                                                             br08_credit_notes[]
+  br08_customer_refunds                                                                                         br08_customer_refunds[]
   br08_delivery_acknowledgements                                                                                br08_delivery_acknowledgements[]
   br08_delivery_challans                                                                                        br08_delivery_challans[]
   br08_dispatch_batch_jobs                                                                                      br08_dispatch_batch_jobs[]
@@ -3331,6 +3829,9 @@ model employees {
   br11_quote_dispatch_events                                                                                    br11_quote_dispatch_events[]
   br11_quote_revisions_br11_quote_revisions_company_id_created_by_idToemployees                                 br11_quote_revisions[]                @relation("br11_quote_revisions_company_id_created_by_idToemployees")
   br11_quote_revisions_br11_quote_revisions_company_id_released_by_idToemployees                                br11_quote_revisions[]                @relation("br11_quote_revisions_company_id_released_by_idToemployees")
+  br11_replacement_outwards_br11_replacement_outwards_company_id_created_by_idToemployees                       br11_replacement_outwards[]           @relation("br11_replacement_outwards_company_id_created_by_idToemployees")
+  br11_replacement_outwards_br11_replacement_outwards_company_id_delivery_recorded_by_idToemployees             br11_replacement_outwards[]           @relation("br11_replacement_outwards_company_id_delivery_recorded_by_idToemployees")
+  br11_replacement_outwards_br11_replacement_outwards_company_id_dispatched_by_idToemployees                    br11_replacement_outwards[]           @relation("br11_replacement_outwards_company_id_dispatched_by_idToemployees")
   br11_sale_quotations                                                                                          br11_sale_quotations[]
   br11_sales_change_requests_br11_sales_change_requests_company_id_decided_by_idToemployees                     br11_sales_change_requests[]          @relation("br11_sales_change_requests_company_id_decided_by_idToemployees")
   br11_sales_change_requests_br11_sales_change_requests_company_id_requested_by_idToemployees                   br11_sales_change_requests[]          @relation("br11_sales_change_requests_company_id_requested_by_idToemployees")
@@ -3339,6 +3840,22 @@ model employees {
   br11_sales_order_closure_reviews                                                                              br11_sales_order_closure_reviews[]
   br11_sales_orders_br11_sales_orders_company_id_created_by_idToemployees                                       br11_sales_orders[]                   @relation("br11_sales_orders_company_id_created_by_idToemployees")
   br11_sales_orders_br11_sales_orders_company_id_verified_by_idToemployees                                      br11_sales_orders[]                   @relation("br11_sales_orders_company_id_verified_by_idToemployees")
+  br12_advance_replacement_exceptions_br12_advance_replacement_exceptions_company_id_requested_by_idToemployees br12_advance_replacement_exceptions[] @relation("br12_advance_replacement_exceptions_company_id_requested_by_idToemployees")
+  br12_advance_replacement_exceptions_br12_advance_replacement_exceptions_company_id_decided_by_idToemployees   br12_advance_replacement_exceptions[] @relation("br12_advance_replacement_exceptions_company_id_decided_by_idToemployees")
+  br12_authorisation_events                                                                                     br12_authorisation_events[]
+  br12_communications                                                                                           br12_communications[]
+  br12_credit_requests                                                                                          br12_credit_requests[]
+  br12_custody_exceptions_br12_custody_exceptions_company_id_decided_by_idToemployees                           br12_custody_exceptions[]             @relation("br12_custody_exceptions_company_id_decided_by_idToemployees")
+  br12_custody_exceptions_br12_custody_exceptions_company_id_requested_by_idToemployees                         br12_custody_exceptions[]             @relation("br12_custody_exceptions_company_id_requested_by_idToemployees")
+  br12_dispositions                                                                                             br12_dispositions[]
+  br12_replacement_requests                                                                                     br12_replacement_requests[]
+  br12_return_cases_br12_return_cases_company_id_closed_by_idToemployees                                        br12_return_cases[]                   @relation("br12_return_cases_company_id_closed_by_idToemployees")
+  br12_return_cases_br12_return_cases_company_id_decided_by_idToemployees                                       br12_return_cases[]                   @relation("br12_return_cases_company_id_decided_by_idToemployees")
+  br12_return_cases_br12_return_cases_company_id_registered_by_idToemployees                                    br12_return_cases[]                   @relation("br12_return_cases_company_id_registered_by_idToemployees")
+  br12_return_evidence                                                                                          br12_return_evidence[]
+  br12_return_receipts_br12_return_receipts_company_id_received_by_idToemployees                                br12_return_receipts[]                @relation("br12_return_receipts_company_id_received_by_idToemployees")
+  br12_return_receipts_br12_return_receipts_company_id_verified_by_idToemployees                                br12_return_receipts[]                @relation("br12_return_receipts_company_id_verified_by_idToemployees")
+  br12_technical_inspections                                                                                    br12_technical_inspections[]
   calendar_holidays                                                                                             calendar_holidays[]
   company_policy_config                                                                                         company_policy_config[]
   custody_movements_custody_movements_from_employee_idToemployees                                               custody_movements[]                   @relation("custody_movements_from_employee_idToemployees")
@@ -3525,6 +4042,8 @@ model fdn_inventory_journal {
   br07_material_issues                                                                    br07_material_issues[]
   br07_material_returns                                                                   br07_material_returns[]
   br11_outward_lines                                                                      br11_outward_lines[]
+  br11_replacement_outwards                                                               br11_replacement_outwards?
+  br12_inventory_postings                                                                 br12_inventory_postings?
   employees                                                                               employees?                   @relation(fields: [actor_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   legal_entities                                                                          legal_entities               @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   fdn_inventory_locations_fdn_inventory_journal_from_location_idTofdn_inventory_locations fdn_inventory_locations?     @relation("fdn_inventory_journal_from_location_idTofdn_inventory_locations", fields: [from_location_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -3570,6 +4089,7 @@ model fdn_inventory_reservations {
   updated_at                          DateTime                             @default(now()) @db.Timestamptz(6)
   br07_material_issues                br07_material_issues?
   br11_inventory_reservation_requests br11_inventory_reservation_requests?
+  br11_replacement_outwards           br11_replacement_outwards[]
   legal_entities                      legal_entities                       @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   employees                           employees?                           @relation(fields: [created_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   fdn_item_master                     fdn_item_master                      @relation(fields: [item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -3646,7 +4166,9 @@ model fdn_item_master {
   br11_enquiry_lines                                       br11_enquiry_lines[]
   br11_outward_lines                                       br11_outward_lines[]
   br11_quote_lines                                         br11_quote_lines[]
+  br11_replacement_outwards                                br11_replacement_outwards[]
   br11_sales_order_lines                                   br11_sales_order_lines[]
+  br12_return_lines                                        br12_return_lines[]
   fdn_assembly_bom                                         fdn_assembly_bom[]
   fdn_inventory_balances                                   fdn_inventory_balances[]
   fdn_inventory_journal                                    fdn_inventory_journal[]
@@ -3689,6 +4211,24 @@ model fdn_suppliers {
   br06_sales_sourcing_authorisations br06_sales_sourcing_authorisations[]
   br06_supplier_purchase_orders      br06_supplier_purchase_orders[]
   employees                          employees?                           @relation(fields: [approved_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model file_uploads {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id     String         @db.Uuid
+  uploaded_by_id String         @db.Uuid
+  original_name  String         @db.VarChar(255)
+  content_type   String         @db.VarChar(100)
+  size_bytes     BigInt
+  sha256         String         @db.Char(64)
+  storage_key    String         @unique
+  created_at     DateTime       @default(now()) @db.Timestamptz(6)
+  legal_entities legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees      employees      @relation(fields: [uploaded_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([company_id, created_at(sort: Desc)], map: "file_uploads_company_created_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -3965,6 +4505,7 @@ model legal_entities {
   br07_test_failure_reviews                                               br07_test_failure_reviews[]
   br07_test_runs                                                          br07_test_runs[]
   br08_credit_notes                                                       br08_credit_notes[]
+  br08_customer_refunds                                                   br08_customer_refunds[]
   br08_delivery_acknowledgements                                          br08_delivery_acknowledgements[]
   br08_delivery_challans                                                  br08_delivery_challans[]
   br08_dispatch_batch_jobs                                                br08_dispatch_batch_jobs[]
@@ -3997,9 +4538,13 @@ model legal_entities {
   br10_sales_customer_assignments                                         br10_sales_customer_assignments[]
   br11_company_policies                                                   br11_company_policies?
   br11_outward_batches                                                    br11_outward_batches[]
+  br11_replacement_outwards                                               br11_replacement_outwards[]
   br11_sale_quotations                                                    br11_sale_quotations[]
   br11_sales_enquiries                                                    br11_sales_enquiries[]
   br11_sales_orders                                                       br11_sales_orders[]
+  br12_custody_exceptions                                                 br12_custody_exceptions[]
+  br12_return_cases                                                       br12_return_cases[]
+  br12_return_receipts                                                    br12_return_receipts[]
   communication_events                                                    communication_events[]
   company_number_counters                                                 company_number_counters[]
   company_policy_config                                                   company_policy_config?
@@ -4079,6 +4624,7 @@ model service_jobs {
   br09_case_repeat_jobs                                                    br09_case_repeat_jobs?
   br09_credit_note_requests                                                br09_credit_note_requests[]
   br09_support_cases                                                       br09_support_cases[]
+  br12_repair_links                                                        br12_repair_links?
   job_action_requests                                                      job_action_requests[]
   job_assignments                                                          job_assignments[]
   job_hold_events                                                          job_hold_events[]
@@ -4161,83 +4707,4 @@ model working_calendars {
   legal_entities             legal_entities               @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([company_id, id])
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model br09_case_evidence {
-  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id           String                @db.Uuid
-  case_id              String                @db.Uuid
-  claim_decision_id    String?               @db.Uuid
-  evidence_type        String                @db.VarChar(16)
-  file_uri             String
-  file_name            String                @db.VarChar(255)
-  description          String?
-  submitted_by_kind    String                @db.VarChar(8)
-  received_at          DateTime              @db.Timestamptz(6)
-  recorded_by_id       String                @db.Uuid
-  recorded_at          DateTime              @default(now()) @db.Timestamptz(6)
-  br09_support_cases   br09_support_cases    @relation(fields: [company_id, case_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-  br09_claim_decisions br09_claim_decisions? @relation(fields: [company_id, claim_decision_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-  legal_entities       legal_entities        @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  employees            employees             @relation(fields: [company_id, recorded_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@unique([company_id, id])
-  @@index([case_id, recorded_at], map: "idx_br09_evidence_case")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model br09_refund_replacement_reviews {
-  id                   String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id           String               @db.Uuid
-  decision_id          String               @unique @db.Uuid
-  outcome              String               @db.VarChar(10)
-  note                 String
-  reviewed_by_id       String               @db.Uuid
-  reviewer_role_code   String               @db.VarChar(40)
-  reviewed_at          DateTime             @default(now()) @db.Timestamptz(6)
-  br09_claim_decisions br09_claim_decisions @relation(fields: [company_id, decision_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-  legal_entities       legal_entities       @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  employees            employees            @relation(fields: [company_id, reviewed_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@unique([company_id, decision_id])
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
-model file_uploads {
-  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id     String         @db.Uuid
-  uploaded_by_id String         @db.Uuid
-  original_name  String         @db.VarChar(255)
-  content_type   String         @db.VarChar(100)
-  size_bytes     BigInt
-  sha256         String         @db.Char(64)
-  storage_key    String         @unique
-  created_at     DateTime       @default(now()) @db.Timestamptz(6)
-  legal_entities legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  employees      employees      @relation(fields: [uploaded_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@index([company_id, created_at(sort: Desc)], map: "file_uploads_company_created_idx")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model company_policy_config {
-  company_id                         String         @id @db.Uuid
-  max_discount_percent               Decimal?       @db.Decimal(5, 2)
-  customer_return_window_days        Int?
-  supplier_return_window_min_days    Int?
-  supplier_return_window_max_days    Int?
-  return_freight_payer               String?        @db.VarChar(10)
-  quote_followup_days                Int?
-  rma_turnaround_target_working_days Int?
-  customer_return_authority_role     String?        @db.VarChar(40)
-  supplier_refund_authority_role     String?        @db.VarChar(40)
-  kpi_signoff_authority_role         String?        @db.VarChar(40)
-  note                               String?
-  updated_by_id                      String?        @db.Uuid
-  updated_at                         DateTime       @default(now()) @db.Timestamptz(6)
-  supplier_return_authority_role     String?        @db.VarChar(40)
-  legal_entities                     legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  employees                          employees?     @relation(fields: [updated_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }

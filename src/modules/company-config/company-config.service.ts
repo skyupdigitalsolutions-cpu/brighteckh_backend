@@ -4,9 +4,14 @@ import { CompanyPolicyDto, POLICY_FIELDS } from './company-config.dto';
 
 interface Actor { id: string; role: string; companyId: string }
 
+/** Fields a server rule reads (BR-04 discount gate; BR-12 returns, migration 029). */
+const ENFORCED = ['max_discount_percent', 'customer_return_authority_role', 'customer_return_window_days',
+  'return_freight_payer', 'cross_company_custody_authority_role'] as const;
+
 /**
  * Company policy config (migration 026): client-confirmed values with no other home.
- * Only max_discount_percent is enforced (BR-04 trigger); the rest is recorded config.
+ * Enforced: max_discount_percent (BR-04 trigger) and, since 029, the BR-12 return fields (RMA authority role, return
+ * window, freight payer snapshot, cross-company custody role). The rest is recorded config.
  */
 @Injectable()
 export class CompanyConfigService {
@@ -20,8 +25,8 @@ export class CompanyConfigService {
     return {
       policy: row.rows[0] ?? null,
       effective_max_discount_percent: eff.rows[0].v,
-      enforced: ['max_discount_percent'],
-      stored_only: POLICY_FIELDS.filter((f) => f !== 'max_discount_percent'),
+      enforced: [...ENFORCED],
+      stored_only: POLICY_FIELDS.filter((f) => !(ENFORCED as readonly string[]).includes(f)),
     };
   }
 

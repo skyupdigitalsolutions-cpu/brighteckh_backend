@@ -58,6 +58,10 @@ const TABLES = [
   'br10_role_bindings', 'br10_report_grants', 'br10_grant_approvals', 'br10_sales_customer_assignments',
   'br10_column_masks', 'br10_report_access_log',
   // BR-11 (migration 018) + its BR-06 / BR-08 extensions
+  'br12_return_cases', 'br12_return_lines', 'br12_authorisation_events', 'br12_custody_exceptions', 'br12_return_receipts',
+  'br12_receipt_lines', 'br12_return_evidence', 'br12_technical_inspections', 'br12_dispositions', 'br12_inventory_postings',
+  'br12_advance_replacement_exceptions', 'br12_replacement_requests', 'br12_credit_requests', 'br12_repair_links', 'br12_communications',
+  'br11_replacement_outwards', 'br08_credit_note_lines', 'br08_customer_refunds',
   'company_policy_config', 'br11_company_policies', 'br11_sales_enquiries', 'br11_enquiry_lines', 'br11_sale_quotations', 'br11_quote_revisions',
   'br11_quote_lines', 'br11_quote_dispatch_events', 'br11_customer_quote_responses', 'br11_sales_orders',
   'br11_sales_order_lines', 'br11_order_authorisation_events', 'br11_order_payment_conditions',

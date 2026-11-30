@@ -37,8 +37,10 @@ describe('Company config + client-confirmed rules (026)', () => {
       const r = ok(await api('get', '/company-config', f.sales));
       expect(r.policy).toBeNull();
       expect(r.effective_max_discount_percent).toBe('10');
-      expect(r.enforced).toEqual(['max_discount_percent']);
-      expect(r.stored_only).toContain('customer_return_window_days');
+      expect(r.enforced).toEqual(['max_discount_percent', 'customer_return_authority_role', 'customer_return_window_days',
+        'return_freight_payer', 'cross_company_custody_authority_role']); // BR-12 (029) reads the return fields
+      expect(r.stored_only).toContain('quote_followup_days');
+      expect(r.stored_only).not.toContain('customer_return_window_days');
     });
 
     it('PUT is SYSTEM_ADMIN only', async () => {
