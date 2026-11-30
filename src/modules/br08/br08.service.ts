@@ -167,8 +167,9 @@ export class Br08Service {
     try {
       // one invoice per dispatch (client-confirmed 26 Nov 2026; DB trigger enforces it on issue too)
       await this.pg.query(`SELECT br08_assert_single_dispatch($1::uuid[])`, [dto.job_ids]);
-      const r = await this.pg.query(`SELECT br08_build_invoice($1,$2::uuid[],$3) AS d`,
-        [actor.companyId, dto.job_ids, dto.credit_days ?? null]);
+      // bill_kind omitted = automatic (no customer GSTIN -> CASH_BILL), migration 028
+      const r = await this.pg.query(`SELECT br08_build_invoice($1,$2::uuid[],$3,$4) AS d`,
+        [actor.companyId, dto.job_ids, dto.credit_days ?? null, dto.bill_kind ?? null]);
       return { ...r.rows[0].d, invoice_number: null, preview: true };
     } catch (e) { this.rethrow(e); }
   }
@@ -178,8 +179,8 @@ export class Br08Service {
       const id = await this.pg.tx(async (client) => {
         for (const jobId of dto.job_ids) await this.owned(client, 'service_jobs', jobId, actor);
         await client.query(`SELECT br08_assert_single_dispatch($1::uuid[])`, [dto.job_ids]);
-        const invId = (await client.query(`SELECT br08_issue_invoice($1,$2,$3::uuid[],$4) AS id`,
-          [actor.companyId, actor.id, dto.job_ids, dto.credit_days ?? null])).rows[0].id;
+        const invId = (await client.query(`SELECT br08_issue_invoice($1,$2,$3::uuid[],$4,$5) AS id`,
+          [actor.companyId, actor.id, dto.job_ids, dto.credit_days ?? null, dto.bill_kind ?? 'TAX_INVOICE'])).rows[0].id;
         const inv = (await client.query(`SELECT * FROM br08_invoices WHERE id=$1`, [invId])).rows[0];
         await this.audit(client, actor, 'br08_invoices', invId, 'BR08_INVOICE_ISSUED', null, inv);
         return invId;
@@ -196,8 +197,9 @@ export class Br08Service {
   async previewSalesInvoice(dto: SalesInvoiceRequestDto, actor: Actor) {
     try {
       await this.owned(this.pg, 'br11_sales_orders', dto.sales_order_id, actor);
-      const r = await this.pg.query(`SELECT br08_build_sales_invoice($1,$2,$3::jsonb,$4) AS d`,
-        [actor.companyId, dto.sales_order_id, dto.lines ? JSON.stringify(dto.lines) : null, dto.credit_days ?? null]);
+      const r = await this.pg.query(`SELECT br08_build_sales_invoice($1,$2,$3::jsonb,$4,$5) AS d`,
+        [actor.companyId, dto.sales_order_id, dto.lines ? JSON.stringify(dto.lines) : null, dto.credit_days ?? null,
+          dto.bill_kind ?? null]);
       return { ...r.rows[0].d, invoice_number: null, preview: true, jobs: [] };
     } catch (e) { this.rethrow(e); }
   }
@@ -210,9 +212,9 @@ export class Br08Service {
         const existed = (await client.query(
           `SELECT invoice_id FROM br08_sales_invoice_sources WHERE company_id=$1 AND idempotency_key=$2`,
           [actor.companyId, idem])).rows[0];
-        const invId = (await client.query(`SELECT br08_issue_sales_invoice($1,$2,$3,$4::jsonb,$5,$6) AS id`,
+        const invId = (await client.query(`SELECT br08_issue_sales_invoice($1,$2,$3,$4::jsonb,$5,$6,$7) AS id`,
           [actor.companyId, actor.id, dto.sales_order_id, dto.lines ? JSON.stringify(dto.lines) : null,
-            dto.credit_days ?? null, idem])).rows[0].id;
+            dto.credit_days ?? null, idem, dto.bill_kind ?? 'TAX_INVOICE'])).rows[0].id;
         if (!existed) {
           const inv = (await client.query(`SELECT * FROM br08_invoices WHERE id=$1`, [invId])).rows[0];
           await this.audit(client, actor, 'br08_invoices', invId, 'BR08_PRODUCT_SALES_INVOICE_ISSUED', null, inv);
@@ -252,7 +254,9 @@ export class Br08Service {
   /** Print payload: one document, rendered three times with these copy labels. */
   async printInvoice(invoiceId: string, actor: Actor) {
     const document = await this.getInvoice(invoiceId, actor);
-    return { copies: [...INVOICE_COPIES], document };
+    const cash = document.bill_kind === 'CASH_BILL';
+    // 028: a cash bill prints the same document minus every GST element (GSTIN, place of supply, tax rows / columns).
+    return { copies: [...INVOICE_COPIES], document_title: cash ? 'CASH BILL' : 'TAX INVOICE', show_tax: !cash, document };
   }
 
   /**

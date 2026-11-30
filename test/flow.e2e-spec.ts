@@ -1022,6 +1022,52 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(msg).toMatch(/only Finance/);
     });
 
+    it('cash bill (028): no-GSTIN customer -> non-GST CB/<PREFIX>/<seq>/<FY> bill, amount only; tax invoice refused; Finance only', async () => {
+      await c.query(`UPDATE customers SET gstin=NULL WHERE id=$1`, [f.customerId]);
+      try {
+        fails(await api('post', '/invoices/preview', F(), { job_ids: [s.job], bill_kind: 'TAX_INVOICE' }), 400, /no GSTIN.*cash bill/);
+        fails(await api('post', '/invoices', F(), { job_ids: [s.job] }), 400, /no GSTIN.*cash bill/); // issue default stays TAX_INVOICE
+        const p = ok(await api('post', '/invoices/preview', F(), { job_ids: [s.job] })); // preview picks the kind
+        expect(p).toMatchObject({
+          bill_kind: 'CASH_BILL', tax_regime: null, sub_total_paise: 90000, cgst_paise: 0, sgst_paise: 0, igst_paise: 0,
+          total_paise: 90000, total_in_words: 'Rupees Nine Hundred Only', invoice_number: null,
+        });
+        expect(p.place_of_supply).toEqual({ state_code: null, state_name: null });
+        for (const l of p.lines) {
+          expect([l.cgst_rate, l.sgst_rate, l.igst_rate, l.cgst_paise, l.sgst_paise, l.igst_paise].map(Number)).toEqual([0, 0, 0, 0, 0, 0]);
+          expect(Number(l.line_total_paise)).toBe(Number(l.taxable_paise));
+        }
+        fails(await api('post', '/invoices', P(), { job_ids: [s.job], bill_kind: 'CASH_BILL' }), 403);
+        fails(await api('post', '/invoices', f.sales, { job_ids: [s.job], bill_kind: 'CASH_BILL' }), 403);
+        fails(await api('post', '/invoices', F(), { job_ids: [s.job], bill_kind: 'NON_GST' }), 400, /bill_kind/);
+        expect(await dbRejects(c, `SELECT br08_issue_invoice($1,$2,ARRAY[$3]::uuid[],NULL,'CASH_BILL')`, [f.companyId, f.purchase, s.job]))
+          .toMatch(/only Finance/);
+
+        const ctr = async (kind: string) => (await c.query(
+          `SELECT last_value FROM br08_fy_counters WHERE company_id=$1 AND doc_kind=$2 AND fiscal_year=$3`, [f.companyId, kind, fy])).rows[0]?.last_value ?? '0';
+        const prev = await ctr('CB');
+        const invPrev = await ctr('INV');
+        const cb = ok(await api('post', '/invoices', F(), { job_ids: [s.job], bill_kind: 'CASH_BILL' }));
+        expect(cb.invoice_number).toBe(`CB/BIAPL/${Number(prev) + 1}/${short}`);
+        expect(cb).toMatchObject({
+          bill_kind: 'CASH_BILL', invoice_type: 'REPAIR', customer_gstin: null, tax_regime: null, place_of_supply_state_code: null,
+          sub_total_paise: '90000', cgst_paise: '0', sgst_paise: '0', igst_paise: '0', total_paise: '90000', invoice_status: 'ISSUED',
+          balance_paise: '90000',
+        });
+        expect(await ctr('INV')).toBe(invPrev); // the tax-invoice series is untouched by a cash bill
+        const print = ok(await api('get', `/invoices/${cb.id}/print`, F()));
+        expect(print).toMatchObject({ copies: ['ORIGINAL', 'DUPLICATE', 'TRIPLICATE'], document_title: 'CASH BILL', show_tax: false });
+        expect(print.document.invoice_number).toBe(cb.invoice_number);
+        // release the job (cancel the cash bill) so the tax-invoice path below runs on the same job
+        const cn = ok(await api('post', `/invoices/${cb.id}/credit-note`, F(), { reason_code: 'INVOICE_CORRECTION', reason: 'IT: re-issue as tax invoice' }));
+        expect(cn).toMatchObject({ total_paise: '90000', cgst_paise: '0', sgst_paise: '0', igst_paise: '0' });
+      } finally {
+        await c.query(`UPDATE customers SET gstin='29AAACI1234A1Z5', state_code='29' WHERE id=$1`, [f.customerId]);
+      }
+      fails(await api('post', '/invoices/preview', F(), { job_ids: [s.job], bill_kind: 'CASH_BILL' }), 400, /has a GSTIN/);
+      expect(ok(await api('post', '/invoices/preview', F(), { job_ids: [s.job] })).bill_kind).toBe('TAX_INVOICE');
+    });
+
     it('issues BIAPL/<next seq>/<FY>; due date = invoice date + customer credit days; 3 print copies', async () => {
       const prev = (await c.query(
         `SELECT last_value FROM br08_fy_counters WHERE company_id=$1 AND doc_kind='INV' AND fiscal_year=$2`,
@@ -1043,6 +1089,8 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', '/invoices', F(), { job_ids: [s.job] }), 400, /already on a live invoice/);
       const print = ok(await api('get', `/invoices/${inv.id}/print`, f.sales));
       expect(print.copies).toEqual(['ORIGINAL', 'DUPLICATE', 'TRIPLICATE']);
+      expect(print).toMatchObject({ document_title: 'TAX INVOICE', show_tax: true });
+      expect(inv.bill_kind).toBe('TAX_INVOICE');
       expect(print.document.invoice_number).toBe(inv.invoice_number);
     });
 
@@ -1138,10 +1186,22 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       s.receipts = [r1.id, r2.id];
     });
 
-    it('warranty credit note (within 3 months of POD) cancels the invoice and returns payments to the receipts', async () => {
-      const cn = ok(await api('post', `/invoices/${s.invoice.id}/credit-note`, F(), {
-        reason_code: 'WARRANTY_FAILURE', reason: 'failed within warranty', failed_job_id: s.job,
-      }));
+    it('warranty credit note (within the warranty from POD) cancels the invoice and returns payments to the receipts', async () => {
+      // 028: default term 3 months; the job's assembly term (6 here) drives the window when set
+      expect((await c.query(`SELECT br08_job_warranty_months($1) AS m`, [s.job])).rows[0].m).toBe(3);
+      await c.query(`UPDATE assemblies SET warranty_months=6 WHERE id=$1`, [f.assemblyId]);
+      let cn: any;
+      try {
+        expect((await c.query(`SELECT br08_job_warranty_months($1) AS m`, [s.job])).rows[0].m).toBe(6);
+        cn = ok(await api('post', `/invoices/${s.invoice.id}/credit-note`, F(), {
+          reason_code: 'WARRANTY_FAILURE', reason: 'failed within warranty', failed_job_id: s.job,
+        }));
+      } finally {
+        await c.query(`UPDATE assemblies SET warranty_months=NULL WHERE id=$1`, [f.assemblyId]);
+      }
+      const w = (await c.query(`SELECT warranty_end_date::text AS e, (warranty_start_date + interval '6 months')::date::text AS x
+                                  FROM br08_credit_notes WHERE id=$1`, [cn.id])).rows[0];
+      expect(w.e).toBe(w.x);
       expect(cn.credit_note_number).toMatch(new RegExp(`^CN/BIAPL/\\d+/${short}$`));
       expect(cn).toMatchObject({ total_paise: '106200', payments_reversed_paise: '106200', reason_code: 'WARRANTY_FAILURE' });
       expect(cn.warranty_end_date).toBeTruthy();
@@ -1251,6 +1311,24 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(m).toMatchObject({ original_job_id: s.job, original_invoice_id: s.inv2.id, warranty_status: 'IN_WARRANTY' });
       fails(await api('post', `/support-cases/${cs.id}/match-original-job`, P(), { original_job_id: s.job }), 400, /already matched/);
       s.case2 = m;
+    });
+
+    it('028: case warranty end = POD + the assembly warranty term (default 3 months; a set term is read at match)', async () => {
+      const sql = `SELECT x.warranty_end_date::text AS e, x.warranty_status AS st,
+                          (sc.original_pod_date + make_interval(months => $2::int))::date::text AS want
+                     FROM br09_support_cases sc CROSS JOIN LATERAL br09_apply_original_job(sc) x WHERE sc.id = $1`;
+      const d = (await c.query(sql, [s.case.id, 3])).rows[0];
+      expect(d.e).toBe(d.want);
+      const stored = (await c.query(`SELECT warranty_end_date::text AS e FROM br09_support_cases WHERE id=$1`, [s.case.id])).rows[0];
+      expect(stored.e).toBe(d.want);
+      await c.query('BEGIN');
+      try {
+        await c.query(`UPDATE assemblies SET warranty_months=12 WHERE id=$1`, [f.assemblyId]);
+        const t = (await c.query(sql, [s.case.id, 12])).rows[0];
+        expect(t).toMatchObject({ e: t.want, st: 'IN_WARRANTY' });
+      } finally {
+        await c.query('ROLLBACK');
+      }
     });
 
     it('Sales acknowledges (stops the acknowledgement SLA); Purchase starts review', async () => {

@@ -1742,18 +1742,18 @@ export class Br08InvoicesRow {
   supplier_address!: string;
   @ApiProperty({ type: "string" })
   customer_name!: string;
-  @ApiProperty({ type: "string" })
-  customer_gstin!: string;
-  @ApiProperty({ type: "string" })
-  customer_state_code!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  customer_gstin!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  customer_state_code!: string | null;
   @ApiProperty({ type: "string", nullable: true })
   customer_address!: string | null;
-  @ApiProperty({ type: "string" })
-  place_of_supply_state_code!: string;
-  @ApiProperty({ type: "string" })
-  place_of_supply_state_name!: string;
-  @ApiProperty({ enum: ["INTRA_STATE","INTER_STATE"] })
-  tax_regime!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  place_of_supply_state_code!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  place_of_supply_state_name!: string | null;
+  @ApiProperty({ enum: ["INTRA_STATE","INTER_STATE"], nullable: true })
+  tax_regime!: string | null;
   @ApiProperty({ type: "string", format: "int64", description: "bigint, returned as string" })
   sub_total_paise!: string;
   @ApiProperty({ type: "string", format: "int64", description: "bigint, returned as string" })
@@ -1784,6 +1784,8 @@ export class Br08InvoicesRow {
   cancelled_by_credit_note_id!: string | null;
   @ApiProperty({ enum: ["REPAIR","PRODUCT_SALES"] })
   invoice_type!: string;
+  @ApiProperty({ enum: ["TAX_INVOICE","CASH_BILL"] })
+  bill_kind!: string;
 }
 
 /** Row of `br08_invoice_jobs` as returned by SELECT * */

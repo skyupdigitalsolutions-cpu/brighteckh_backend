@@ -49,8 +49,10 @@ export class InvoicePreview {
   @ApiProperty({ type: 'string', nullable: true, description: 'Always null in a preview (no number is consumed)' })
   invoice_number!: null;
   @ApiProperty() preview!: boolean;
-  @ApiProperty({ enum: ['INTRA_STATE', 'INTER_STATE'], description: 'Server-derived from place of supply vs entity state' })
-  tax_regime!: string;
+  @ApiProperty({ enum: ['TAX_INVOICE', 'CASH_BILL'], description: 'TAX_INVOICE (customer has a GSTIN) or CASH_BILL (non-GST: no GSTIN, no place of supply / tax regime, every tax amount 0, total = taxable value). A preview without `bill_kind` picks it from the customer GSTIN.' })
+  bill_kind!: string;
+  @ApiProperty({ enum: ['INTRA_STATE', 'INTER_STATE'], nullable: true, description: 'Server-derived from place of supply vs entity state; null on a CASH_BILL' })
+  tax_regime!: string | null;
   @ApiProperty({ type: 'string', format: 'date' }) invoice_date!: string;
   @ApiProperty({ type: 'integer' }) credit_days!: number;
   @ApiProperty({ type: 'string', format: 'date' }) due_date!: string;
@@ -88,6 +90,10 @@ export class InvoiceDetail extends Br08InvoicesRow {
 export class InvoicePrint {
   @ApiProperty({ example: ['ORIGINAL', 'DUPLICATE', 'TRIPLICATE'], description: 'Render `document` once per label' })
   copies!: string[];
+  @ApiProperty({ enum: ['TAX INVOICE', 'CASH BILL'], description: 'Heading to print: TAX INVOICE, or CASH BILL for a non-GST bill' })
+  document_title!: string;
+  @ApiProperty({ description: 'false for a CASH BILL: print no GSTIN / place-of-supply / CGST / SGST / IGST rows or columns (amount only)' })
+  show_tax!: boolean;
   @ApiProperty({ type: InvoiceDetail }) document!: InvoiceDetail;
 }
 

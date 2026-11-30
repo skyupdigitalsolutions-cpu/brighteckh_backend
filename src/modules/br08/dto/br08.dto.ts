@@ -30,11 +30,18 @@ export class ProofOfDeliveryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() remarks?: string;
 }
 
+/** 028: TAX_INVOICE (customer GSTIN required) or CASH_BILL (non-GST, customer WITHOUT a GSTIN). */
+export const BILL_KINDS = ['TAX_INVOICE', 'CASH_BILL'];
+const BILL_KIND_DOC = 'Preview: omitted = picked from the customer GSTIN (none -> CASH_BILL). Issue: omitted = TAX_INVOICE (a cash bill is '
+  + 'always explicit). CASH_BILL = non-GST bill on the CB/<PREFIX>/<seq>/<YY-YY> series, refused for a customer that has a GSTIN.';
+
 export class InvoiceRequestDto {
   @ApiProperty({ type: [String], description: 'Dispatched jobs of ONE customer; each job on at most one live invoice' })
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ArrayUnique() @IsUUID('all', { each: true }) job_ids!: string[];
   @ApiPropertyOptional({ description: "Payment terms for THIS invoice (days). Defaults to the customer's credit_days." })
   @IsOptional() @IsInt() @Min(0) @Max(3650) credit_days?: number;
+  @ApiPropertyOptional({ enum: BILL_KINDS, description: BILL_KIND_DOC })
+  @IsOptional() @IsIn(BILL_KINDS) bill_kind?: string;
 }
 
 export class AllocationLineDto {
@@ -104,6 +111,8 @@ export class SalesInvoiceRequestDto {
   lines?: SalesInvoiceLineDto[];
   @ApiPropertyOptional({ description: "Payment terms for THIS invoice (days). Defaults to the customer's credit_days." })
   @IsOptional() @IsInt() @Min(0) @Max(3650) credit_days?: number;
+  @ApiPropertyOptional({ enum: BILL_KINDS, description: BILL_KIND_DOC })
+  @IsOptional() @IsIn(BILL_KINDS) bill_kind?: string;
 }
 
 /** GET /payments: receipt list (Finance advance picker, receipts register). Purchase-desk paging conventions. */

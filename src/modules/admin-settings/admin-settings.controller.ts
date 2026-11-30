@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ApiAuth, ApiStdErrors } from '../../common/swagger/api-docs';
 import { RolesGuard } from '../../common/auth/roles.guard';
@@ -9,7 +9,8 @@ import { Br08GstRateConfigRow } from '../../common/swagger/rows.generated';
 import { AdminSettingsService } from './admin-settings.service';
 import {
   AdminAuthorisersDto, AdminCompanyRow, AdminCompanySettings, AdminHolidayDto, AdminNumbering, AdminPoliciesDto,
-  AdminProfileDto, GstRateDto, TestSlaTarget, TestSlaTargetDto, WorkingHoursDto,
+  AdminProfileDto, GstRateDto, TestSlaTarget, TestSlaTargetDto, WarrantyTermDto, WarrantyTermPage, WarrantyTermRow,
+  WarrantyTermsQueryDto, WorkingHoursDto,
 } from './admin-settings.dto';
 
 interface Actor { id: string; role: string; companyId: string }
@@ -94,4 +95,20 @@ export class AdminSettingsController {
   @ApiOperation({ summary: 'GLOBAL: BR-07 test-start SLA for one job priority' })
   @ApiOkResponse({ type: [TestSlaTarget] })
   setTestSla(@Body() dto: TestSlaTargetDto, @CurrentActor() a: Actor) { return this.svc.setTestSlaTarget(dto, a); }
+
+  @Get('warranty-terms')
+  @ApiOperation({
+    summary: 'GLOBAL: repair warranty term per assembly (months from proof of delivery; null = default 3)',
+    description: 'Paginated -> { rows, total, page, page_size, default_months }. `search` (code / name), `only_set`. Assemblies with '
+      + 'their own term first. The term drives the BR-08 WARRANTY_FAILURE credit-note window and the BR-09 case warranty status.',
+  })
+  @ApiOkResponse({ type: WarrantyTermPage })
+  warrantyTerms(@Query() q: WarrantyTermsQueryDto) { return this.svc.warrantyTerms(q); }
+
+  @Put('warranty-terms/:assemblyId')
+  @ApiOperation({ summary: "GLOBAL: set (1-120 months) or clear (null = default 3) one assembly's repair warranty term. Audited." })
+  @ApiOkResponse({ type: WarrantyTermRow })
+  setWarrantyTerm(
+    @Param('assemblyId', ParseUUIDPipe) id: string, @Body() dto: WarrantyTermDto, @CurrentActor() a: Actor,
+  ) { return this.svc.setWarrantyTerm(id, dto, a); }
 }

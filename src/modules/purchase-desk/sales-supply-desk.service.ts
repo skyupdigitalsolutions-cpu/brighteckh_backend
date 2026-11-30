@@ -173,7 +173,8 @@ export class SalesSupplyDeskService {
       SELECT y.*, y.readiness AS bucket FROM (
       SELECT o.id AS sales_order_id, o.sales_order_number, o.status AS order_status,
              o.customer_id, c.customer_name, c.customer_code, c.state_code AS customer_state_code,
-             CASE WHEN c.state_code IS NULL OR le.state_code IS NULL THEN NULL
+             CASE WHEN c.gstin IS NULL THEN 'CASH_BILL' ELSE 'TAX_INVOICE' END AS bill_kind,
+             CASE WHEN c.gstin IS NULL OR c.state_code IS NULL OR le.state_code IS NULL THEN NULL
                   WHEN c.state_code = le.state_code THEN 'INTRA_STATE' ELSE 'INTER_STATE' END AS tax_regime,
              ln.invoiceable_taxable_paise::text AS invoiceable_taxable_paise,
              ln.uninvoiced_taxable_paise::text AS uninvoiced_taxable_paise,
@@ -220,8 +221,7 @@ export class SalesSupplyDeskService {
                       OR le.bank_name IS NULL OR le.bank_account_no IS NULL OR le.bank_ifsc IS NULL
                    THEN 'company invoicing profile incomplete (prefix, GSTIN, state, address, bank name / account / IFSC)'
                  WHEN c.status <> 'APPROVED' THEN 'customer is ' || c.status || ': an invoice needs an APPROVED customer'
-                 WHEN c.gstin IS NULL OR c.state_code IS NULL THEN 'customer GSTIN and state are required for a tax invoice'
-            END) AS reason) blk ON true
+            END) AS reason) blk ON true  -- 028: a customer without GSTIN is no longer blocked (bill_kind CASH_BILL)
        WHERE o.company_id = $1 AND o.status IN ('VERIFIED', 'PART_DELIVERED', 'DELIVERED')
          AND ln.uninvoiced_taxable_paise > 0
          AND ($2::text IS NULL OR o.sales_order_number ILIKE $2 OR c.customer_name ILIKE $2 OR c.customer_code ILIKE $2)

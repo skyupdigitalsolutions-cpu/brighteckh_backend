@@ -96,7 +96,7 @@ export class Br08Controller {
 
   @Post('invoices/preview')
   @Roles(Role.FINANCE)
-  @ApiOperation({ summary: 'Compute the invoice (lines, GST, totals) without issuing or consuming a number' })
+  @ApiOperation({ summary: 'Compute the invoice (lines, GST, totals) without issuing or consuming a number. `bill_kind` omitted = picked from the customer GSTIN (none -> CASH_BILL, non-GST)' })
   @ApiCreatedResponse({ type: InvoicePreview })
   preview(@Body() dto: InvoiceRequestDto, @CurrentActor() actor: Actor) {
     return this.svc.previewInvoice(dto, actor);
@@ -104,7 +104,7 @@ export class Br08Controller {
 
   @Post('invoices')
   @Roles(Role.FINANCE)
-  @ApiOperation({ summary: 'Issue a tax invoice (immutable). Lines = authorised quote; GST from place of supply; D6 gate. One invoice per dispatch: all jobs from one dispatch batch.' })
+  @ApiOperation({ summary: 'Issue a tax invoice (immutable), or with bill_kind CASH_BILL a non-GST cash bill (CB/<PREFIX>/<seq>/<YY-YY>) for a customer without GSTIN. Lines = authorised quote; GST from place of supply; D6 gate. One invoice per dispatch: all jobs from one dispatch batch.' })
   @ApiCreatedResponse({ type: InvoiceDetail })
   issue(@Body() dto: InvoiceRequestDto, @CurrentActor() actor: Actor) {
     return this.svc.issueInvoice(dto, actor);
@@ -121,7 +121,7 @@ export class Br08Controller {
   @Post('sales-invoices')
   @Roles(Role.FINANCE)
   @ApiIdempotencyKey()
-  @ApiOperation({ summary: 'PRODUCT_SALES: issue a tax invoice on the SAME BR-08 series for a BR-11 Sales Order (no repair Job ID). Idempotent on the key.' })
+  @ApiOperation({ summary: 'PRODUCT_SALES: issue a tax invoice on the SAME BR-08 series (or bill_kind CASH_BILL: a non-GST cash bill on the CB series, customer without GSTIN) for a BR-11 Sales Order (no repair Job ID). Idempotent on the key.' })
   @ApiCreatedResponse({ type: InvoiceDetail })
   issueSales(@Body() dto: SalesInvoiceRequestDto, @Headers('idempotency-key') idem: string, @CurrentActor() actor: Actor) {
     return this.svc.issueSalesInvoice(dto, idem, actor);

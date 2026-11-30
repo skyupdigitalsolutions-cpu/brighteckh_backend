@@ -221,8 +221,8 @@ export const INVOICE_READINESS = ['READY', 'WAITING', 'BLOCKED'] as const;
 const READINESS_DOC =
   'READY = at least one line has invoiceable quantity left under the configured trigger (br11_line_invoiceable_qty - '
   + 'br11_line_invoiced_qty > 0). WAITING = nothing invoiceable yet (e.g. not dispatched / delivered). BLOCKED = the server would '
-  + 'refuse an invoice now: trigger unset or MILESTONE, no active PRODUCT_SALE GST rate, customer not APPROVED, or customer '
-  + 'GSTIN / state missing (blocked_reason says which).';
+  + 'refuse an invoice now: trigger unset or MILESTONE, no active PRODUCT_SALE GST rate, company invoicing profile incomplete or '
+  + 'customer not APPROVED (blocked_reason says which). A customer without GSTIN is not blocked: bill_kind = CASH_BILL (028).';
 
 export class InvoiceQueueQueryDto extends PageQueryDto {
   @apply([
@@ -244,7 +244,9 @@ export class InvoiceQueueRow extends SupplyCustomer {
   @ApiProperty() sales_order_number!: string;
   @ApiProperty({ enum: ['VERIFIED', 'PART_DELIVERED', 'DELIVERED'] }) order_status!: string;
   @nullableStr('customers.state_code') customer_state_code!: string | null;
-  @ApiProperty({ type: 'string', nullable: true, enum: ['INTRA_STATE', 'INTER_STATE'], description: 'customer state vs company state; null if either is missing' })
+  @ApiProperty({ enum: ['TAX_INVOICE', 'CASH_BILL'], description: 'What Finance issues: CASH_BILL (non-GST) when the customer has no GSTIN (028)' })
+  bill_kind!: string;
+  @ApiProperty({ type: 'string', nullable: true, enum: ['INTRA_STATE', 'INTER_STATE'], description: 'customer state vs company state; null if either is missing or for a CASH_BILL' })
   tax_regime!: string | null;
   @paise('Taxable value invoiceable under the trigger: sum of round(remaining invoiceable qty x unit price). 0 when the config gate is closed; for a customer- or profile-BLOCKED row it is what becomes invoiceable once unblocked') invoiceable_taxable_paise!: string;
   @paise('Not-yet-invoiced value of the whole order: sum of round((accepted - invoiced) x unit price) over live lines') uninvoiced_taxable_paise!: string;

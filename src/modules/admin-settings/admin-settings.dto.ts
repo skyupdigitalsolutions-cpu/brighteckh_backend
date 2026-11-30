@@ -167,3 +167,40 @@ export class AdminNumbering {
   @ApiProperty({ type: 'string', nullable: true, example: 'BIAPL' }) doc_prefix!: string | null;
   @ApiProperty({ type: [NumberingSeries] }) series!: NumberingSeries[];
 }
+
+// ---------------------------------------------------------------- warranty terms (migration 028)
+/** Repair warranty term per assembly (the customer-equipment master BR-02 jobs point at). NULL = default 3 months. */
+export const DEFAULT_WARRANTY_MONTHS = 3;
+
+export class WarrantyTermsQueryDto {
+  @ApiPropertyOptional({ type: 'integer', minimum: 1, default: 1 })
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100000) page?: number;
+  @ApiPropertyOptional({ type: 'integer', minimum: 1, maximum: 100, default: 25 })
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) page_size?: number;
+  @ApiPropertyOptional({ maxLength: 100, description: 'Assembly code or name (case-insensitive substring)' })
+  @IsOptional() @IsString() @MaxLength(100) search?: string;
+  @ApiPropertyOptional({ enum: ['true', 'false'], description: 'true = only assemblies with their own term' })
+  @IsOptional() @IsIn(['true', 'false']) only_set?: string;
+}
+
+export class WarrantyTermDto {
+  @ApiProperty({ type: 'integer', nullable: true, minimum: 1, maximum: 120, description: 'Months from proof of delivery; null = use the default (3)' })
+  @ValidateIf((_, v) => v !== null) @IsInt() @Min(1) @Max(120) warranty_months!: number | null;
+}
+
+export class WarrantyTermRow {
+  @ApiProperty({ format: 'uuid' }) assembly_id!: string;
+  @ApiProperty() assembly_code!: string;
+  @ApiProperty() assembly_name!: string;
+  @ApiProperty({ enum: ['PENDING_APPROVAL', 'APPROVED', 'INACTIVE', 'REJECTED'] }) status!: string;
+  @ApiProperty({ type: 'integer', nullable: true, description: 'assemblies.warranty_months (null = default)' }) warranty_months!: number | null;
+  @ApiProperty({ type: 'integer', description: 'The term the BR-08 credit-note window and BR-09 warranty status use' }) effective_months!: number;
+}
+
+export class WarrantyTermPage {
+  @ApiProperty({ type: [WarrantyTermRow] }) rows!: WarrantyTermRow[];
+  @ApiProperty({ type: 'integer' }) total!: number;
+  @ApiProperty({ type: 'integer' }) page!: number;
+  @ApiProperty({ type: 'integer' }) page_size!: number;
+  @ApiProperty({ type: 'integer', example: 3 }) default_months!: number;
+}

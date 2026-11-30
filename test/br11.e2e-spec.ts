@@ -508,6 +508,43 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       fails(await api('post', '/sales-invoices', P(), { sales_order_id: s.so.id }, { 'Idempotency-Key': idem() }), 403);
     });
 
+    it('cash bill (028): a no-GSTIN customer gets a non-GST product bill (CB series, amount only); the queue says CASH_BILL', async () => {
+      const cust = (await c.query(
+        `SELECT o.customer_id, c.gstin FROM br11_sales_orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1`, [s.so.id])).rows[0];
+      await c.query(`UPDATE customers SET gstin=NULL WHERE id=$1`, [cust.customer_id]);
+      try {
+        fails(await api('post', '/sales-invoices/preview', F(), { sales_order_id: s.so.id, bill_kind: 'TAX_INVOICE' }), 400, /no GSTIN.*cash bill/);
+        const pv = ok(await api('post', '/sales-invoices/preview', F(), { sales_order_id: s.so.id }));
+        expect(pv).toMatchObject({
+          bill_kind: 'CASH_BILL', invoice_type: 'PRODUCT_SALES', tax_regime: null, sub_total_paise: 4 * PRICE,
+          cgst_paise: 0, sgst_paise: 0, igst_paise: 0, total_paise: 4 * PRICE,
+        });
+        expect(pv.lines[0]).toMatchObject({ hsn_sac: '8532', quantity: 4 });
+        expect([pv.lines[0].cgst_rate, pv.lines[0].sgst_rate, pv.lines[0].igst_rate].map(Number)).toEqual([0, 0, 0]);
+        const q = await desk('invoice-queue', `search=${encodeURIComponent(s.soNumber)}`, F());
+        expect(q.rows[0]).toMatchObject({ bill_kind: 'CASH_BILL', readiness: 'READY', blocked_reason: null, tax_regime: null });
+        // issue default stays TAX_INVOICE -> refused; the cash bill itself is issued in a rolled-back transaction (no number kept)
+        fails(await api('post', '/sales-invoices', F(), { sales_order_id: s.so.id }, { 'Idempotency-Key': idem() }), 400, /no GSTIN/);
+        await c.query('BEGIN');
+        try {
+          const id = (await c.query(`SELECT br08_issue_sales_invoice($1,$2,$3,NULL,NULL,$4,'CASH_BILL') AS id`,
+            [f.companyId, f.finance, s.so.id, `it-cb-${RUN}`])).rows[0].id;
+          const inv = (await c.query(`SELECT invoice_number, bill_kind, invoice_type, customer_gstin, tax_regime, total_paise::text,
+                                             sub_total_paise::text, (cgst_paise + sgst_paise + igst_paise)::text AS tax
+                                        FROM br08_invoices WHERE id=$1`, [id])).rows[0];
+          expect(inv).toMatchObject({ bill_kind: 'CASH_BILL', invoice_type: 'PRODUCT_SALES', customer_gstin: null, tax_regime: null,
+            total_paise: String(4 * PRICE), sub_total_paise: String(4 * PRICE), tax: '0' });
+          expect(inv.invoice_number).toMatch(/^CB\/BIAPL\/\d+\/\d{2}-\d{2}$/);
+        } finally {
+          await c.query('ROLLBACK');
+        }
+      } finally {
+        await c.query(`UPDATE customers SET gstin=$2 WHERE id=$1`, [cust.customer_id, cust.gstin]);
+      }
+      fails(await api('post', '/sales-invoices/preview', F(), { sales_order_id: s.so.id, bill_kind: 'CASH_BILL' }), 400, /has a GSTIN/);
+      expect((await desk('invoice-queue', `search=${encodeURIComponent(s.soNumber)}`, F())).rows[0].bill_kind).toBe('TAX_INVOICE');
+    });
+
     it('C05/C06/C07: issued on the BR-08 INV series as PRODUCT_SALES with no Job rows; same key returns the same invoice', async () => {
       const key = idem();
       s.inv1 = ok(await api('post', '/sales-invoices', F(), { sales_order_id: s.so.id }, { 'Idempotency-Key': key }));

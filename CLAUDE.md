@@ -217,7 +217,7 @@ with the client in the build session.
 1. Quote total composition (CLAUDE.md §5) — a quote revision with non-zero revision-level
    `freight_charge` or `inspection_fee_pre_tax` is BLOCKED from invoicing (not silently dropped),
    and so is an authorisation whose amount ≠ quote-lines total (partial acceptance). Needs sign-off.
-2. Unregistered (no-GSTIN) customers cannot be invoiced.
+2. ~~Unregistered (no-GSTIN) customers cannot be invoiced.~~ RESOLVED by migration 028: they get a non-GST CASH BILL (§4k).
 3. All quote line types use the default HSN 998732 @ 18%. MATERIAL lines (spare parts) may
    need a goods HSN/rate — add rows to `br08_gst_rate_config` once Finance confirms.
 4. Credit notes are full-value only; no partial credit note. Money reversed by a credit note
@@ -805,15 +805,41 @@ Tests save + restore every config row they touch, so a test run never wipes the 
 - Calendar unchanged (Mon–Fri 09:30–18:30, Sat 09:30–16:00, lunch 13:30–14:15); holidays not loaded (client list pending).
 
 **FLAGGED (needs a schema / product decision, not built):**
-1. No-GST customer CASH BILL: no non-GST bill type exists (BR-08 requires customer GSTIN + state and always computes GST).
-   Needs an invoice type, its numbering series, a print format and the rule for who may issue one.
-2. Warranty "varies by product": no per-product warranty field exists. BR-08 / BR-09 still use 3 months from POD.
+1. ~~No-GST customer CASH BILL~~ — BUILT in migration 028 (§4k).
+2. ~~Warranty "varies by product"~~ — BUILT in migration 028 as a per-ASSEMBLY term (§4k).
 3. Finance-report access authoriser "MD & ACCOUNTS": `br10_authority_config` holds ONE role; MANAGEMENT is set. A second
    (FINANCE) approval needs a model change, and whether both or either must approve is unconfirmed.
 4. One invoice per dispatch for PRODUCT sales: a product invoice covers an order's invoiceable quantity and can span several
    outwards; per-outward invoicing needs a source-model change.
 5. Every item's `hsn_tax` is currently empty on staging, so product invoicing is refused until HSN codes are entered.
 6. Ageing basis (days past due date vs. invoice date) was not stated; the existing due-date basis is kept.
+
+## 4k. Cash bill (non-GST) + per-assembly warranty terms — migration 028 (30 Nov 2026)
+
+Client-confirmed (26 Nov 2026 answers). Tests: `test/flow.e2e-spec.ts` (BR-08 "cash bill (028)", warranty credit note, BR-09
+"028: case warranty end"), `test/br11.e2e-spec.ts` ("cash bill (028)"), `test/admin-settings.e2e-spec.ts` ("warranty terms").
+- **Cash bill:** `br08_invoices.bill_kind` TAX_INVOICE (default, all existing rows) | CASH_BILL. Same row / same rules as a tax
+  invoice (FINANCE only, immutable, receipts, allocations, credit notes, print) but: own FY series `CB/<PREFIX>/<seq>/<YY-YY>`
+  (`br08_fy_counters.doc_kind 'CB'`; the invoice unique key is now per bill kind), no customer GSTIN, no place of supply / tax
+  regime, every tax column 0, so total = taxable (pre-tax) value (CHECK `br08_invoices_bill_kind_shape`). REPAIR and PRODUCT_SALES.
+  `br08_resolve_bill_kind`: TAX_INVOICE needs the customer GSTIN + state ("issue a cash bill instead"); CASH_BILL is refused when
+  the customer HAS a GSTIN. API: `bill_kind` on `POST /invoices(/preview)` and `/sales-invoices(/preview)`. Preview omitted =
+  automatic from the GSTIN; issue omitted = TAX_INVOICE (a cash bill is always explicit). `GET /invoices/:id/print` adds
+  `document_title` (TAX INVOICE / CASH BILL) and `show_tax` (false = print no GSTIN / place of supply / GST rows). The invoice
+  queue no longer blocks a no-GSTIN customer: it returns `bill_kind` CASH_BILL. Admin numbering lists the CB series.
+- **Warranty terms:** `assemblies.warranty_months` (1-120, NULL = default 3). `br08_job_warranty_months(job)` (job -> unit ->
+  group -> assembly) drives the BR-08 WARRANTY_FAILURE credit-note window and the BR-09 case warranty end / status. Edited by
+  SYSTEM_ADMIN: `GET /admin/settings/warranty-terms` (+ `search`, `only_set`), `PUT /admin/settings/warranty-terms/:assemblyId`
+  `{ warranty_months | null }` (audit `ASSEMBLY_WARRANTY_TERM_SET`). Global (assemblies have no company).
+
+**OPEN DECISIONS (028, flagged, not resolved):**
+1. Cash bill amount = the pre-tax value with no GST added (as the client answer and the 247:52979 design show). A GST-registered
+   supplier selling to an unregistered (B2C) buyer is normally still liable for GST; Finance / the CA should confirm the cash bill
+   is right in law (vs a B2C tax invoice with GST and no buyer GSTIN).
+2. Warranty is per ASSEMBLY (the repaired equipment), not per Item Master product: every warranty check today is about a repaired
+   job. Product-sale warranty (BR-11 items) is still not modelled (BR-11 open decision 6), so no item-level term was added.
+3. The term is read when the check runs, not snapshotted at dispatch / invoice: changing an assembly's term moves open windows.
+4. Who owns warranty terms: built as SYSTEM_ADMIN (Admin Settings); the master owner (Purchase / BR-01) may be the right editor.
 
 ## 4e. Working calendar — migration 012, src/modules/calendar
 

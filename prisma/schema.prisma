@@ -40,6 +40,7 @@ model assemblies {
   repairable              Boolean                   @default(true)
   saleable                Boolean                   @default(false)
   created_at              DateTime                  @default(now()) @db.Timestamptz(6)
+  warranty_months         Int?
   inward_equipment_groups inward_equipment_groups[]
 }
 
@@ -2071,12 +2072,12 @@ model br08_invoices {
   supplier_state_name                                             String                      @db.VarChar(80)
   supplier_address                                                String
   customer_name                                                   String                      @db.VarChar(200)
-  customer_gstin                                                  String                      @db.VarChar(15)
-  customer_state_code                                             String                      @db.Char(2)
+  customer_gstin                                                  String?                     @db.VarChar(15)
+  customer_state_code                                             String?                     @db.Char(2)
   customer_address                                                String?
-  place_of_supply_state_code                                      String                      @db.Char(2)
-  place_of_supply_state_name                                      String                      @db.VarChar(80)
-  tax_regime                                                      String                      @db.VarChar(12)
+  place_of_supply_state_code                                      String?                     @db.Char(2)
+  place_of_supply_state_name                                      String?                     @db.VarChar(80)
+  tax_regime                                                      String?                     @db.VarChar(12)
   sub_total_paise                                                 BigInt
   cgst_paise                                                      BigInt
   sgst_paise                                                      BigInt
@@ -2092,6 +2093,7 @@ model br08_invoices {
   cancelled_at                                                    DateTime?                   @db.Timestamptz(6)
   cancelled_by_credit_note_id                                     String?                     @db.Uuid
   invoice_type                                                    String                      @default("REPAIR") @db.VarChar(14)
+  bill_kind                                                       String                      @default("TAX_INVOICE") @db.VarChar(12)
   br08_credit_notes                                               br08_credit_notes?
   br08_invoice_jobs                                               br08_invoice_jobs[]
   br08_invoice_lines                                              br08_invoice_lines[]
@@ -2099,16 +2101,16 @@ model br08_invoices {
   customers                                                       customers                   @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   legal_entities                                                  legal_entities              @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   employees                                                       employees                   @relation(fields: [company_id, issued_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-  gst_states_br08_invoices_customer_state_codeTogst_states        gst_states                  @relation("br08_invoices_customer_state_codeTogst_states", fields: [customer_state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
-  gst_states_br08_invoices_place_of_supply_state_codeTogst_states gst_states                  @relation("br08_invoices_place_of_supply_state_codeTogst_states", fields: [place_of_supply_state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
+  gst_states_br08_invoices_customer_state_codeTogst_states        gst_states?                 @relation("br08_invoices_customer_state_codeTogst_states", fields: [customer_state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
+  gst_states_br08_invoices_place_of_supply_state_codeTogst_states gst_states?                 @relation("br08_invoices_place_of_supply_state_codeTogst_states", fields: [place_of_supply_state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
   gst_states_br08_invoices_supplier_state_codeTogst_states        gst_states                  @relation("br08_invoices_supplier_state_codeTogst_states", fields: [supplier_state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
   br08_payment_allocations                                        br08_payment_allocations[]
   br08_sales_invoice_sources                                      br08_sales_invoice_sources?
   br09_credit_note_requests                                       br09_credit_note_requests[]
   br09_support_cases                                              br09_support_cases[]
 
-  @@unique([company_id, fiscal_year, invoice_seq])
   @@unique([company_id, id])
+  @@unique([company_id, bill_kind, fiscal_year, invoice_seq], map: "br08_invoices_company_kind_fy_seq_key")
   @@index([company_id, customer_id, invoice_status], map: "idx_br08_invoice_customer")
 }
 

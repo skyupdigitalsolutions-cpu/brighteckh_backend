@@ -187,4 +187,36 @@ describe('Admin settings (027)', () => {
     const rows = ok<any[]>(await api('put', '/admin/settings/test-sla-targets', f.admin, { priority: 'URGENT', target_amount: 6, target_unit: 'WORKING_HOUR' }));
     expect(rows.find((r) => r.priority === 'URGENT')).toMatchObject({ target_amount: 6, target_unit: 'WORKING_HOUR', event_code: 'BR07_TEST_START' });
   });
+
+  it('warranty terms (028): per-assembly months, default 3; set / clear audited; SYSTEM_ADMIN only; bad input 400', async () => {
+    const code = (await c.query(`SELECT assembly_code FROM assemblies WHERE id=$1`, [f.assemblyId])).rows[0].assembly_code;
+    const page = ok(await api('get', `/admin/settings/warranty-terms?search=${encodeURIComponent(code)}`, f.admin));
+    expect(page).toMatchObject({ total: 1, default_months: 3 });
+    expect(page.rows[0]).toEqual({
+      assembly_id: f.assemblyId, assembly_code: code, assembly_name: expect.any(String), status: expect.any(String),
+      warranty_months: null, effective_months: 3,
+    });
+    try {
+      const set = ok(await api('put', `/admin/settings/warranty-terms/${f.assemblyId}`, f.admin, { warranty_months: 12 }));
+      expect(set).toMatchObject({ assembly_id: f.assemblyId, warranty_months: 12, effective_months: 12 });
+      expect(ok(await api('get', `/admin/settings/warranty-terms?only_set=true&search=${encodeURIComponent(code)}`, f.admin)).total).toBe(1);
+      const audit = (await c.query(`SELECT before_state->>'warranty_months' AS was, after_state->>'warranty_months' AS now
+                                      FROM activity_audit_log WHERE entity_id=$1 AND action='ASSEMBLY_WARRANTY_TERM_SET'
+                                     ORDER BY changed_at DESC LIMIT 1`, [f.assemblyId])).rows[0];
+      expect(audit).toEqual({ was: null, now: '12' });
+      for (const bad of [0, 121, 2.5, 'six']) {
+        fails(await api('put', `/admin/settings/warranty-terms/${f.assemblyId}`, f.admin, { warranty_months: bad }), 400);
+      }
+      fails(await api('put', `/admin/settings/warranty-terms/${f.assemblyId}`, f.admin, {}), 400);
+      fails(await api('put', '/admin/settings/warranty-terms/00000000-0000-4000-8000-000000000000', f.admin, { warranty_months: 6 }), 404);
+      for (const who of [f.purchase, f.mgmt, f.finance, f.sales]) {
+        fails(await api('get', '/admin/settings/warranty-terms', who), 403);
+        fails(await api('put', `/admin/settings/warranty-terms/${f.assemblyId}`, who, { warranty_months: 6 }), 403);
+      }
+      const cleared = ok(await api('put', `/admin/settings/warranty-terms/${f.assemblyId}`, f.admin, { warranty_months: null }));
+      expect(cleared).toMatchObject({ warranty_months: null, effective_months: 3 });
+    } finally {
+      await c.query(`UPDATE assemblies SET warranty_months=NULL WHERE id=$1`, [f.assemblyId]);
+    }
+  });
 });

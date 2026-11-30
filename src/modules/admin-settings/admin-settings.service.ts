@@ -1,6 +1,7 @@
 import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
+import { likeTerm } from '../purchase-desk/purchase-desk.service';
 import { Br08Service } from '../br08/br08.service';
 import { Br09Service } from '../br09/br09.service';
 import { Br10Service } from '../br10/br10.service';
@@ -9,8 +10,8 @@ import { CalendarService } from '../calendar/calendar.service';
 import { CompanyConfigService } from '../company-config/company-config.service';
 import { CompanyPolicyDto } from '../company-config/company-config.dto';
 import {
-  AdminAuthorisersDto, AdminHolidayDto, AdminPoliciesDto, AdminProfileDto, GstRateDto, SETTINGS_TABS, TestSlaTargetDto,
-  WorkingHoursDto,
+  AdminAuthorisersDto, AdminHolidayDto, AdminPoliciesDto, AdminProfileDto, DEFAULT_WARRANTY_MONTHS, GstRateDto, SETTINGS_TABS,
+  TestSlaTargetDto, WarrantyTermDto, WarrantyTermsQueryDto, WorkingHoursDto,
 } from './admin-settings.dto';
 
 interface Actor { id: string; role: string; companyId: string }
@@ -122,6 +123,7 @@ export class AdminSettingsService {
       INV: ['Tax invoice', '<PREFIX>/<n>/<YY-YY>', (n) => `${p}/${n}/${short}`],
       DC: ['Delivery challan', '<n>/<PREFIX>/NA/<YYYY-YY>', (n) => `${n}/${p}/NA/${fiscalYear}`],
       CN: ['Credit note', 'CN/<PREFIX>/<n>/<YY-YY>', (n) => `CN/${p}/${n}/${short}`],
+      CB: ['Cash bill (non-GST)', 'CB/<PREFIX>/<n>/<YY-YY>', (n) => `CB/${p}/${n}/${short}`],
     };
     const pad = (n: number) => String(n).padStart(6, '0');
     const series = [
@@ -283,5 +285,44 @@ export class AdminSettingsService {
     return (await this.pg.query(
       `SELECT priority, target_amount, target_unit, event_code FROM br07_test_sla_targets
         ORDER BY array_position(ARRAY['NORMAL','URGENT','CRITICAL']::varchar[], priority)`)).rows;
+  }
+
+  // ---- GLOBAL: repair warranty term per assembly (028). assemblies is shared by both companies.
+  private static readonly WARRANTY_SQL = `
+    SELECT a.id AS assembly_id, a.assembly_code, a.assembly_name, a.status, a.warranty_months,
+           COALESCE(a.warranty_months, ${DEFAULT_WARRANTY_MONTHS})::int AS effective_months
+      FROM assemblies a`;
+
+  async warrantyTerms(q: WarrantyTermsQueryDto) {
+    const page = q.page ?? 1;
+    const pageSize = q.page_size ?? 25;
+    const s = q.search?.trim();
+    const term = likeTerm(s);
+    const where = `WHERE ($1::text IS NULL OR a.assembly_code ILIKE $1 OR a.assembly_name ILIKE $1)
+                     AND ($2::boolean IS NOT TRUE OR a.warranty_months IS NOT NULL)`;
+    const params = [term, q.only_set === 'true'];
+    const [total, rows] = await Promise.all([
+      this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM assemblies a ${where}`, params),
+      this.pg.query(`${AdminSettingsService.WARRANTY_SQL} ${where}
+        ORDER BY (a.warranty_months IS NULL), a.assembly_code LIMIT $3 OFFSET $4`, [...params, pageSize, (page - 1) * pageSize]),
+    ]);
+    return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize, default_months: DEFAULT_WARRANTY_MONTHS };
+  }
+
+  async setWarrantyTerm(assemblyId: string, dto: WarrantyTermDto, actor: Actor) {
+    try {
+      await this.pg.tx(async (c: PoolClient) => {
+        const before = (await c.query(`SELECT id, assembly_code, warranty_months FROM assemblies WHERE id=$1 FOR UPDATE`, [assemblyId])).rows[0];
+        if (!before) throw new NotFoundException('assembly not found');
+        const after = (await c.query(
+          `UPDATE assemblies SET warranty_months=$2 WHERE id=$1 RETURNING id, assembly_code, warranty_months`,
+          [assemblyId, dto.warranty_months])).rows[0];
+        await c.query(
+          `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+           VALUES ($1,$2,'assemblies',$3,'ASSEMBLY_WARRANTY_TERM_SET',$4,$5)`,
+          [actor.companyId, actor.id, assemblyId, before, after]);
+      });
+    } catch (e) { this.rethrow(e); }
+    return (await this.pg.query(`${AdminSettingsService.WARRANTY_SQL} WHERE a.id=$1`, [assemblyId])).rows[0];
   }
 }
