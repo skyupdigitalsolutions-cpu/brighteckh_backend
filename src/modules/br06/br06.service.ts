@@ -514,6 +514,7 @@ export class Br06Service {
            SELECT SUM(gl.accepted_quantity + gl.rejected_quantity + gl.held_quantity) AS posted
              FROM br06_grn_lines gl
             WHERE gl.po_line_id = pl.id AND gl.posted_at IS NOT NULL
+              AND gl.replacement_of_return_line_id IS NULL  -- BR-13 supplier replacements never complete the original order
          ) x ON true
         WHERE pl.po_id = $1 AND COALESCE(x.posted, 0) < pl.quantity
         LIMIT 1`,
@@ -642,7 +643,8 @@ export class Br06Service {
   }
 
   // Returns the full currently-quarantined-and-not-yet-returned amount for
-  // this line (rejected + held - already returned). Goes through the
+  // this line (rejected + held - already returned - quantity committed to a
+  // BR-13 supplier return case that has not left yet). Goes through the
   // existing /inventory/supplier-returns path (QUARANTINE -> SUPPLIER_RETURN).
   async initiateSupplierReturn(grnLineId: string, actor: Actor) {
     const line = await this.pg.query(
@@ -653,9 +655,18 @@ export class Br06Service {
     if (line.rows[0].company_id !== actor.companyId) throw new ForbiddenException('GRN line belongs to another company');
     if (!line.rows[0].posted_at) throw new BadRequestException('GRN line has not been posted yet');
 
+    // BR-13 (migration 032): quarantine qty on a live BR-13 return line (REQUESTED / AUTHORISED) is reserved for that
+    // case until it is handed over (handover adds it to returned_quantity), so the legacy whole-remainder return skips it.
+    const committed = await this.pg.query<{ q: string }>(
+      `SELECT COALESCE(sum(qty - br13_line_outward_qty(id, true)), 0)::text AS q FROM br06_supplier_return_lines
+        WHERE source_grn_line_id = $1 AND source_location = 'QUARANTINE' AND status IN ('REQUESTED','AUTHORISED')`,
+      [grnLineId],
+    );
     const remaining = Number(line.rows[0].rejected_quantity) + Number(line.rows[0].held_quantity)
-      - Number(line.rows[0].returned_quantity);
-    if (remaining <= 0) throw new BadRequestException('nothing left in quarantine for this line to return');
+      - Number(line.rows[0].returned_quantity) - Number(committed.rows[0].q);
+    if (remaining <= 0) {
+      throw new BadRequestException('nothing left in quarantine for this line to return (any remainder is on a BR-13 supplier return case)');
+    }
 
     const item = await this.pg.query<{ br01_item_id: string }>(
       `SELECT br01_item_id FROM br03_item_catalog_bridge WHERE id=$1`, [line.rows[0].item_bridge_id],

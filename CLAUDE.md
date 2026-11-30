@@ -66,6 +66,8 @@ was missing — built + live-tested. Build the API modules incrementally:
    + BR-06 SALES_ORDER routes + BR-08 PRODUCT_SALES routes. See §4h.
 10. **BR-12** (customer returns / RMA for BR-11 product sales) — DONE, migrations 029/030/031, src/modules/br12
    + BR-08 SALES_RETURN credit note / refund adapter + BR-11 replacement-outward adapter. See §4l.
+11. **BR-13** (supplier returns & AP recovery) — DONE, migration 032, src/modules/br13 + BR-06 supplier-return source /
+   replacement GRN + the SEPARATE BR-08 supplier-AP adapter. See §4m.
 
 Each module: `*.module.ts`, `*.controller.ts`, `*.service.ts`, DTOs with
 `class-validator`. Services use `PgService.tx()` for writes, `PrismaService` for
@@ -794,8 +796,8 @@ Tests save + restore every config row they touch, so a test run never wipes the 
 - **`company_policy_config`** (`GET` any role / `PUT /company-config` SYSTEM_ADMIN; omitted = unchanged, null = clear):
   `max_discount_percent` = 5 is ENFORCED by `trg_br04_discount_threshold` (replaces 001's 10% `check4`; unset = 10%).
   STORED ONLY (nothing consumes them yet): customer return window 15 d, supplier return window 15–20 d, return freight payer
-  CUSTOMER, quote follow-up 5 d, RMA turnaround target (unset), customer-return authoriser PURCHASE (RMA approver, enforced by BR-12 since 029/031), supplier refund / AP FINANCE,
-  KPI sign-off MANAGEMENT.
+  CUSTOMER, quote follow-up 5 d, RMA turnaround target (unset), customer-return authoriser PURCHASE (RMA approver, enforced by BR-12 since 029/031), supplier refund / AP FINANCE
+  (BR-13 AP officer, enforced since 032), supplier-return authoriser PURCHASE (enforced by BR-13 since 032), KPI sign-off MANAGEMENT.
 - **BR-11** (`PUT /sales-config/policy`): invoice trigger DISPATCH, payment before closure = false, new `advance_policy` = NONE
   (an order with no recorded terms needs no advance; recorded terms still apply). Needs an employee for `updated_by_id`, so CHN
   is skipped until it has a SYSTEM_ADMIN.
@@ -921,6 +923,78 @@ Tests: `test/br12.e2e-spec.ts` (23 tests: the full story + every SOP mandatory n
 7. Return logistics events / freight exceptions beyond the payer snapshot are not modelled (12A-10).
 8. Repair inward links an existing NEW BR-02 job; the BR-09 case link (12B-10 "linked to BR-09") is not automated.
 9. The INELIGIBLE (outside-window) path has no override approver (12A-03): approval is simply refused.
+
+## 4m. BR-13 supplier returns & AP recovery — migration 032, src/modules/br13 (30 Nov 2026)
+
+Source: BR-13 Rev01 client review package (SOPs 13A/B/C, register 13A-01..13C-10 accepted + 15 pending gates, BR-06 / BR-08
+adapter proposals; "CLIENT REVIEW / NOT APPROVED"). **The package's fresh-staging SQL is NOT applied**; 032 maps it to this schema
+(mapping table in the 032 header). No Prisma fix migration was needed. Tests: `test/br13.e2e-spec.ts` (25 tests: the full story +
+the 20 mandatory negatives N1..N20).
+- **Ownership:** BR-13 owns requests, decisions, evidence and links. Return quantities = BR-06 rows (`br06_supplier_returns` /
+  `br06_supplier_return_lines`, the source identity); stock = ledger (`fdn_post_movement` / `fdn_reserve`, BR-13 stores the journal
+  id); credits / refunds = BR-08 supplier-AP rows. Never a BR-02 Job ID. Customer AR tables (`br08_invoices` / receipts / credit
+  notes) are never used. All writes go through `br13_*` / `br06_*` / `br08_*` DB functions; a transaction-local `br13.ctx` guard
+  refuses direct DML on every BR-13 / BR-06 return / supplier-AP table.
+- **13A (Purchase registers, configured authority decides):** a case = one PO + its original GRN + source GRN lines, each with a
+  source location: MAIN_STORE / QUARANTINE (posted stock), UNPOSTED (received - accepted - rejected - held on a POSTED line, never
+  stocked) or NOT_RECEIVED (shortage: ordered - received, reason SHORTAGE_CORRECTION only, nothing ships). Hard BR-06 limit
+  (`br06_return_line_eligible`: GRN quantities less every earlier return, legacy + BR-13) refuses; the ledger custody check
+  (`br06_return_custody_shortfall`: MAIN allocatable = on hand - every ACTIVE reservation, so issued / consumed / reserved stock is
+  excluded; QUARANTINE balance less other open returns) puts the case ON_HOLD instead. Authorisation = `supplier_return_authority_role`
+  (seed PURCHASE), never the registrant (maker-checker); it locks the GRN lines and re-checks both (a shortfall -> AUTO_HOLD event, no
+  error), needs a DEFECT_PHOTO per physical line and an ENGINEER opinion on WARRANTY_DEFECT lines, assigns `SRN-<CODE>-000001` and
+  reserves MAIN_STORE stock (`fdn_reserve`, ref `BR13_SUPPLIER_RETURN_HOLD`). Lines are immutable once registered.
+- **Formal claim** is BLOCKED until `company_policy_config.canonical_supplier_master_live` is true AND the PO names an ACTIVE
+  `fdn_suppliers` row; until then only the draft on the PO supplier snapshot exists. Every AP request needs the formal claim.
+- **13B outward (Purchase):** own series `VOUT-<CODE>-000001`. Pack gate per line (part number = item code, qty = line qty, serial)
+  + >= 1 PACKING_PHOTO per line before handover. Handover = actual collection (collected-by + custody evidence; COURIER needs
+  tracking): posted stock -> `fdn_post_movement` SUPPLIER_RETURN into the SUPPLIER_RETURN location, reference_kind
+  `BR13_VENDOR_OUTWARD`, idempotent `br13-vo-<outward line>`, journal id stored in `br13_inventory_postings`; the MAIN reservation is
+  consumed (remainder re-reserved); QUARANTINE qty is added to `br06_grn_lines.returned_quantity`. UNPOSTED goods -> a
+  `br13_custody_releases` row, NO ledger movement. Supplier acknowledgement per outward line (accepted / rejected / disputed qty, date
+  between handover and today, evidence), partial allowed; `ack_status` / `supplier_ack_status` are derived (FULL only when the whole
+  return qty is handed over AND acknowledged). Disputed qty opens a dispute (Purchase resolves).
+- **Replacement** (BR-06, STORES_QUALITY): `POST /supplier-return-source-lines/:id/replacement-grn` creates a NEW GRN on the ORIGINAL
+  PO line (`br06_grn_lines.replacement_of_return_line_id`), qty <= replacement-type remedy qty - already received. It is a normal GRN:
+  photo gate, post (accepted -> MAIN_STORE = QC release) and ledger receipt. Available only once posted with the MAIN receipt. A
+  replacement never advances the PO to RECEIVED. A wrong replacement = a NEW case on the replacement GRN (`linked_from_case_id`).
+- **13C remedies (Purchase, per case line, qty <= handed over, or the claimed qty of a shortage line):** REPLACEMENT /
+  ALTERNATE_PRODUCT / SUPPLIER_REPAIR (done = replacement GRN posted + accepted into MAIN), VENDOR_CREDIT / SUPPLIER_REFUND
+  (amount > 0; done = Finance-posted AP entries cover it), REJECTION (done when recorded), PARTIAL_SETTLEMENT (needs the configured
+  `supplier_writeoff_authority_role`, approver != recorder; done = approved + AP for any amount). `br13_remedy_done()` checks the
+  owning rows.
+- **BR-08 supplier-AP adapter (separate):** `br08_supplier_invoice_refs` (the configured AP officer registers the ORIGINAL supplier
+  invoice of a PO: number, date, currency = PO currency, taxable / tax / total / paid paise; append-only) -> `br13_ap_requests`
+  (Purchase, `Idempotency-Key`; formal claim required; invoice must be of the case PO + supplier; amount <= remedy amount, <= line
+  value = qty x PO rate x 100 x invoice total / taxable, credits <= invoice total, refunds <= paid; same key + same request = same row,
+  else 409) -> `br08_supplier_ap_postings` (configured AP officer, `Idempotency-Key`; a BEFORE INSERT trigger re-checks company,
+  supplier, invoice, kind, amount, currency, caps and requires the posted AP document ref + a bank ref for a refund; append-only).
+  Correspondence is never payment. `GET /supplier-ap-requests` = Finance inbox.
+- **Closure (Purchase, `br13_closure_blocker`):** AUTHORISED case with lines; every physical line fully handed over with a ledger
+  acknowledgement (or custody release) and no DRAFT outward; every line fully remedied and every remedy verified; no open dispute;
+  >= 1 supplier communication; reviewer evidence on the close call. Closing never touches the PO, GRN, ledger or other modules.
+- **Legacy BR-06 supplier return** (`POST /grn-lines/:id/supplier-return`) now skips quarantine qty committed to a live BR-13 line.
+- Reads: `GET /supplier-returns` (list), `/supplier-returns/:id` (detail incl. lines, outwards, acks, disputes, AP, blockers, config,
+  `sla.status = PENDING_CONFIG`), `/supplier-returns/metrics` (BR-10: `PENDING_SOURCE`, never zeros), `/supplier-invoices?po_id=`.
+
+**CONFIG GATES (CLIENT-UNCONFIRMED, unset = BLOCKED with the reason, never defaulted):**
+- Return authority = `supplier_return_authority_role` (seed PURCHASE, now ENFORCED) + maker-checker. No monetary limits (AUTH-02).
+- AP officer = `supplier_refund_authority_role` (seed FINANCE, now ENFORCED): supplier-invoice registration + AP posting.
+- Canonical Supplier Master = `canonical_supplier_master_live` (NEW, unset): formal claim + AP requests blocked (MASTER-01).
+- Write-off / goodwill = `supplier_writeoff_authority_role` (NEW, unseeded): PARTIAL_SETTLEMENT blocked.
+- Supplier return window (15-20 d) stays STORED ONLY: no universal window (13A-04). Supplier warranty terms not modelled.
+- SLA OFF (CAL-01): `PENDING_CONFIG`. BR-10 supplier metrics: `PENDING_SOURCE` (BR10-01). No statutory GST / AP engine (AP-03):
+  postings record the external AP document reference only.
+
+**OPEN DECISIONS (BR-13, flagged, not resolved):**
+1. Supplier invoice amounts and the paid amount are Finance-ENTERED (no AP / payables module); the paid amount can't be amended
+   (append-only) -- a later payment needs a new decision. PO lines carry no tax, so the tax basis is the invoice's tax / taxable ratio.
+2. MAIN_STORE custody is checked company-wide per item (`fdn_allocatable`), not per GRN batch (the ledger has no batch / lot).
+3. Engineer opinion is required only for WARRANTY_DEFECT lines ("where needed" undefined).
+4. ALTERNATE_PRODUCT is received on the ORIGINAL PO line (same item); a different item needs a new PO (not modelled).
+5. REJECTION (supplier refuses the claim) closes the line with no follow-up (goods back / write-off are separate decisions).
+6. The Stores desk "received over all GRNs" counts replacement GRN quantity (PO RECEIVED does not).
+7. Who may raise / resolve disputes and record acknowledgements: built as PURCHASE only (Stores may need acknowledgement entry).
 
 ## 4e. Working calendar — migration 012, src/modules/calendar
 

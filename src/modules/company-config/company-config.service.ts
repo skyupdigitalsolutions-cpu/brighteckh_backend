@@ -4,14 +4,16 @@ import { CompanyPolicyDto, POLICY_FIELDS } from './company-config.dto';
 
 interface Actor { id: string; role: string; companyId: string }
 
-/** Fields a server rule reads (BR-04 discount gate; BR-12 returns, migration 029). */
+/** Fields a server rule reads (BR-04 discount gate; BR-12 returns, migration 029; BR-13 supplier returns, migration 032). */
 const ENFORCED = ['max_discount_percent', 'customer_return_authority_role', 'customer_return_window_days',
-  'return_freight_payer', 'cross_company_custody_authority_role'] as const;
+  'return_freight_payer', 'cross_company_custody_authority_role', 'supplier_return_authority_role',
+  'supplier_refund_authority_role', 'canonical_supplier_master_live', 'supplier_writeoff_authority_role'] as const;
 
 /**
  * Company policy config (migration 026): client-confirmed values with no other home.
  * Enforced: max_discount_percent (BR-04 trigger) and, since 029, the BR-12 return fields (RMA authority role, return
- * window, freight payer snapshot, cross-company custody role). The rest is recorded config.
+ * window, freight payer snapshot, cross-company custody role) and, since 032, the BR-13 supplier-return fields (return
+ * authority, AP officer, canonical Supplier Master gate, write-off authority). The rest is recorded config.
  */
 @Injectable()
 export class CompanyConfigService {

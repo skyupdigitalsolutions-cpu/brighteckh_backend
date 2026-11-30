@@ -34,7 +34,11 @@ export class AdminProfileDto extends EntityProfileDto {
   @IsOptional() @ValidateIf(notNull) @Matches(/^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/) udyam_number?: string | null;
 }
 
-/** The four single-role authorisers held in company_policy_config (026/027). null = clear. Stored only. */
+/**
+ * The four single-role authorisers held in company_policy_config (026/027). null = clear. Enforced since BR-12 (029:
+ * customer return) and BR-13 (032: supplier return, supplier refund / AP officer); KPI sign-off is stored only. BR-13's
+ * canonical_supplier_master_live and supplier_writeoff_authority_role are edited through PUT /company-config.
+ */
 export class AuthorityRolesDto {
   @ApiPropertyOptional({ enum: ROLES, nullable: true }) @IsOptional() @ValidateIf(notNull) @IsIn(ROLES)
   customer_return_authority_role?: string | null;

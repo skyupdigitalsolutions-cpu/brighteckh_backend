@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { CompanyPolicyConfigRow } from '../../common/swagger/rows.generated';
 
 const ROLES = ['PURCHASE', 'ENGINEER', 'SALES', 'STORES_QUALITY', 'EXTERNAL_COORD', 'FINANCE', 'MANAGEMENT', 'SYSTEM_ADMIN'];
@@ -15,10 +15,10 @@ export class CompanyPolicyDto {
   @ApiPropertyOptional({ nullable: true, example: 15, description: 'Stored only (no return workflow yet)' })
   @IsOptional() @ValidateIf(notNull) @IsInt() @Min(1) customer_return_window_days?: number | null;
 
-  @ApiPropertyOptional({ nullable: true, example: 15, description: 'Stored only' })
+  @ApiPropertyOptional({ nullable: true, example: 15, description: 'Stored only (BR-13 does not enforce a universal supplier window, 13A-04)' })
   @IsOptional() @ValidateIf(notNull) @IsInt() @Min(1) supplier_return_window_min_days?: number | null;
 
-  @ApiPropertyOptional({ nullable: true, example: 20, description: 'Stored only' })
+  @ApiPropertyOptional({ nullable: true, example: 20, description: 'Stored only (BR-13 does not enforce a universal supplier window, 13A-04)' })
   @IsOptional() @ValidateIf(notNull) @IsInt() @Min(1) supplier_return_window_max_days?: number | null;
 
   @ApiPropertyOptional({ nullable: true, enum: ['CUSTOMER', 'COMPANY'], description: 'Stored only' })
@@ -33,14 +33,20 @@ export class CompanyPolicyDto {
   @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'Stored only: customer return (RMA) authoriser' })
   @IsOptional() @ValidateIf(notNull) @IsIn(ROLES) customer_return_authority_role?: string | null;
 
-  @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'Stored only: supplier refund / AP authoriser (no AP module)' })
+  @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'BR-13 (032): AP officer -- registers supplier invoices and posts vendor credits / supplier refunds (BR-08 supplier-AP adapter). Unset = BLOCKED' })
   @IsOptional() @ValidateIf(notNull) @IsIn(ROLES) supplier_refund_authority_role?: string | null;
 
   @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'Stored only: management KPI sign-off (no KPI validation workflow)' })
   @IsOptional() @ValidateIf(notNull) @IsIn(ROLES) kpi_signoff_authority_role?: string | null;
 
-  @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'Stored only: supplier return authoriser (027; no supplier-return workflow)' })
+  @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'BR-13 (032): supplier return authoriser (never the registrant). Unset = authorisation BLOCKED' })
   @IsOptional() @ValidateIf(notNull) @IsIn(ROLES) supplier_return_authority_role?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'BR-13 (032): CLIENT-UNCONFIRMED -- the canonical Supplier Master is live. Not true = formal supplier claim and AP requests BLOCKED (drafts on the PO supplier snapshot only)' })
+  @IsOptional() @ValidateIf(notNull) @IsBoolean() canonical_supplier_master_live?: boolean | null;
+
+  @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'BR-13 (032): CLIENT-UNCONFIRMED -- supplier write-off / partial-settlement approver. Unset = PARTIAL_SETTLEMENT BLOCKED' })
+  @IsOptional() @ValidateIf(notNull) @IsIn(ROLES) supplier_writeoff_authority_role?: string | null;
 
   @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'BR-12 (029): approver of a cross-company return custody exception. CLIENT-UNCONFIRMED: unset = cross-company receipts BLOCKED' })
   @IsOptional() @ValidateIf(notNull) @IsIn(ROLES) cross_company_custody_authority_role?: string | null;
@@ -53,6 +59,7 @@ export const POLICY_FIELDS = [
   'supplier_return_window_max_days', 'return_freight_payer', 'quote_followup_days',
   'rma_turnaround_target_working_days', 'customer_return_authority_role', 'supplier_refund_authority_role',
   'kpi_signoff_authority_role', 'supplier_return_authority_role', 'cross_company_custody_authority_role',
+  'canonical_supplier_master_live', 'supplier_writeoff_authority_role',
 ] as const;
 
 export class CompanyConfigResponse {

@@ -32,7 +32,8 @@ const POLICY = {
   quote_followup_days: 5,
   rma_turnaround_target_working_days: null, // configurable, no value yet
   customer_return_authority_role: 'PURCHASE', // RMA approver (SOP 12A-01; Sales registers, Purchase approves -- 30 Nov 2026)
-  supplier_refund_authority_role: 'FINANCE',
+  supplier_refund_authority_role: 'FINANCE', // BR-13 AP officer (032)
+  supplier_return_authority_role: 'PURCHASE', // BR-13 supplier-return authoriser (26 Nov answer; 032 enforces + maker-checker)
   kpi_signoff_authority_role: 'MANAGEMENT',
 };
 const BR09 = { CLAIM_DECISION: 'PURCHASE', GOODWILL_APPROVAL: 'PURCHASE', REFUND_REPLACEMENT_REVIEW: 'FINANCE', REPLACEMENT_APPROVAL: 'SALES' };

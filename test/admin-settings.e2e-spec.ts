@@ -120,7 +120,8 @@ describe('Admin settings (027)', () => {
     expect(s.support_config.authorities.find((x: any) => x.decision_kind === 'CLAIM_DECISION').approver_role_code).toBe('MANAGEMENT');
     expect(s.mis_authorities.find((x: any) => x.authority_kind === 'FINANCIAL_GRANT').approver_role_code).toBe('FINANCE');
     expect(s.company_config.policy).toMatchObject({ supplier_return_authority_role: 'PURCHASE', kpi_signoff_authority_role: 'MANAGEMENT' });
-    expect(s.company_config.stored_only).toContain('supplier_return_authority_role');
+    expect(s.company_config.enforced).toContain('supplier_return_authority_role'); // BR-13 (032) reads it
+    expect(s.company_config.stored_only).toContain('kpi_signoff_authority_role');
     expect(s.last_saved.AUTHORISERS).toMatchObject({ by_id: f.admin });
   });
 

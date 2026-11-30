@@ -38,7 +38,9 @@ describe('Company config + client-confirmed rules (026)', () => {
       expect(r.policy).toBeNull();
       expect(r.effective_max_discount_percent).toBe('10');
       expect(r.enforced).toEqual(['max_discount_percent', 'customer_return_authority_role', 'customer_return_window_days',
-        'return_freight_payer', 'cross_company_custody_authority_role']); // BR-12 (029) reads the return fields
+        'return_freight_payer', 'cross_company_custody_authority_role', 'supplier_return_authority_role',
+        'supplier_refund_authority_role', 'canonical_supplier_master_live', 'supplier_writeoff_authority_role',
+      ]); // BR-12 (029) reads the return fields; BR-13 (032) the supplier-return fields
       expect(r.stored_only).toContain('quote_followup_days');
       expect(r.stored_only).not.toContain('customer_return_window_days');
     });

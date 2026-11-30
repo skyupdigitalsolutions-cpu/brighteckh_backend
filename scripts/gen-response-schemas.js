@@ -62,6 +62,11 @@ const TABLES = [
   'br12_receipt_lines', 'br12_return_evidence', 'br12_technical_inspections', 'br12_dispositions', 'br12_inventory_postings',
   'br12_advance_replacement_exceptions', 'br12_replacement_requests', 'br12_credit_requests', 'br12_repair_links', 'br12_communications',
   'br11_replacement_outwards', 'br08_credit_note_lines', 'br08_customer_refunds',
+  // BR-13 (migration 032) + its BR-06 return source and BR-08 supplier-AP adapter
+  'br06_supplier_returns', 'br06_supplier_return_lines', 'br13_cases', 'br13_case_lines', 'br13_authorisation_events',
+  'br13_evidence', 'br13_engineer_opinions', 'br13_formal_claims', 'br13_outwards', 'br13_outward_lines',
+  'br13_inventory_postings', 'br13_custody_releases', 'br13_supplier_acknowledgements', 'br13_disputes', 'br13_remedies',
+  'br13_communications', 'br13_ap_requests', 'br08_supplier_invoice_refs', 'br08_supplier_ap_postings',
   'company_policy_config', 'br11_company_policies', 'br11_sales_enquiries', 'br11_enquiry_lines', 'br11_sale_quotations', 'br11_quote_revisions',
   'br11_quote_lines', 'br11_quote_dispatch_events', 'br11_customer_quote_responses', 'br11_sales_orders',
   'br11_sales_order_lines', 'br11_order_authorisation_events', 'br11_order_payment_conditions',

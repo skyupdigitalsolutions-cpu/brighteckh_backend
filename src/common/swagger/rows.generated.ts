@@ -1240,6 +1240,8 @@ export class Br06GrnLinesRow {
   quarantine_movement_ref!: string | null;
   @ApiProperty({ type: "string", format: "uuid", nullable: true })
   return_movement_ref!: string | null;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  replacement_of_return_line_id!: string | null;
 }
 
 /** Row of `br07_material_issues` as returned by SELECT * */
@@ -3170,6 +3172,508 @@ export class Br08CustomerRefundsRow {
   posted_at!: string;
 }
 
+/** Row of `br06_supplier_returns` as returned by SELECT * */
+export class Br06SupplierReturnsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  po_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  source_grn_id!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  supplier_id!: string | null;
+  @ApiProperty({ type: "string" })
+  supplier_name_snapshot!: string;
+  @ApiProperty({ enum: ["REQUESTED","AUTHORISED","REJECTED","CANCELLED","CLOSED"] })
+  status!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  created_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  created_at!: string;
+}
+
+/** Row of `br06_supplier_return_lines` as returned by SELECT * */
+export class Br06SupplierReturnLinesRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  supplier_return_id!: string;
+  @ApiProperty({ type: "integer" })
+  line_no!: number;
+  @ApiProperty({ type: "string", format: "uuid" })
+  source_grn_line_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  po_line_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  item_id!: string;
+  @ApiProperty({ type: "string" })
+  uom!: string;
+  @ApiProperty({ enum: ["MAIN_STORE","QUARANTINE","UNPOSTED","NOT_RECEIVED"] })
+  source_location!: string;
+  @ApiProperty({ type: "string", format: "decimal", description: "numeric, returned as decimal string" })
+  qty!: string;
+  @ApiProperty({ enum: ["REQUESTED","AUTHORISED","SHIPPED","REJECTED","CANCELLED"] })
+  status!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  reservation_id!: string | null;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  linked_from_return_line_id!: string | null;
+}
+
+/** Row of `br13_cases` as returned by SELECT * */
+export class Br13CasesRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  case_number!: string | null;
+  @ApiProperty({ type: "string", format: "uuid" })
+  br06_supplier_return_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  po_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  source_grn_id!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  supplier_id!: string | null;
+  @ApiProperty({ type: "string" })
+  supplier_name_snapshot!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  linked_from_case_id!: string | null;
+  @ApiProperty({ type: "string" })
+  problem_description!: string;
+  @ApiProperty({ enum: ["REGISTERED","ON_HOLD","AUTHORISED","REJECTED","CANCELLED","CLOSED"] })
+  status!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  hold_reason!: string | null;
+  @ApiProperty({ type: "string", format: "uuid" })
+  registered_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  registered_at!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  decided_by_id!: string | null;
+  @ApiProperty({ type: "string", format: "date-time", nullable: true })
+  decided_at!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  decision_reason!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  approver_role_code!: string | null;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  closed_by_id!: string | null;
+  @ApiProperty({ type: "string", format: "date-time", nullable: true })
+  closed_at!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  closure_reason!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  closure_review_evidence_uri!: string | null;
+}
+
+/** Row of `br13_case_lines` as returned by SELECT * */
+export class Br13CaseLinesRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  br06_return_line_id!: string;
+  @ApiProperty({ enum: ["WRONG_ITEM","EXCESS","SHORTAGE_CORRECTION","DAMAGED","FAILED_INSPECTION","WARRANTY_DEFECT","OTHER"] })
+  reason_code!: string;
+  @ApiProperty({ type: "string" })
+  narrative!: string;
+}
+
+/** Row of `br13_authorisation_events` as returned by SELECT * */
+export class Br13AuthorisationEventsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_id!: string;
+  @ApiProperty({ enum: ["APPROVED","REJECTED","HOLD","AUTO_HOLD"] })
+  decision!: string;
+  @ApiProperty({ type: "string" })
+  reason!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  decided_by_id!: string;
+  @ApiProperty({ type: "string" })
+  role_code!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  decided_at!: string;
+}
+
+/** Row of `br13_evidence` as returned by SELECT * */
+export class Br13EvidenceRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_id!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  case_line_id!: string | null;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  outward_line_id!: string | null;
+  @ApiProperty({ enum: ["DEFECT_PHOTO","PACKING_PHOTO","SUPPLIER_TERMS","SUPPLIER_INVOICE","TEST_REPORT","CORRESPONDENCE","OTHER"] })
+  evidence_kind!: string;
+  @ApiProperty({ type: "string" })
+  file_uri!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  file_name!: string | null;
+  @ApiProperty({ type: "string", format: "uuid" })
+  recorded_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  recorded_at!: string;
+}
+
+/** Row of `br13_engineer_opinions` as returned by SELECT * */
+export class Br13EngineerOpinionsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_line_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  engineer_id!: string;
+  @ApiProperty({ enum: ["SUPPLIER_DEFECT","NO_FAULT_FOUND","HANDLING_DAMAGE","INCONCLUSIVE"] })
+  opinion!: string;
+  @ApiProperty({ type: "string" })
+  notes!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  recorded_at!: string;
+}
+
+/** Row of `br13_formal_claims` as returned by SELECT * */
+export class Br13FormalClaimsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  supplier_id!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  claim_reference!: string | null;
+  @ApiProperty({ type: "string" })
+  claim_evidence_uri!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  raised_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  raised_at!: string;
+}
+
+/** Row of `br13_outwards` as returned by SELECT * */
+export class Br13OutwardsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_id!: string;
+  @ApiProperty({ type: "string" })
+  outward_number!: string;
+  @ApiProperty({ enum: ["COURIER","SUPPLIER_PICKUP","OWN_TRANSPORT","OTHER"] })
+  dispatch_mode!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  carrier!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  tracking_reference!: string | null;
+  @ApiProperty({ enum: ["DRAFT","HANDED_OVER","CANCELLED"] })
+  status!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  created_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  created_at!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  handed_over_by_id!: string | null;
+  @ApiProperty({ type: "string", format: "date-time", nullable: true })
+  handed_over_at!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  collected_by_name!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  handover_evidence_uri!: string | null;
+}
+
+/** Row of `br13_outward_lines` as returned by SELECT * */
+export class Br13OutwardLinesRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  outward_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  br06_return_line_id!: string;
+  @ApiProperty({ type: "string", format: "decimal", description: "numeric, returned as decimal string" })
+  qty!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  packed_part_number!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  packed_serial!: string | null;
+  @ApiProperty({ type: "string", format: "decimal", nullable: true, description: "numeric, returned as decimal string" })
+  packed_qty!: string | null;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  packed_by_id!: string | null;
+  @ApiProperty({ type: "string", format: "date-time", nullable: true })
+  packed_at!: string | null;
+}
+
+/** Row of `br13_inventory_postings` as returned by SELECT * */
+export class Br13InventoryPostingsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  outward_line_id!: string;
+  @ApiProperty({ enum: ["VENDOR_OUTWARD"] })
+  movement!: string;
+  @ApiProperty({ enum: ["MAIN_STORE","QUARANTINE"] })
+  from_location_role!: string;
+  @ApiProperty({ type: "string", format: "decimal", description: "numeric, returned as decimal string" })
+  qty!: string;
+  @ApiProperty({ type: "string" })
+  idempotency_key!: string;
+  @ApiProperty({ enum: ["ACKNOWLEDGED"] })
+  state!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  ledger_journal_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  requested_at!: string;
+}
+
+/** Row of `br13_custody_releases` as returned by SELECT * */
+export class Br13CustodyReleasesRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  outward_line_id!: string;
+  @ApiProperty({ type: "string", format: "decimal", description: "numeric, returned as decimal string" })
+  qty!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  released_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  released_at!: string;
+  @ApiProperty({ type: "string" })
+  collected_by_name!: string;
+  @ApiProperty({ type: "string" })
+  evidence_uri!: string;
+}
+
+/** Row of `br13_supplier_acknowledgements` as returned by SELECT * */
+export class Br13SupplierAcknowledgementsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  outward_line_id!: string;
+  @ApiProperty({ type: "string", format: "decimal", description: "numeric, returned as decimal string" })
+  accepted_qty!: string;
+  @ApiProperty({ type: "string", format: "decimal", description: "numeric, returned as decimal string" })
+  rejected_qty!: string;
+  @ApiProperty({ type: "string", format: "decimal", description: "numeric, returned as decimal string" })
+  disputed_qty!: string;
+  @ApiProperty({ type: "string", format: "date-time", description: "date column, serialised as ISO timestamp" })
+  acknowledged_on!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  supplier_reference!: string | null;
+  @ApiProperty({ type: "string" })
+  evidence_uri!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  recorded_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  recorded_at!: string;
+}
+
+/** Row of `br13_disputes` as returned by SELECT * */
+export class Br13DisputesRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_id!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  outward_line_id!: string | null;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  acknowledgement_id!: string | null;
+  @ApiProperty({ type: "string", format: "decimal", nullable: true, description: "numeric, returned as decimal string" })
+  qty!: string | null;
+  @ApiProperty({ type: "string" })
+  description!: string;
+  @ApiProperty({ enum: ["OPEN","RESOLVED"] })
+  status!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  raised_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  raised_at!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  resolved_by_id!: string | null;
+  @ApiProperty({ type: "string", format: "date-time", nullable: true })
+  resolved_at!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  resolution!: string | null;
+}
+
+/** Row of `br13_remedies` as returned by SELECT * */
+export class Br13RemediesRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_line_id!: string;
+  @ApiProperty({ enum: ["REPLACEMENT","ALTERNATE_PRODUCT","SUPPLIER_REPAIR","VENDOR_CREDIT","SUPPLIER_REFUND","REJECTION","PARTIAL_SETTLEMENT"] })
+  remedy_kind!: string;
+  @ApiProperty({ type: "string", format: "decimal", description: "numeric, returned as decimal string" })
+  qty!: string;
+  @ApiProperty({ type: "string", format: "int64", nullable: true, description: "bigint, returned as string" })
+  amount_paise!: string | null;
+  @ApiProperty({ type: "string" })
+  reason!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  decided_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  decided_at!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  settlement_approved_by_id!: string | null;
+  @ApiProperty({ type: "string", format: "date-time", nullable: true })
+  settlement_approved_at!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  settlement_approver_role!: string | null;
+}
+
+/** Row of `br13_communications` as returned by SELECT * */
+export class Br13CommunicationsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_id!: string;
+  @ApiProperty({ enum: ["CLAIM_NOTICE","OUTWARD_NOTICE","FOLLOW_UP","SUPPLIER_RESPONSE","SETTLEMENT","CLOSURE","OTHER"] })
+  comm_kind!: string;
+  @ApiProperty({ enum: ["EMAIL","WHATSAPP","PHONE","PORTAL","LETTER","OTHER"] })
+  channel!: string;
+  @ApiProperty({ type: "string" })
+  summary!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  evidence_uri!: string | null;
+  @ApiProperty({ type: "string", format: "date-time" })
+  sent_at!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  recorded_by_id!: string;
+}
+
+/** Row of `br13_ap_requests` as returned by SELECT * */
+export class Br13ApRequestsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  case_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  remedy_id!: string;
+  @ApiProperty({ enum: ["VENDOR_CREDIT","SUPPLIER_REFUND"] })
+  request_kind!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  supplier_invoice_ref_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  supplier_id!: string;
+  @ApiProperty({ type: "string", format: "int64", description: "bigint, returned as string" })
+  amount_paise!: string;
+  @ApiProperty({ type: "string" })
+  currency_code!: string;
+  @ApiProperty({ type: "string", format: "int64", description: "bigint, returned as string" })
+  line_basis_paise!: string;
+  @ApiProperty({ type: "string" })
+  idempotency_key!: string;
+  @ApiProperty({ enum: ["REQUESTED","POSTED"] })
+  status!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  requested_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  requested_at!: string;
+}
+
+/** Row of `br08_supplier_invoice_refs` as returned by SELECT * */
+export class Br08SupplierInvoiceRefsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  po_id!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  supplier_id!: string | null;
+  @ApiProperty({ type: "string" })
+  supplier_invoice_number!: string;
+  @ApiProperty({ type: "string", format: "date-time", description: "date column, serialised as ISO timestamp" })
+  invoice_date!: string;
+  @ApiProperty({ type: "string" })
+  currency_code!: string;
+  @ApiProperty({ type: "string", format: "int64", description: "bigint, returned as string" })
+  taxable_paise!: string;
+  @ApiProperty({ type: "string", format: "int64", description: "bigint, returned as string" })
+  tax_paise!: string;
+  @ApiProperty({ type: "string", format: "int64", description: "bigint, returned as string" })
+  total_paise!: string;
+  @ApiProperty({ type: "string", format: "int64", description: "bigint, returned as string" })
+  paid_paise!: string;
+  @ApiProperty({ type: "string" })
+  document_uri!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  registered_by_id!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  registered_at!: string;
+}
+
+/** Row of `br08_supplier_ap_postings` as returned by SELECT * */
+export class Br08SupplierApPostingsRow {
+  @ApiProperty({ type: "string", format: "uuid" })
+  id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  company_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  ap_request_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  supplier_invoice_ref_id!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  supplier_id!: string;
+  @ApiProperty({ enum: ["VENDOR_CREDIT","SUPPLIER_REFUND"] })
+  posting_kind!: string;
+  @ApiProperty({ type: "string", format: "int64", description: "bigint, returned as string" })
+  amount_paise!: string;
+  @ApiProperty({ type: "string" })
+  currency_code!: string;
+  @ApiProperty({ type: "string" })
+  external_ap_document_ref!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  bank_reference!: string | null;
+  @ApiProperty({ type: "string", format: "date-time", description: "date column, serialised as ISO timestamp" })
+  posted_on!: string;
+  @ApiProperty({ type: "string" })
+  idempotency_key!: string;
+  @ApiProperty({ type: "string", format: "uuid" })
+  posted_by_id!: string;
+  @ApiProperty({ type: "string" })
+  role_code!: string;
+  @ApiProperty({ type: "string", format: "date-time" })
+  posted_at!: string;
+}
+
 /** Row of `company_policy_config` as returned by SELECT * */
 export class CompanyPolicyConfigRow {
   @ApiProperty({ type: "string", format: "uuid" })
@@ -3204,6 +3708,10 @@ export class CompanyPolicyConfigRow {
   supplier_return_authority_role!: string | null;
   @ApiProperty({ enum: ["PURCHASE","ENGINEER","SALES","STORES_QUALITY","EXTERNAL_COORD","FINANCE","MANAGEMENT","SYSTEM_ADMIN"], nullable: true })
   cross_company_custody_authority_role!: string | null;
+  @ApiProperty({ type: "boolean", nullable: true })
+  canonical_supplier_master_live!: boolean | null;
+  @ApiProperty({ enum: ["PURCHASE","ENGINEER","SALES","STORES_QUALITY","EXTERNAL_COORD","FINANCE","MANAGEMENT","SYSTEM_ADMIN"], nullable: true })
+  supplier_writeoff_authority_role!: string | null;
 }
 
 /** Row of `br11_company_policies` as returned by SELECT * */
