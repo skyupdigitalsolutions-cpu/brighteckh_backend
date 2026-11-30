@@ -217,7 +217,7 @@ export class SalesReturnCreditNotesController {
   @Post(':id/refunds')
   @Roles(Role.FINANCE)
   @ApiIdempotencyKey()
-  @ApiOperation({ summary: 'Post a customer refund against a SALES_RETURN credit note: Σ refunds <= credit-note total, customer must match, idempotent on the key (same key + same refund = same result; different refund = 409)' })
+  @ApiOperation({ summary: 'Post a customer refund against a SALES_RETURN credit note: Σ refunds <= credit-note total AND <= the money actually received on the invoice (paid less refunds already posted), customer must match, idempotent on the key (same key + same refund = same result; different refund = 409)' })
   @ApiCreatedResponse({ type: SalesReturnCreditNote })
   refund(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CustomerRefundDto, @Headers('idempotency-key') idem: string,
     @CurrentActor() a: Actor) { return this.svc.postRefund(id, dto, idem, a); }

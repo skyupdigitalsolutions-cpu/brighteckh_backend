@@ -53,12 +53,12 @@ describe('Company config + client-confirmed rules (026)', () => {
       const r = ok(await api('put', '/company-config', f.admin, {
         max_discount_percent: 5, customer_return_window_days: 15, supplier_return_window_min_days: 15,
         supplier_return_window_max_days: 20, return_freight_payer: 'CUSTOMER', quote_followup_days: 5,
-        customer_return_authority_role: 'SALES', supplier_refund_authority_role: 'FINANCE', kpi_signoff_authority_role: 'MANAGEMENT',
+        customer_return_authority_role: 'PURCHASE', supplier_refund_authority_role: 'FINANCE', kpi_signoff_authority_role: 'MANAGEMENT',
       }));
       expect(r.policy).toMatchObject({
         max_discount_percent: '5.00', customer_return_window_days: 15, supplier_return_window_min_days: 15,
         supplier_return_window_max_days: 20, return_freight_payer: 'CUSTOMER', quote_followup_days: 5,
-        rma_turnaround_target_working_days: null, customer_return_authority_role: 'SALES',
+        rma_turnaround_target_working_days: null, customer_return_authority_role: 'PURCHASE',
         supplier_refund_authority_role: 'FINANCE', kpi_signoff_authority_role: 'MANAGEMENT', updated_by_id: f.admin,
       });
       expect(r.effective_max_discount_percent).toBe('5');

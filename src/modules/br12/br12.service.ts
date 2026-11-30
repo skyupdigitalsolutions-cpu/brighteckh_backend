@@ -28,7 +28,7 @@ export class Br12Service {
     const m = (e as Error).message || 'request failed';
     if (/INSUFFICIENT_STOCK/.test(m)) throw new ConflictException('INSUFFICIENT_STOCK: no confirmed stock for the replacement');
     if (/not found in this company|not found$/.test(m)) throw new NotFoundException(m);
-    if (/requires the configured role|only an active|only Finance|only Purchase|cannot approve their own/.test(m)) {
+    if (/requires the configured role|only an active|only Finance|only Purchase|cannot approve their own|maker-checker/.test(m)) {
       throw new ForbiddenException(m);
     }
     throw new BadRequestException(m);

@@ -64,7 +64,7 @@ was missing — built + live-tested. Build the API modules incrementally:
 8. **BR-10** (management MIS + RBAC) — DONE, migration 017, src/modules/br10. See §4g.
 9. **BR-11** (Sales & Supply / direct product sales) — DONE, migrations 018/019, src/modules/br11
    + BR-06 SALES_ORDER routes + BR-08 PRODUCT_SALES routes. See §4h.
-10. **BR-12** (customer returns / RMA for BR-11 product sales) — DONE, migrations 029/030, src/modules/br12
+10. **BR-12** (customer returns / RMA for BR-11 product sales) — DONE, migrations 029/030/031, src/modules/br12
    + BR-08 SALES_RETURN credit note / refund adapter + BR-11 replacement-outward adapter. See §4l.
 
 Each module: `*.module.ts`, `*.controller.ts`, `*.service.ts`, DTOs with
@@ -794,7 +794,7 @@ Tests save + restore every config row they touch, so a test run never wipes the 
 - **`company_policy_config`** (`GET` any role / `PUT /company-config` SYSTEM_ADMIN; omitted = unchanged, null = clear):
   `max_discount_percent` = 5 is ENFORCED by `trg_br04_discount_threshold` (replaces 001's 10% `check4`; unset = 10%).
   STORED ONLY (nothing consumes them yet): customer return window 15 d, supplier return window 15–20 d, return freight payer
-  CUSTOMER, quote follow-up 5 d, RMA turnaround target (unset), customer-return authoriser SALES, supplier refund / AP FINANCE,
+  CUSTOMER, quote follow-up 5 d, RMA turnaround target (unset), customer-return authoriser PURCHASE (RMA approver, enforced by BR-12 since 029/031), supplier refund / AP FINANCE,
   KPI sign-off MANAGEMENT.
 - **BR-11** (`PUT /sales-config/policy`): invoice trigger DISPATCH, payment before closure = false, new `advance_policy` = NONE
   (an order with no recorded terms needs no advance; recorded terms still apply). Needs an employee for `updated_by_id`, so CHN
@@ -880,7 +880,8 @@ Tests: `test/br12.e2e-spec.ts` (23 tests: the full story + every SOP mandatory n
   unchanged). One cancelling credit note per invoice is still enforced (partial unique index). Issued only through
   `POST /return-credit-requests/:id/issue-credit-note` (the request matched the live PRODUCT_SALES invoice line; none = held,
   12C-07). `br08_customer_refunds` (`POST /credit-notes/:id/refunds`, FINANCE, `Idempotency-Key`): only against a SALES_RETURN
-  credit note, customer must match, refunds <= credit-note total, bank reference required, append-only; same key + same
+  credit note, customer must match, refunds <= credit-note total AND <= money actually received on the invoice (031), bank
+  reference required, append-only; same key + same
   refund returns the same posting, a different refund on a used key = 409. `GET /credit-notes/:id/sales-return`.
 - **BR-11 adapter:** `br11_replacement_outwards` (`/replacement-outwards`, PURCHASE), separate from sales-order outwards so the
   original line's shipped / invoiceable qty never changes (no double billing). Customer / item / line come from the original
@@ -896,7 +897,8 @@ Tests: `test/br12.e2e-spec.ts` (23 tests: the full story + every SOP mandatory n
   the last disposition. Closing never touches the BR-11 order or BR-08 documents.
 
 **CONFIG GATES (CLIENT-UNCONFIRMED, unset = BLOCKED with the reason, never defaulted):**
-- RMA authority = `company_policy_config.customer_return_authority_role` (026-loaded value SALES).
+- RMA authority = `company_policy_config.customer_return_authority_role` (loaded value PURCHASE since 30 Nov 2026: Sales
+  registers, Purchase approves, SOP 12A-01). 031 adds maker-checker: the registering employee can never decide the return.
 - Return window = `customer_return_window_days` (15 loaded); exclusions / per-customer accepted terms are NOT modelled (12A-03, D01).
 - Advance replacement approver = `br09_authority_config.REPLACEMENT_APPROVAL` (loaded SALES).
 - Cross-company custody approver = `company_policy_config.cross_company_custody_authority_role` (NEW in 029, unseeded):
@@ -904,15 +906,17 @@ Tests: `test/br12.e2e-spec.ts` (23 tests: the full story + every SOP mandatory n
 - SLA: not activated (12C-10 / D05); reads return `sla.status = PENDING_CONFIG` (no due dates, no breach).
 
 **OPEN DECISIONS (BR-12, flagged, not resolved):**
-1. RMA authority conflict: SOP 12A-01 says the Purchase Executive approves; the loaded config (26 Nov) says customer return
-   (RMA) = SALES. Built to the CONFIG (Sales registers AND approves when it is SALES -- no maker-checker).
+1. ~~RMA authority conflict~~ RESOLVED 30 Nov 2026: approver = PURCHASE (seed-client-config.js) + maker-checker (031).
 2. Cross-company receipts post to the SELLING company's ledger (QUARANTINE); no inter-company stock transfer / custody
    reconciliation exists (D03).
 3. Inspection is required before EVERY disposition (the SOP's "where applicable" is undefined).
 4. QUARANTINE / REFURBISH dispositions are terminal for the RMA; the refurbish work and later scrap / supplier claim are not
    modelled. REJECT ships the goods back as a ledger ISSUE with a reference only (no delivery-challan document).
-5. Refunds are capped by the credit note, not reconciled against what the customer actually paid (D08); a credit note on an
-   UNPAID invoice can still be refunded. Credit-note settlement against an open invoice (adjustment) is undefined.
+5. ~~Refund not reconciled against payment~~ RESOLVED by 031: a refund must fit min(credit note un-refunded, invoice
+   amount_paid_paise - refunds already posted against that invoice's sales-return credit notes); else "refund exceeds the
+   amount received from the customer". Still open: the cap does not net off the invoice balance the customer still owes
+   (a part-paid invoice can be refunded up to what was paid), and settling a credit note against an open invoice
+   (adjustment instead of refund) is undefined; bank-clearing reconciliation stays manual (D08).
 6. Replacement price / spec differences (12C-03) are not modelled: a replacement ships the same item at no charge.
 7. Return logistics events / freight exceptions beyond the payer snapshot are not modelled (12A-10).
 8. Repair inward links an existing NEW BR-02 job; the BR-09 case link (12B-10 "linked to BR-09") is not automated.

@@ -164,7 +164,17 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
     it('RMA authority is the CONFIGURED role: unset = blocked; other roles 403; unactivated Purchase refused', async () => {
       fails(await api('post', `/return-cases/${s.A.id}/decision`, P(), { decision: 'APPROVED', reason: 'ok' }), 400, /CLIENT-UNCONFIRMED/);
       await c.query(`UPDATE company_policy_config SET customer_return_authority_role='PURCHASE' WHERE company_id=$1`, [f.companyId]);
+      // client value (30 Nov 2026): Sales registers, PURCHASE approves -- Sales can no longer approve
       fails(await api('post', `/return-cases/${s.A.id}/decision`, S(), { decision: 'APPROVED', reason: 'ok' }), 403, /configured role PURCHASE/);
+      // 031 maker-checker holds whatever the configured role is: even with SALES configured, the registrant cannot decide
+      await c.query(`UPDATE company_policy_config SET customer_return_authority_role='SALES' WHERE company_id=$1`, [f.companyId]);
+      try {
+        fails(await api('post', `/return-cases/${s.A.id}/decision`, S(), { decision: 'APPROVED', reason: 'ok' }), 403, /maker-checker/);
+        expect(await dbRejects(c, `SELECT br12_decide_case($1,$2,$3,'HOLD','x')`, [f.companyId, f.sales, s.A.id])).toMatch(/maker-checker/);
+      } finally {
+        await c.query(`UPDATE company_policy_config SET customer_return_authority_role='PURCHASE' WHERE company_id=$1`, [f.companyId]);
+      }
+      expect((await caseOf(s.A.id)).config.rma_authority_role).toBe('PURCHASE');
       fails(await api('post', `/return-cases/${s.A.id}/decision`, F(), { decision: 'APPROVED', reason: 'ok' }), 403);
       // an inactive Purchase employee: the API refuses the account, the DB refuses the role
       const inactive = await employeeIn(c, f.companyId, 'PUR', 'PURCHASE', 'R12X');
@@ -399,15 +409,36 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       const other = (await c.query(`SELECT id FROM customers WHERE company_id=$1 AND customer_code=$2`, [f.companyId, `IT-R12-${RUN}`])).rows[0].id;
       fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(1000, { customer_id: other }), { 'Idempotency-Key': idem() }),
         400, /does not match the credit note customer/);
-      // the CREDIT credit note's CN cannot be refunded through a full-cancel CN path either: only SALES_RETURN CNs accept refunds
+      // 031: the invoice is still UNPAID -> nothing was received, nothing can be refunded (even though the credit note exists)
+      expect((await c.query(`SELECT amount_paid_paise::text AS p FROM br08_invoices WHERE id=$1`, [s.invoice.id])).rows[0].p).toBe('0');
+      fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(147500), { 'Idempotency-Key': idem() }),
+        400, /refund exceeds the amount received from the customer/);
+      fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(1), { 'Idempotency-Key': idem() }),
+        400, /refund exceeds the amount received from the customer/);
+      // the customer pays Rs 1000.00 against the invoice (BR-08 receipt + allocation)
+      const pay = (amount: number, ref: string) => api('post', '/payments', F(), {
+        customer_id: f.customerId, amount_paise: amount, received_on: today, payment_mode: 'NEFT', payment_reference: `UTR-R12-${ref}-${RUN}`,
+        allocations: [{ invoice_id: s.invoice.id, amount_paise: amount }],
+      });
+      ok(await pay(100000, 'A'));
+      fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(100001), { 'Idempotency-Key': idem() }),
+        400, /refund exceeds the amount received from the customer \(paid 100000/);
       const key = idem();
-      const r1 = ok(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(147500), { 'Idempotency-Key': key }));
-      expect(r1).toMatchObject({ refunded_paise: '147500', refundable_paise: '0' });
+      const r1 = ok(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(100000), { 'Idempotency-Key': key }));
+      expect(r1).toMatchObject({ refunded_paise: '100000', refundable_paise: '47500' });
       expect(r1.refunds).toHaveLength(1);
-      const r2 = ok(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(147500), { 'Idempotency-Key': key }));
+      const r2 = ok(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(100000), { 'Idempotency-Key': key }));
       expect(r2.refunds).toHaveLength(1); // same key + same refund = same posting, no second row
       fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(100), { 'Idempotency-Key': key }), 409);
-      fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(1), { 'Idempotency-Key': idem() }), 400, /exceed/);
+      // everything received is already refunded -> the next paisa is refused, though the credit note still has 47500 left
+      fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(1), { 'Idempotency-Key': idem() }),
+        400, /refund exceeds the amount received from the customer/);
+      expect((await caseOf(s.A.id)).receipts[1].lines[0].dispositions[0]).toMatchObject({ disposition: 'REFUND', done: false });
+      // a second payment makes the rest refundable; the credit-note cap still applies on top
+      ok(await pay(100000, 'B'));
+      fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(47501), { 'Idempotency-Key': idem() }), 400, /exceed the issued credit note/);
+      const r3 = ok(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(47500), { 'Idempotency-Key': idem() }));
+      expect(r3).toMatchObject({ refunded_paise: '147500', refundable_paise: '0' });
       const d = (await caseOf(s.A.id)).receipts[1].lines[0].dispositions[0];
       expect(d).toMatchObject({ disposition: 'REFUND', done: true });
       expect(d.credit_request.refunded_paise).toBe('147500');

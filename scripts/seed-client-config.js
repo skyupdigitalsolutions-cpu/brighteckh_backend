@@ -31,7 +31,7 @@ const POLICY = {
   return_freight_payer: 'CUSTOMER',
   quote_followup_days: 5,
   rma_turnaround_target_working_days: null, // configurable, no value yet
-  customer_return_authority_role: 'SALES',
+  customer_return_authority_role: 'PURCHASE', // RMA approver (SOP 12A-01; Sales registers, Purchase approves -- 30 Nov 2026)
   supplier_refund_authority_role: 'FINANCE',
   kpi_signoff_authority_role: 'MANAGEMENT',
 };
