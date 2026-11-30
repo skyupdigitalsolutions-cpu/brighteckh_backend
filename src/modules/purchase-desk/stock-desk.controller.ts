@@ -14,14 +14,14 @@ import {
 
 /**
  * Purchase "Stock" pill reads: ledger journal, item master, assembly master + BOM. See CLAUDE.md §4i "Purchase Stock desk".
- * PURCHASE only, read-only (product owner 23 Nov 2026). Availability uses the existing GET /inventory/availability.
+ * PURCHASE + MANAGEMENT (view only, product owner 28 Nov 2026; Stores still pending), read-only, no cost fields. Availability uses the existing GET /inventory/availability.
  */
 @ApiTags('Stock desk')
 @ApiAuth()
 @ApiStdErrors()
 @Controller('stock')
 @UseGuards(RolesGuard)
-@Roles(Role.PURCHASE)
+@Roles(Role.PURCHASE, Role.MANAGEMENT)
 export class StockDeskController {
   constructor(private readonly svc: StockDeskService) {}
 

@@ -484,6 +484,36 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('get', '/purchase-orders?company_id=x', P()), 400);
     });
 
+    it('Management PO view: /management/purchase-orders(/:id) mirror the register + detail with no money; MANAGEMENT only', async () => {
+      const po = ok(await api('get', `/purchase-orders/${s.po}`, P()));
+      const page = ok(await api('get', `/management/purchase-orders?search=${encodeURIComponent(po.po_number)}`, f.mgmt));
+      expect(page).toMatchObject({ total: 1, page: 1, page_size: 25 });
+      expect(page.counts_by_status.ACKNOWLEDGED).toBe(1);
+      const row = page.rows[0];
+      expect(Object.keys(row).sort()).toEqual(PO_ROW_KEYS.filter((k) => k !== 'value_pre_tax' && k !== 'currency_code'));
+      expect(row).toMatchObject({ id: s.po, po_status: 'ACKNOWLEDGED', job_id: s.job, lines_count: 1, grns_count: 1 });
+      const d = ok(await api('get', `/management/purchase-orders/${s.po}`, f.mgmt));
+      expect(d).toMatchObject({ id: s.po, po_number: po.po_number, supplier_name: po.supplier_name_snapshot, job_number: po.job_number });
+      expect(d.grns).toHaveLength(1);
+      expect(d.acknowledgement).toMatchObject({ supplier_reference: `SO-${RUN}` });
+      expect(Object.keys(d.lines[0]).sort()).toEqual([
+        'id', 'item_code', 'item_name', 'line_no', 'offered_make', 'offered_part_number', 'outstanding_quantity',
+        'product_condition', 'quantity', 'received_quantity', 'uom',
+      ]);
+      // no supplier money and no offer / sourcing ids anywhere
+      const MONEY_RE = /unit_price|value_pre_tax|currency_code|landed|freight|discount|offer_line_id|sourcing_authorisation/;
+      expect(JSON.stringify(page)).not.toMatch(MONEY_RE);
+      expect(JSON.stringify(d)).not.toMatch(MONEY_RE);
+      for (const who of [P(), f.stores, f.sales, f.engineer, f.finance, f.admin]) {
+        fails(await api('get', '/management/purchase-orders', who), 403);
+        fails(await api('get', `/management/purchase-orders/${s.po}`, who), 403);
+      }
+      const foreignMgmt = await employeeIn(c, await otherCompany(c), 'PUR', 'MANAGEMENT', 'MPO');
+      expect(JSON.stringify(ok(await api('get', '/management/purchase-orders?page_size=100', foreignMgmt)))).not.toContain(s.po);
+      fails(await api('get', `/management/purchase-orders/${s.po}`, foreignMgmt), 403);
+      fails(await api('get', '/management/purchase-orders?status=OPEN', f.mgmt), 400);
+    });
+
     it('Stores desk: the GRN register + detail show the new GRN OPEN with no photos yet', async () => {
       const grn = ok(await api('get', `/stores/grns/${s.grn}`, f.stores));
       expect(grn).toMatchObject({ grn_id: s.grn, po_id: s.po, grn_status: 'OPEN', lines_total: 1, lines_posted: 0, received_by_id: f.stores });

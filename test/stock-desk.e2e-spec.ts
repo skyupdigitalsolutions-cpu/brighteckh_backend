@@ -4,7 +4,7 @@ import { api, createItem, db, employeeIn, Fixtures, fails, ok, otherCompany, RUN
 
 /**
  * Purchase "Stock" pill reads (CLAUDE.md §4i "Purchase Stock desk"): GET /stock/journal, /stock/items(/:id),
- * /stock/assemblies(/:id). PURCHASE only, read-only.
+ * /stock/assemblies(/:id). PURCHASE + MANAGEMENT (view only, 28 Nov 2026), read-only.
  *
  * Fixtures go through the live API: items via the Masters API, assemblies + BOM lines via POST /masters/assemblies(/bom),
  * stock via POST /inventory/receipts and /inventory/reservations (Purchase). Those direct ledger posts carry a random
@@ -90,10 +90,11 @@ describe('Purchase Stock desk (GET /stock/*)', () => {
       '/stock/journal', '/stock/items', `/stock/items/${s.active}`, '/stock/assemblies', `/stock/assemblies/${s.asmA}`,
     ];
 
-    it('PURCHASE only: MANAGEMENT, STORES, SALES, ENGINEER, FINANCE, ADMIN get 403; no token 401', async () => {
+    it('PURCHASE + MANAGEMENT (view only): STORES, SALES, ENGINEER, FINANCE, ADMIN get 403; no token 401', async () => {
       for (const p of paths()) {
         ok(await api('get', p, P()));
-        for (const actor of [f.mgmt, f.stores, f.sales, f.engineer, f.finance, f.admin]) fails(await api('get', p, actor), 403);
+        ok(await api('get', p, f.mgmt));
+        for (const actor of [f.stores, f.sales, f.engineer, f.finance, f.admin]) fails(await api('get', p, actor), 403);
         fails(await api('get', p), 401);
       }
     });

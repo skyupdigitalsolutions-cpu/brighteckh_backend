@@ -712,9 +712,18 @@ BR-06 `GET /purchase-orders/:id`. Tests: `test/flow.e2e-spec.ts` (BR-06 block, "
 2. No cancel endpoint (no cancelled_at / reason) and no CLOSED rule (no closed_at): those statuses are never reached.
 3. "Acknowledged on" / "Shipped on" are server-stamped (now()), not inputs.
 
+**Management PO view (28 Nov 2026, no migration):** `src/modules/purchase-desk/management-po.controller.ts` +
+`dto/management-po.dto.ts`. Test: `test/flow.e2e-spec.ts` (BR-06 block, "Management PO view"). For the M-D "Purchase orders" pill.
+- `GET /management/purchase-orders` and `GET /management/purchase-orders/:id`, **MANAGEMENT only**, company from the token. Product
+  owner 28 Nov 2026: Management monitors POs but **does not see supplier cost**. Same paging / filters / counts as
+  `GET /purchase-orders`; rows drop `value_pre_tax` and `currency_code`. Detail = header + names, ack, shipments, GRN summaries and
+  lines with item code / name, offered make / part / condition, quantity, uom, received / outstanding only (no `unit_price`, no
+  offer / sourcing-authorisation ids). Both are whitelists built over the Purchase reads, so new Purchase columns never leak.
+- `GET /purchase-orders(/:id)` stay PURCHASE only.
+
 **Purchase Stock desk (23 Nov 2026, no migration):** `src/modules/purchase-desk/stock-desk.*`. Tests: `test/stock-desk.e2e-spec.ts`
 (+ ledger trail in `test/flow.e2e-spec.ts` BR-07 block, sale issue in `test/br11.e2e-spec.ts` C03). For the Purchase "Stock" pill.
-**PURCHASE only, read-only** (product owner 23 Nov 2026). Availability keeps using `GET /inventory/availability` (unchanged).
+**PURCHASE + MANAGEMENT, read-only** (product owner 23 / 28 Nov 2026). Availability keeps using `GET /inventory/availability` (unchanged).
 Purchase-desk conventions (`page`, `page_size` <= 100, csv filters, unknown params 400). Quantities are decimal strings (trim_scale).
 - `GET /stock/journal`: the company's `fdn_inventory_journal` rows, newest first, + item code / name, from / to location role + code,
   actor name and the reference resolved by kind: BR06_GRN_LINE / BR06_SUPPLIER_RETURN -> GRN (+ PO, job or SO of the PO);
@@ -731,7 +740,8 @@ Purchase-desk conventions (`page`, `page_size` <= 100, csv filters, unknown para
   `item_requestable`.
 
 **OPEN DECISIONS (Purchase Stock desk, flagged, not resolved):**
-1. Roles: PURCHASE only; Stores / Management may need the journal and availability (inventory reads stay role-open, unchanged).
+1. Roles: PURCHASE + MANAGEMENT (Management view-only, product owner 28 Nov 2026, M-D Inventory / Masters pills); Stores still
+   pending a client decision (inventory reads stay role-open, unchanged).
 2. No hold concept in the ledger (Figma "− holds n"); IN_TRANSIT balances carry no PO link; no ADJUST writer / adjustment document.
 3. Assembly Master has no make / model columns (UI shows `oem_compatibility`); BOM revisions have no draft / released status and no
    "new revision" action (revision = the number lines were added under).
