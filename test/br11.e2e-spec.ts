@@ -646,7 +646,28 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
     });
   });
 
+  // ============================================================== source-of-truth
+
+  describe('source-of-truth: no duplicate ledger / counter / billing, no fabricated Job IDs', () => {
+    it('BR-11 created no stock/invoice/receipt/counter tables of its own and no service_jobs rows', async () => {
+      const own = (await c.query(
+        `SELECT table_name FROM information_schema.tables WHERE table_schema='public'
+           AND table_name ~ '^br11_.*(counter|ledger|journal|balance|invoice|receipt|allocation)'`)).rows;
+      expect(own).toEqual([]);
+      const kinds = (await c.query(
+        `SELECT number_kind FROM company_number_counters WHERE company_id=$1 AND number_kind IN ('SE','SQ','SO','SOUT') ORDER BY 1`,
+        [f.companyId])).rows.map((r) => r.number_kind);
+      expect(kinds).toEqual(['SE', 'SO', 'SOUT', 'SQ']);
+      const jobsAfter = (await c.query(`SELECT count(*)::int AS n FROM service_jobs WHERE company_id=$1`, [f.companyId])).rows[0].n;
+      expect(jobsAfter).toBe(jobsBefore);
+      const movements = (await c.query(
+        `SELECT reference_kind, sum(qty)::int AS q FROM fdn_inventory_journal WHERE company_id=$1 AND item_id=$2 GROUP BY 1 ORDER BY 1`,
+        [f.companyId, s.item])).rows;
+      expect(movements).toEqual([{ reference_kind: 'BR06_GRN_LINE', q: 6 }, { reference_kind: 'BR11_SALE_ISSUE', q: 6 }]);
+    });
+  });
   // ============================================================== secondary paths (coverage audit 1 Dec 2026)
+  // Runs AFTER source-of-truth: it receives one extra unit of stock, which that test's ledger totals must not see.
 
   describe('secondary paths: enquiry / draft-order cancel, sourcing cancel, reservation release, outward cancel, tracking', () => {
     it('Sales cancels an enquiry (reason required, Purchase 403); the enquiry list shows it CANCELLED', async () => {
@@ -724,24 +745,4 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
     });
   });
 
-  // ============================================================== source-of-truth
-
-  describe('source-of-truth: no duplicate ledger / counter / billing, no fabricated Job IDs', () => {
-    it('BR-11 created no stock/invoice/receipt/counter tables of its own and no service_jobs rows', async () => {
-      const own = (await c.query(
-        `SELECT table_name FROM information_schema.tables WHERE table_schema='public'
-           AND table_name ~ '^br11_.*(counter|ledger|journal|balance|invoice|receipt|allocation)'`)).rows;
-      expect(own).toEqual([]);
-      const kinds = (await c.query(
-        `SELECT number_kind FROM company_number_counters WHERE company_id=$1 AND number_kind IN ('SE','SQ','SO','SOUT') ORDER BY 1`,
-        [f.companyId])).rows.map((r) => r.number_kind);
-      expect(kinds).toEqual(['SE', 'SO', 'SOUT', 'SQ']);
-      const jobsAfter = (await c.query(`SELECT count(*)::int AS n FROM service_jobs WHERE company_id=$1`, [f.companyId])).rows[0].n;
-      expect(jobsAfter).toBe(jobsBefore);
-      const movements = (await c.query(
-        `SELECT reference_kind, sum(qty)::int AS q FROM fdn_inventory_journal WHERE company_id=$1 AND item_id=$2 GROUP BY 1 ORDER BY 1`,
-        [f.companyId, s.item])).rows;
-      expect(movements).toEqual([{ reference_kind: 'BR06_GRN_LINE', q: 6 }, { reference_kind: 'BR11_SALE_ISSUE', q: 6 }]);
-    });
-  });
 });

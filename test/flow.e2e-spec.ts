@@ -741,7 +741,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       }, { 'Idempotency-Key': `it-${RUN}-quarantine-probe` }), 409, /INSUFFICIENT_STOCK/);
     });
 
-    it('job-tab reads (BR-04 / BR-05): each list shows this job's records; Purchase only (coverage audit 1 Dec 2026)', async () => {
+    it('job-tab reads (BR-04 / BR-05): each list shows the job records; Purchase only (coverage audit 1 Dec 2026)', async () => {
       for (const tab of ['stock-checks', 'rfqs', 'customer-authority', 'stock-rechecks', 'reservations']) {
         const rows = ok(await api('get', `/jobs/${s.job}/${tab}`, P()));
         expect(Array.isArray(rows) ? rows.length : Object.keys(rows).length).toBeGreaterThan(0);
@@ -926,7 +926,9 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(ok(await api('get', `/jobs/${s.job}/repair-report`, P())).status).toBe('SUBMITTED');
       const runs = ok(await api('get', `/jobs/${s.job}/test-runs`, P()));
       expect(JSON.stringify(runs)).toContain('PASS');
-      expect(Array.isArray(ok(await api('get', `/jobs/${s.job}/material-issues`, P())))).toBe(true);
+      const mat = ok(await api('get', `/jobs/${s.job}/material-issues`, P()));
+      expect(mat.issues.length).toBeGreaterThan(0); // BR-07 issued material on this job
+      expect(Array.isArray(mat.consumptions) && Array.isArray(mat.returns)).toBe(true);
       const foreign = await employeeIn(c, await otherCompany(c), 'PUR', 'PURCHASE', 'R07');
       expect([403, 404]).toContain((await api('get', `/jobs/${s.job}/repair-status`, foreign)).status);
     });

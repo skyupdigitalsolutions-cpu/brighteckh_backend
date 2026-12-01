@@ -583,7 +583,7 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       const job = ok(await api('post', `/equipment-units/${unit.id}/verify`, P())).job;
 
       fails(await api('post', `/return-repair-links/${linkId}/link`, S(), { service_job_id: job.id }), 403);
-      fails(await api('post', `/return-repair-links/${linkId}/link`, P(), { service_job_id: randomUUID() }), 400);
+      fails(await api('post', `/return-repair-links/${linkId}/link`, P(), { service_job_id: randomUUID() }), 404, /job not found/);
       const linked = ok(await api('post', `/return-repair-links/${linkId}/link`, P(), { service_job_id: job.id }));
       const after = linked.receipts[0].lines[0].dispositions[0];
       expect(after).toMatchObject({ done: true, repair_link: { service_job_id: job.id, linked_by_id: P() } });

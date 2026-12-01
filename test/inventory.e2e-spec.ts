@@ -134,6 +134,9 @@ describe('Inventory ledger integrity', () => {
       }
       expect((await c.query(`SELECT status FROM fdn_item_master WHERE id=$1`, [draft])).rows[0].status).toBe('DRAFT');
       expect(ok(await api('post', `/masters/items/${draft}/approve`, f.purchase)).status).toBe('ACTIVE');
+      // item detail read (used by the Engineer / BR-11 screens): any authenticated role; unknown id = 404 (coverage audit)
+      expect(ok(await api('get', `/masters/items/${draft}`, f.engineer))).toMatchObject({ id: draft, status: 'ACTIVE' });
+      fails(await api('get', '/masters/items/00000000-0000-0000-0000-000000000000', f.purchase), 404);
     });
 
     it('assembly approval: every non-Purchase role is 403; Purchase passes the guard (404 for an unknown id)', async () => {
