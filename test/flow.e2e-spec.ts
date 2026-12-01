@@ -109,6 +109,14 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
     it('inspection session -> report -> Purchase ACCEPT', async () => {
       const sess = ok(await api('post', `/jobs/${s.job}/inspection-sessions`, E()));
+      // pause needs a reason; Purchase can't drive the engineer's timer; resume restarts it (coverage audit 1 Dec 2026)
+      fails(await api('post', `/inspection-sessions/${sess.id}/pause`, E(), {}), 400);
+      fails(await api('post', `/inspection-sessions/${sess.id}/pause`, P(), { pause_reason: 'x' }), 403);
+      expect(ok(await api('post', `/inspection-sessions/${sess.id}/pause`, E(), { pause_reason: 'waiting for a manual' })).status).toBe('PAUSED');
+      expect(ok(await api('post', `/inspection-sessions/${sess.id}/resume`, E())).status).toBe('ACTIVE');
+      const sessions = ok(await api('get', `/jobs/${s.job}/inspection-sessions`, E()));
+      expect(sessions.sessions.map((x: any) => x.id)).toContain(sess.id);
+      expect(ok(await api('get', `/jobs/${s.job}`, E())).id).toBe(s.job);
       ok(await api('post', `/inspection-sessions/${sess.id}/stop`, E()));
       const rep = ok(await api('post', `/jobs/${s.job}/inspection-reports`, E()));
       fails(await api('post', `/inspection-reports/${rep.id}/submit`, E(), {
@@ -375,6 +383,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       s.poOrdered = Number(po.lines[0].quantity);
       // A GRN that is only counted (not yet posted) does not move the PO.
       expect(ok(await api('get', `/purchase-orders/${po.id}`, P())).po_status).toBe('ACKNOWLEDGED');
+      expect(ok(await api('get', `/jobs/${s.job}/purchase-orders`, P())).map((x: any) => x.id)).toContain(po.id);
+      fails(await api('get', `/jobs/${s.job}/purchase-orders`, f.sales), 403);
+      expect(ok(await api('get', `/purchase-orders/${po.id}/grns`, P())).map((x: any) => x.id)).toEqual([grn.id]);
+      expect(ok(await api('get', `/grns/${grn.id}`, f.stores)).lines.map((l: any) => l.id)).toEqual([grn.lines[0].id]);
     });
 
     // Stores desk reads (CLAUDE.md §4i "Stores desk reads"): what the Stores screens need, quantities only.
@@ -728,6 +740,17 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         company_id: f.companyId, item_id: s.item, uom: 'NOS', qty: 1, reference_id: s.reservation,
       }, { 'Idempotency-Key': `it-${RUN}-quarantine-probe` }), 409, /INSUFFICIENT_STOCK/);
     });
+
+    it('job-tab reads (BR-04 / BR-05): each list shows this job's records; Purchase only (coverage audit 1 Dec 2026)', async () => {
+      for (const tab of ['stock-checks', 'rfqs', 'customer-authority', 'stock-rechecks', 'reservations']) {
+        const rows = ok(await api('get', `/jobs/${s.job}/${tab}`, P()));
+        expect(Array.isArray(rows) ? rows.length : Object.keys(rows).length).toBeGreaterThan(0);
+        fails(await api('get', `/jobs/${s.job}/${tab}`, f.sales), 403);
+      }
+      expect(ok(await api('get', `/jobs/${s.job}/release`, P()))).toBeTruthy();
+      fails(await api('get', `/jobs/${s.job}/release`, f.sales), 403);
+      expect(ok(await api('get', `/jobs/${s.job}/quotes`, P())).length).toBeGreaterThan(0);
+    });
   });
 
   // ============================================================== BR-07
@@ -824,6 +847,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
     it('repair session + report opens the test-start SLA with a calendar-computed due_at', async () => {
       const rs = ok(await api('post', `/jobs/${s.job}/repair-sessions`, E()));
+      fails(await api('post', `/repair-sessions/${rs.id}/pause`, E(), { pause_reason: '' }), 400);
+      fails(await api('post', `/repair-sessions/${rs.id}/pause`, P(), { pause_reason: 'x' }), 403);
+      expect(ok(await api('post', `/repair-sessions/${rs.id}/pause`, E(), { pause_reason: 'part on order' })).status).toBe('PAUSED');
+      expect(ok(await api('post', `/repair-sessions/${rs.id}/resume`, E())).status).toBe('ACTIVE');
       ok(await api('post', `/repair-sessions/${rs.id}/stop`, E()));
       const rep = ok(await api('post', `/jobs/${s.job}/repair-report`, E(), { work_performed: 'Replaced DC bus caps' }));
       expect(rep.test_sla.due_at).toBeTruthy();
@@ -889,6 +916,19 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(h.test_run_id).toBe(t5);
       ok(await api('post', `/jobs/${s.job}/dispatch-release`, P(), { note: 'release' }));
       fails(await api('post', `/jobs/${s.job}/dispatch-release`, P(), {}), 400, /already dispatch-released/);
+    });
+
+    it('BR-07 reads: repair status / sessions / report / test runs / material issues reflect the cycle (coverage audit)', async () => {
+      const st = ok(await api('get', `/jobs/${s.job}/repair-status`, E()));
+      expect(st.dispatch_release).toBeTruthy();
+      expect(st.repair_report).toBeTruthy();
+      expect(ok(await api('get', `/jobs/${s.job}/repair-sessions`, E())).sessions.length).toBeGreaterThan(0);
+      expect(ok(await api('get', `/jobs/${s.job}/repair-report`, P())).status).toBe('SUBMITTED');
+      const runs = ok(await api('get', `/jobs/${s.job}/test-runs`, P()));
+      expect(JSON.stringify(runs)).toContain('PASS');
+      expect(Array.isArray(ok(await api('get', `/jobs/${s.job}/material-issues`, P())))).toBe(true);
+      const foreign = await employeeIn(c, await otherCompany(c), 'PUR', 'PURCHASE', 'R07');
+      expect([403, 404]).toContain((await api('get', `/jobs/${s.job}/repair-status`, foreign)).status);
     });
   });
 
@@ -967,6 +1007,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(await journal()).toBe(before); // customer-owned equipment: no ledger movement
 
       fails(await api('post', `/dispatch-batches/${s.batch}/dispatch`, P(), {}), 400, /already dispatched/);
+      const bd = ok(await api('get', `/dispatch-batches/${s.batch}`, P()));
+      expect(bd).toMatchObject({ id: s.batch, batch_status: 'DISPATCHED' });
+      expect(bd.delivery_challan.id).toBe(s.challan.id);
+      expect(ok(await api('get', `/delivery-challans/${s.challan.id}`, P())).challan_number).toBe(s.challan.challan_number);
       expect(await dbRejects(c, `UPDATE br08_delivery_challans SET challan_number='X' WHERE id=$1`, [s.challan.id]))
         .toMatch(/append_only/);
     });
@@ -1490,6 +1534,14 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         failed_job_id: s.job, warranty_return_job_id: s.rep1 });
       expect(ok(await api('get', `/invoices/${s.inv2.id}`, F())).invoice_status).toBe('CANCELLED');
       fails(await api('post', `/credit-note-requests/${s.cnReq}/fulfil`, F()), 400, /already FULFILLED/);
+      // reads + decline guards (coverage audit 1 Dec 2026): a fulfilled request can't be declined; decline is Finance only
+      expect(ok(await api('get', `/credit-notes/${r.credit_note.id}`, F())).credit_note_number).toBe(r.credit_note.credit_note_number);
+      const reqs = ok(await api('get', '/credit-note-requests?status=FULFILLED', F()));
+      expect(reqs.find((x: any) => x.id === s.cnReq)).toMatchObject({ request_status: 'FULFILLED', br08_credit_note_id: r.credit_note.id });
+      fails(await api('post', `/credit-note-requests/${s.cnReq}/decline`, P(), { reason: 'x' }), 403);
+      fails(await api('post', `/credit-note-requests/${s.cnReq}/decline`, F(), {}), 400);
+      fails(await api('post', `/credit-note-requests/${s.cnReq}/decline`, F(), { reason: 'too late' }), 400, /FULFILLED/);
+      expect(ok(await api('get', `/support-cases/${s.case.id}`, P())).credit_note_requests[0].request_status).toBe('FULFILLED');
     });
 
     it('case closure is independent of job closure (Purchase only; needs a RESOLUTION communication)', async () => {
@@ -1562,6 +1614,26 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(a.root_cause.some((r: any) => r.outcome === 'REPEAT_FAULT' && r.root_cause_category === 'Component ageing')).toBe(true);
       expect(a.goodwill.find((g: any) => g.case_id === s.case2.id).goodwill_outcome).toBe('APPROVED');
       expect(Number(a.feedback.responses)).toBeGreaterThanOrEqual(1);
+    });
+
+    it('SLA targets are set through the API by SYSTEM_ADMIN only (validated, audited; restored afterwards)', async () => {
+      const saved = (await c.query(`SELECT * FROM br09_sla_targets WHERE company_id=$1`, [f.companyId])).rows;
+      try {
+        const body = { priority: 'CRITICAL', event_code: 'RESOLUTION', target_amount: 3, target_unit: 'WORKING_DAY' };
+        fails(await api('put', '/support-config/sla-targets', P(), body), 403);
+        fails(await api('put', '/support-config/sla-targets', f.admin, { ...body, target_unit: 'MINUTE' }), 400);
+        fails(await api('put', '/support-config/sla-targets', f.admin, { ...body, target_amount: 0 }), 400);
+        ok(await api('put', '/support-config/sla-targets', f.admin, body));
+        const row = (await c.query(`SELECT target_amount, target_unit, updated_by_id FROM br09_sla_targets
+                                     WHERE company_id=$1 AND priority='CRITICAL' AND event_code='RESOLUTION'`, [f.companyId])).rows[0];
+        expect(row).toEqual({ target_amount: 3, target_unit: 'WORKING_DAY', updated_by_id: f.admin });
+      } finally {
+        await c.query(`DELETE FROM br09_sla_targets WHERE company_id=$1`, [f.companyId]);
+        for (const r of saved) {
+          const cols = Object.keys(r);
+          await c.query(`INSERT INTO br09_sla_targets(${cols.join(',')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')})`, cols.map((k) => r[k]));
+        }
+      }
     });
 
     it('case SLA due dates use the working calendar once a target is configured (DB; rolled back)', async () => {
@@ -1820,6 +1892,14 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await view(f.sales, 'RECEIVABLES_AGING'), 403);
       fails(await api('post', '/mis/report-grants', ADM(), { employee_id: f.sales, report_code: 'JOB_PROFITABILITY', action: 'VIEW' }),
         400, /no ACTIVE role binding/);
+      // my-access shows the caller's own binding / grants / assignment; revoking the assignment empties the scope at once
+      const mine = ok(await api('get', '/mis/my-access', f.sales));
+      expect(mine.sales_customer_assignments.map((x: any) => x.id)).toContain(a.id);
+      expect(mine.grants.length).toBeGreaterThan(0);
+      fails(await api('post', `/mis/sales-assignments/${a.id}/revoke`, f.sales), 403);
+      ok(await api('post', `/mis/sales-assignments/${a.id}/revoke`, ADM()));
+      expect(ok(await view(f.sales, 'SERVICE_PIPELINE')).rows).toHaveLength(0);
+      expect(ok(await api('get', '/mis/my-access', f.sales)).sales_customer_assignments.find((x: any) => x.id === a.id).status).toBe('REVOKED');
     });
 
     it('margin/profit needs an explicit named FINANCIAL grant: role alone, admin, or Purchase is not enough', async () => {

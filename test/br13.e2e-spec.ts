@@ -476,9 +476,25 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       fails(await api('post', `/supplier-return-lines/${cl.id}/remedies`, P(), { remedy_kind: 'REPLACEMENT', qty: 1, reason: 'x' }), 400,
         /0 handed over/); // nothing with the supplier yet
       fails(await api('post', `/supplier-returns/${id}/close`, P(), { reason: 'x', review_evidence_uri: 'x' }), 400, /0 of 1 handed over/);
+      // a DRAFT outward can be cancelled (reason required, Purchase only) and frees its quantity (coverage audit 1 Dec 2026)
+      const d0 = ok(await api('post', `/supplier-returns/${id}/outwards`, P(), { dispatch_mode: 'COURIER',
+        lines: [{ return_line_id: cl.return_line_id, qty: 1 }] })).outwards[0];
+      fails(await api('post', `/supplier-returns/${id}/outwards`, P(), { dispatch_mode: 'COURIER',
+        lines: [{ return_line_id: cl.return_line_id, qty: 1 }] }), 400, /exceeds the authorised/);
+      fails(await api('post', `/supplier-outwards/${d0.id}/cancel`, f.finance, { reason: 'x' }), 403);
+      fails(await api('post', `/supplier-outwards/${d0.id}/cancel`, P(), { reason: '' }), 400);
+      const cancelled = ok(await api('post', `/supplier-outwards/${d0.id}/cancel`, P(), { reason: 'supplier collects instead' }));
+      expect(cancelled.outwards.find((o: any) => o.id === d0.id).status).toBe('CANCELLED');
+      fails(await api('post', `/supplier-outwards/${d0.id}/handover`, P(), { collected_by_name: 'x', handover_evidence_uri: 'x' }), 400, /CANCELLED/);
+      // a dispute can also be raised by hand (not only from an acknowledgement); open disputes block closure until resolved
+      fails(await api('post', `/supplier-returns/${id}/disputes`, f.finance, { description: 'x' }), 403);
+      const disp = ok(await api('post', `/supplier-returns/${id}/disputes`, P(), { description: 'Supplier denies the dent' })).disputes;
+      expect(disp).toHaveLength(1);
+      expect(disp[0]).toMatchObject({ status: 'OPEN', qty: null, outward_line_id: null, raised_by_id: P() });
+      ok(await api('post', `/supplier-return-disputes/${disp[0].id}/resolve`, P(), { resolution: 'Photos accepted by supplier' }));
       cs = ok(await api('post', `/supplier-returns/${id}/outwards`, P(), { dispatch_mode: 'SUPPLIER_PICKUP',
         lines: [{ return_line_id: cl.return_line_id, qty: 1 }] }));
-      const out = cs.outwards[0];
+      const out = cs.outwards.find((o: any) => o.status === 'DRAFT');
       ok(await api('post', `/supplier-outward-lines/${out.lines[0].id}/pack`, P(), { part_number: s.itemCode, qty: 1 }));
       ok(await api('post', `/supplier-returns/${id}/evidence`, P(), { evidence_kind: 'PACKING_PHOTO', outward_line_id: out.lines[0].id, file_uri: 's3://p.jpg' }));
       ok(await api('post', `/supplier-outwards/${out.id}/handover`, P(), { collected_by_name: 'Supplier rep', handover_evidence_uri: 's3://h.pdf' }));

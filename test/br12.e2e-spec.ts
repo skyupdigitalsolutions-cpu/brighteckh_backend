@@ -528,6 +528,9 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       const del = ok(await api('post', `/replacement-outwards/${o.id}/delivery`, P(), {
         delivered_at: new Date(t).toISOString(), received_by_name: 'IT Stores', pod_uri: `s3://it/rpod-${RUN}.pdf` }));
       expect(del.status).toBe('DELIVERED');
+      const ro = ok(await api('get', `/replacement-outwards/${o.id}`, S()));
+      expect(ro).toMatchObject({ id: o.id, status: 'DELIVERED', customer_name: `IT Customer ${RUN}`, rma_number: s.W.rma_number });
+      expect([403, 404]).toContain((await api('get', `/replacement-outwards/${o.id}`, s.bPurchase)).status);
     });
 
     it('the defective unit arrives later: REPLACE settles the advance request; the unsent remainder is closed short; W closes', async () => {
@@ -555,6 +558,39 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
         .toMatch(/repair link not found/);
       const jobsAfter = (await c.query(`SELECT count(*)::int AS n FROM service_jobs WHERE company_id=$1`, [f.companyId])).rows[0].n;
       expect(jobsAfter).toBe(s.jobsBefore); // T21
+    });
+
+    it('REPAIR_INWARD end to end: inspection REPAIR_REQUIRED -> pending link -> the NEW BR-02 job is linked (coverage audit)', async () => {
+      // a fresh RMA of 1 (6 delivered; A 3 + W 2 - 1 closed short = 4 authorised)
+      const R = ok(await register(1));
+      ok(await api('post', `/return-cases/${R.id}/decision`, P(), { decision: 'APPROVED', reason: 'unit failed in service' }));
+      const rcv = ok(await api('post', `/return-cases/${R.id}/receipts`, P(), { lines: [{ return_line_id: R.lines[0].id, qty: 1, condition: 'GOOD' }] }));
+      const rl = rcv.receipts[0].lines[0];
+      ok(await api('post', `/return-cases/${R.id}/evidence`, P(), { evidence_kind: 'RECEIPT_PHOTO', file_uri: `s3://it/rr-${RUN}.jpg`, receipt_line_id: rl.id }));
+      ok(await api('post', `/return-receipts/${rcv.receipts[0].id}/verify`, P()));
+      ok(await api('post', `/return-receipt-lines/${rl.id}/inspection`, E(), { outcome: 'REPAIR_REQUIRED', observed_fault: 'relay coil open' }));
+      const d = ok(await api('post', `/return-receipt-lines/${rl.id}/dispositions`, P(), { disposition: 'REPAIR_INWARD', qty: 1, reason: 'repair under BR-02' }));
+      const disp = d.receipts[0].lines[0].dispositions[0];
+      expect(disp).toMatchObject({ disposition: 'REPAIR_INWARD', done: false, repair_link: { service_job_id: null } });
+      const linkId = disp.repair_link.id;
+
+      // the NEW job comes from the normal BR-02 inward -> verify (BR-12 never creates one)
+      const jin = ok(await api('post', '/inward-receipts', P(), {
+        customer_id: f.customerId, receipt_at: pastIso(), receipt_channel: 'WALK_IN', customer_dc_number: `RMA-DC-${RUN}` }));
+      const g = ok(await api('post', `/inward-receipts/${jin.id}/equipment-groups`, P(), { assembly_id: f.assemblyId, quantity_received: 1 }));
+      const unit = ok(await api('post', `/equipment-groups/${g.id}/expand`, P(), { location_id: f.custodyLocationId, custodian_id: f.purchase })).units[0];
+      ok(await api('post', `/equipment-units/${unit.id}/photos`, P(), { file_uri: `s3://it/ru-${RUN}.jpg`, file_name: 'unit.jpg' }));
+      const job = ok(await api('post', `/equipment-units/${unit.id}/verify`, P())).job;
+
+      fails(await api('post', `/return-repair-links/${linkId}/link`, S(), { service_job_id: job.id }), 403);
+      fails(await api('post', `/return-repair-links/${linkId}/link`, P(), { service_job_id: randomUUID() }), 400);
+      const linked = ok(await api('post', `/return-repair-links/${linkId}/link`, P(), { service_job_id: job.id }));
+      const after = linked.receipts[0].lines[0].dispositions[0];
+      expect(after).toMatchObject({ done: true, repair_link: { service_job_id: job.id, linked_by_id: P() } });
+      fails(await api('post', `/return-repair-links/${linkId}/link`, P(), { service_job_id: job.id }), 400);
+      // exactly one new Job ID, and it was made by BR-02
+      const n = (await c.query(`SELECT count(*)::int AS n FROM service_jobs WHERE company_id=$1`, [f.companyId])).rows[0].n;
+      expect(n).toBe(s.jobsBefore + 1);
     });
 
     it('reads: list + detail are company-scoped; desk roles only', async () => {

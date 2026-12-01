@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import {
   api, balances, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, idem, ok, otherCompany, RUN, setupFixtures,
@@ -642,6 +643,84 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       const counts = (await desk('orders', `search=${encodeURIComponent(s.soNumber)}`)).counts_by_status;
       expect(counts).toEqual({ DRAFT: 0, VERIFIED: 0, PART_DELIVERED: 0, DELIVERED: 0, CANCELLED: 0, CLOSED: 1 });
       expect(await dbRejects(c, `UPDATE br11_sales_orders SET status='DELIVERED' WHERE id=$1`, [s.so.id])).toMatch(/CLOSED Sales Order cannot change/);
+    });
+  });
+
+  // ============================================================== secondary paths (coverage audit 1 Dec 2026)
+
+  describe('secondary paths: enquiry / draft-order cancel, sourcing cancel, reservation release, outward cancel, tracking', () => {
+    it('Sales cancels an enquiry (reason required, Purchase 403); the enquiry list shows it CANCELLED', async () => {
+      const e = ok(await api('post', '/sales-enquiries', S(), enquiryBody(f.customerId)));
+      fails(await api('post', `/sales-enquiries/${e.id}/cancel`, P(), { reason: 'x' }), 403);
+      fails(await api('post', `/sales-enquiries/${e.id}/cancel`, S(), {}), 400);
+      const c2 = ok(await api('post', `/sales-enquiries/${e.id}/cancel`, S(), { reason: 'customer withdrew' }));
+      expect(c2).toMatchObject({ status: 'CANCELLED', cancel_reason: 'customer withdrew', cancelled_by_id: S() });
+      const list = ok(await api('get', '/sales-enquiries', S()));
+      expect(list.find((r: any) => r.id === e.id)).toMatchObject({ status: 'CANCELLED' });
+      fails(await api('post', `/sales-enquiries/${e.id}/cancel`, S(), { reason: 'again' }), 400);
+    });
+
+    it('a DRAFT order is cancelled directly (Sales); the raw order list shows it; a verified order cannot be', async () => {
+      const draft = ok(await api('post', '/sales-orders', S(), { quote_revision_id: s.rev1.id, lines: [{ quote_line_id: s.qline.id, accepted_qty: 1 }] }));
+      fails(await api('post', `/sales-orders/${draft.id}/cancel`, F()), 403);
+      const c2 = ok(await api('post', `/sales-orders/${draft.id}/cancel`, S()));
+      expect(c2.status).toBe('CANCELLED');
+      expect(ok(await api('get', '/sales-orders', S())).find((r: any) => r.id === draft.id)).toMatchObject({ status: 'CANCELLED' });
+      fails(await api('post', `/sales-orders/${s.so.id}/cancel`, S()), 400);
+    });
+
+    it('sourcing cancel, reservation release and DRAFT outward cancel give the stock back; a dispatched outward takes tracking events', async () => {
+      // a fresh verified order of 1 with its own terms and one unit of fresh stock
+      const so3 = ok(await api('post', '/sales-orders', S(), { quote_revision_id: s.rev1.id, lines: [{ quote_line_id: s.qline.id, accepted_qty: 1 }] }));
+      const ev = ok(await api('post', `/sales-orders/${so3.id}/authorisations`, S(), {
+        source_kind: 'ORDER_CONFIRMATION', received_at: pastIso(), evidence_uri: `s3://it/oc3-${RUN}.pdf` }));
+      ok(await api('post', `/sales-orders/${so3.id}/verify`, P(), { authorisation_event_id: ev.id }));
+      ok(await api('post', `/sales-orders/${so3.id}/payment-terms`, P(), { advance_kind: 'NOT_REQUIRED', accepted_terms_evidence_uri: `s3://it/t3-${RUN}.pdf` }));
+      const line3 = ok(await api('get', `/sales-orders/${so3.id}`, P())).lines[0].sales_order_line_id;
+
+      // sourcing authorisation: Purchase cancels it (Sales 403); a cancelled one cannot be cancelled again
+      const auth3 = ok(await api('post', `/sales-order-lines/${line3}/sourcing-authorisations`, P(), {
+        quantity: 1, supplier_name: `IT Supplier ${RUN}`, supplier_unit_price: 800, supplier_offer_evidence_uri: 's3://it/offer.pdf',
+        comparison_evidence_uri: 's3://it/cmp.xlsx', selected_rank: 1 }));
+      fails(await api('post', `/sales-sourcing-authorisations/${auth3.id}/cancel`, S()), 403);
+      expect(ok(await api('post', `/sales-sourcing-authorisations/${auth3.id}/cancel`, P())).authorisation_status).toBe('CANCELLED');
+      fails(await api('post', `/sales-sourcing-authorisations/${auth3.id}/cancel`, P()), 400);
+
+      ok(await api('post', '/inventory/receipts', P(), {
+        company_id: f.companyId, item_id: s.item, uom: 'NOS', qty: 1, to_location_id: f.loc.MAIN_STORE, reference_id: randomUUID(),
+      }, { 'Idempotency-Key': idem() }));
+      const before = await balances(f.companyId, s.item, P());
+
+      // reservation -> release: allocatable comes back (Purchase only)
+      const r1 = ok(await api('post', `/sales-order-lines/${line3}/reservations`, P(), { qty: 1 }, { 'Idempotency-Key': idem() }));
+      expect(r1.state).toBe('CONFIRMED');
+      expect((await balances(f.companyId, s.item, P())).allocatable).toBe(before.allocatable - 1);
+      fails(await api('post', `/sales-reservations/${r1.id}/release`, S()), 403);
+      expect(ok(await api('post', `/sales-reservations/${r1.id}/release`, P())).state).toBe('RELEASED');
+      expect((await balances(f.companyId, s.item, P())).allocatable).toBe(before.allocatable);
+
+      // DRAFT outward -> cancel: nothing left the ledger, the reservation can then be released
+      const r2 = ok(await api('post', `/sales-order-lines/${line3}/reservations`, P(), { qty: 1 }, { 'Idempotency-Key': idem() }));
+      const out = ok(await api('post', '/sales-outwards', P(), {
+        customer_id: f.customerId, dispatch_mode: 'COURIER', carrier_name: 'IT Courier', recipient_name: 'IT Stores',
+        destination_address: 'IT customer site', lines: [{ reservation_request_id: r2.id }] }));
+      fails(await api('post', `/sales-outwards/${out.id}/cancel`, S()), 403);
+      const cancelled = ok(await api('post', `/sales-outwards/${out.id}/cancel`, P()));
+      expect(cancelled.status).toBe('CANCELLED');
+      expect(cancelled.cancelled_at).toBeTruthy();
+      expect(ok(await api('get', `/sales-outwards/${out.id}`, S())).status).toBe('CANCELLED');
+      fails(await api('post', `/sales-outwards/${s.out1.id}/cancel`, P()), 400); // dispatched: ledger already moved
+      expect((await balances(f.companyId, s.item, P())).main).toBe(before.main);
+      expect(ok(await api('post', `/sales-reservations/${r2.id}/release`, P())).state).toBe('RELEASED');
+
+      // tracking events on the dispatched outward (Purchase only; occurred_at required)
+      fails(await api('post', `/sales-outwards/${s.out1.id}/tracking-events`, S(), { status_note: 'x', occurred_at: pastIso() }), 403);
+      fails(await api('post', `/sales-outwards/${s.out1.id}/tracking-events`, P(), { status_note: 'x' }), 400);
+      ok(await api('post', `/sales-outwards/${s.out1.id}/tracking-events`, P(), {
+        status_note: `In transit hub ${RUN}`, provider_event_ref: `EVT-${RUN}`, occurred_at: pastIso() }));
+      const o1 = ok(await api('get', `/sales-outwards/${s.out1.id}`, F()));
+      expect(JSON.stringify(o1.tracking_events)).toContain(`In transit hub ${RUN}`);
+      fails(await api('get', `/sales-outwards/${s.out1.id}`, s.bPurchase), 403); // BR-11 owned(): other company = 403
     });
   });
 
