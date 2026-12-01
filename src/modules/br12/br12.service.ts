@@ -3,6 +3,7 @@ import {
 } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
+import { employeeNames } from '../../common/database/employee-names';
 import { likeTerm } from '../purchase-desk/purchase-desk.service';
 import {
   AdvanceReplacementDto, ApproveRejectDto, CaseDecisionDto, CommunicationDto, CreateReplacementOutwardDto, CustodyExceptionDto,
@@ -329,6 +330,7 @@ export class Br12Service {
       invoice_number: cn.invoice_number, customer_id: cn.customer_id, total_paise: String(cn.total_paise),
       refunded_paise: String(refunded), refundable_paise: String(BigInt(cn.total_paise) - refunded),
       lines: lines.rows, refunds: refunds.rows,
+      employee_names: await employeeNames(this.pg, actor.companyId, refunds.rows),
     };
   }
 
@@ -341,12 +343,14 @@ export class Br12Service {
       AND ($3::text IS NULL OR c.rma_number ILIKE $3 OR so.sales_order_number ILIKE $3 OR cu.customer_name ILIKE $3
            OR cu.customer_code ILIKE $3)`;
     const params = [actor.companyId, q.status ?? null, likeTerm(q.search)];
-    const from = `FROM br12_return_cases c JOIN br11_sales_orders so ON so.id = c.sales_order_id JOIN customers cu ON cu.id = c.customer_id`;
+    const from = `FROM br12_return_cases c JOIN br11_sales_orders so ON so.id = c.sales_order_id JOIN customers cu ON cu.id = c.customer_id
+      LEFT JOIN employees reg ON reg.id = c.registered_by_id`;
     const [total, rows] = await Promise.all([
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n ${from} WHERE ${where}`, params),
       this.pg.query(`
         SELECT c.id, c.rma_number, c.status, c.case_type, c.customer_id, cu.customer_name, c.sales_order_id, so.sales_order_number,
-               c.registered_at, (SELECT count(*)::int FROM br12_return_lines l WHERE l.return_case_id = c.id) AS lines_count,
+               c.registered_at, reg.full_name AS registered_by_name,
+               (SELECT count(*)::int FROM br12_return_lines l WHERE l.return_case_id = c.id) AS lines_count,
                (SELECT trim_scale(COALESCE(sum(l.requested_qty),0))::text FROM br12_return_lines l WHERE l.return_case_id = c.id) AS requested_qty,
                CASE WHEN c.status IN ('CLOSED','CANCELLED') THEN NULL ELSE br12_closure_blocker(c.id) END AS closure_blocker
           ${from} WHERE ${where} ORDER BY c.registered_at DESC, c.id DESC LIMIT $4 OFFSET $5`,
@@ -429,7 +433,7 @@ export class Br12Service {
     const dispBy = by(dispositions, 'receipt_line_id');
     const rlinesBy = by(rlines, 'receipt_id');
     const conf = cfg[0];
-    return {
+    const view = {
       ...c,
       lines,
       authorisation_events: events,
@@ -459,6 +463,15 @@ export class Br12Service {
         rma_authority_role: conf.rma, return_window_days: conf.window, freight_payer: conf.freight,
         advance_replacement_role: conf.adv, custody_authority_role: conf.custody,
       },
+    };
+    const employee_names = await employeeNames(this.pg, actor.companyId, view);
+    const nameOf = (id: string | null | undefined) => (id ? employee_names[id] ?? null : null);
+    return {
+      ...view,
+      registered_by_name: nameOf(c.registered_by_id),
+      decided_by_name: nameOf(c.decided_by_id),
+      closed_by_name: nameOf(c.closed_by_id),
+      employee_names,
     };
   }
 }

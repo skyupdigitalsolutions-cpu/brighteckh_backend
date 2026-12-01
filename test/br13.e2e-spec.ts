@@ -191,8 +191,13 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       fails(await api('post', `/supplier-returns/${id}/evidence`, P(), { evidence_kind: 'DEFECT_PHOTO', file_uri: 's3://x.jpg' }), 400);
       fails(await decide(P2()), 400, /WARRANTY_DEFECT\) needs an engineer opinion/);
       fails(await api('post', `/supplier-return-lines/${s.L(1).id}/engineer-opinion`, P(), { opinion: 'SUPPLIER_DEFECT', notes: 'x' }), 403);
+      // engineer worklist: the WARRANTY_DEFECT line waits for an opinion (other reasons never appear)
+      const work = ok(await api('get', `/engineer/returns?kind=BR13_OPINION&search=${encodeURIComponent(`IT Supplier One ${RUN}`)}`, f.engineer));
+      expect(work.rows.map((r: any) => r.target_id)).toEqual([s.L(1).id]);
+      expect(work.rows[0]).toMatchObject({ kind: 'BR13_OPINION', case_id: id, case_status: 'REGISTERED', detail: 'WARRANTY_DEFECT', photos: 1, qty: '2' });
       ok(await api('post', `/supplier-return-lines/${s.L(1).id}/engineer-opinion`, f.engineer,
         { opinion: 'SUPPLIER_DEFECT', notes: 'Coil open circuit on arrival' }));
+      expect(ok(await api('get', `/engineer/returns?kind=BR13_OPINION&search=${encodeURIComponent(`IT Supplier One ${RUN}`)}`, f.engineer)).total).toBe(0);
       // ledger shortfall (IT reservation) at authorisation: AUTO_HOLD, no error, no number
       const held = ok(await decide(P2()));
       expect(held).toMatchObject({ status: 'ON_HOLD', case_number: null });
@@ -499,6 +504,17 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       expect(d.sla).toEqual({ status: 'PENDING_CONFIG', reason: expect.stringMatching(/OFF/) });
       expect(d.config).toMatchObject({ return_authority_role: 'PURCHASE', ap_authority_role: 'FINANCE', return_window_enforced: false });
       fails(await api('get', `/supplier-returns/${s.caseA.id}`, f.sales), 403);
+      // employee names (additive)
+      const nameOf = async (eid: string) => (await c.query(`SELECT full_name FROM employees WHERE id=$1`, [eid])).rows[0].full_name;
+      expect(d).toMatchObject({ registered_by_name: await nameOf(P()), decided_by_name: await nameOf(P2()), closed_by_name: await nameOf(P()) });
+      expect(d.employee_names).toMatchObject({ [f.engineer]: await nameOf(f.engineer), [f.finance]: await nameOf(f.finance) });
+      expect(page.rows[0].registered_by_name).toBe(await nameOf(P()));
+      const inbox = ok(await api('get', `/supplier-ap-requests?case_id=${s.caseA.id}`, f.finance));
+      const posted = inbox.filter((r: any) => r.status === 'POSTED');
+      expect(posted.length).toBeGreaterThan(0);
+      for (const r of posted) expect(r.posted_by_name).toBe(await nameOf(f.finance));
+      const inv = ok(await api('get', `/supplier-invoices?po_id=${s.poA.id}`, f.finance));
+      expect(inv[0].registered_by_name).toBe(await nameOf(f.finance));
     });
 
     it('N20: direct DML on BR-13 / BR-06 return / supplier-AP tables is refused', async () => {

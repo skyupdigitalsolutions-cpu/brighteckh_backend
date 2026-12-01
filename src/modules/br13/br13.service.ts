@@ -3,6 +3,7 @@ import {
 } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
+import { employeeNames } from '../../common/database/employee-names';
 import { likeTerm } from '../purchase-desk/purchase-desk.service';
 import {
   ApPostingDto, ApRequestDto, Br13ReasonDto, CloseSupplierReturnDto, CreateSupplierOutwardDto, EngineerOpinionDto, FormalClaimDto,
@@ -255,12 +256,13 @@ export class Br13Service {
     return (await this.pg.query(`
       SELECT s.id, s.company_id, s.po_id, p.po_number, s.supplier_id, p.supplier_name_snapshot, s.supplier_invoice_number,
              to_char(s.invoice_date,'YYYY-MM-DD') AS invoice_date, s.currency_code, s.taxable_paise::text, s.tax_paise::text,
-             s.total_paise::text, s.paid_paise::text, s.document_uri, s.registered_by_id, s.registered_at,
+             s.total_paise::text, s.paid_paise::text, s.document_uri, s.registered_by_id, re.full_name AS registered_by_name, s.registered_at,
              COALESCE((SELECT sum(amount_paise) FROM br08_supplier_ap_postings x WHERE x.supplier_invoice_ref_id = s.id
                          AND x.posting_kind = 'VENDOR_CREDIT'), 0)::text AS credited_paise,
              COALESCE((SELECT sum(amount_paise) FROM br08_supplier_ap_postings x WHERE x.supplier_invoice_ref_id = s.id
                          AND x.posting_kind = 'SUPPLIER_REFUND'), 0)::text AS refunded_paise
         FROM br08_supplier_invoice_refs s JOIN br06_supplier_purchase_orders p ON p.id = s.po_id
+        LEFT JOIN employees re ON re.id = s.registered_by_id
        WHERE s.company_id = $1 AND ($2::uuid IS NULL OR s.po_id = $2) AND ($3::uuid IS NULL OR s.id = $3)
        ORDER BY s.registered_at DESC, s.id`, [actor.companyId, q.po_id ?? null, id ?? null])).rows;
   }
@@ -270,12 +272,14 @@ export class Br13Service {
       SELECT r.id, r.company_id, r.case_id, c.case_number, r.remedy_id, m.remedy_kind, r.request_kind, r.supplier_invoice_ref_id,
              s.supplier_invoice_number, r.supplier_id, c.supplier_name_snapshot, r.amount_paise::text, r.currency_code,
              r.line_basis_paise::text, r.status, r.requested_by_id, e.full_name AS requested_by_name, r.requested_at,
+             pe.full_name AS posted_by_name,
              CASE WHEN p.id IS NULL THEN NULL ELSE (to_jsonb(p) - 'idempotency_key')
                || jsonb_build_object('amount_paise', p.amount_paise::text) END AS posting
         FROM br13_ap_requests r JOIN br13_cases c ON c.id = r.case_id JOIN br13_remedies m ON m.id = r.remedy_id
         JOIN br08_supplier_invoice_refs s ON s.id = r.supplier_invoice_ref_id
         LEFT JOIN employees e ON e.id = r.requested_by_id
         LEFT JOIN br08_supplier_ap_postings p ON p.ap_request_id = r.id
+        LEFT JOIN employees pe ON pe.id = p.posted_by_id
        WHERE r.company_id = $1 AND ($2::text IS NULL OR r.status = $2) AND ($3::uuid IS NULL OR r.case_id = $3)
          AND ($4::uuid IS NULL OR r.id = $4)
        ORDER BY (r.status = 'REQUESTED') DESC, r.requested_at DESC, r.id`,
@@ -310,12 +314,13 @@ export class Br13Service {
       AND ($4::text IS NULL OR c.case_number ILIKE $4 OR p.po_number ILIKE $4 OR g.grn_number ILIKE $4
            OR c.supplier_name_snapshot ILIKE $4)`;
     const params = [actor.companyId, q.status ?? null, q.po_id ?? null, likeTerm(q.search)];
-    const from = `FROM br13_cases c JOIN br06_supplier_purchase_orders p ON p.id = c.po_id JOIN br06_grns g ON g.id = c.source_grn_id`;
+    const from = `FROM br13_cases c JOIN br06_supplier_purchase_orders p ON p.id = c.po_id JOIN br06_grns g ON g.id = c.source_grn_id
+      LEFT JOIN employees reg ON reg.id = c.registered_by_id`;
     const [total, rows] = await Promise.all([
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n ${from} WHERE ${where}`, params),
       this.pg.query(`
         SELECT c.id, c.case_number, c.status, c.hold_reason, c.po_id, p.po_number, c.source_grn_id, g.grn_number, c.supplier_id,
-               c.supplier_name_snapshot, c.registered_at,
+               c.supplier_name_snapshot, c.registered_at, reg.full_name AS registered_by_name,
                (SELECT count(*)::int FROM br13_case_lines l WHERE l.case_id = c.id) AS lines_count,
                (SELECT count(*)::int FROM br13_disputes d WHERE d.case_id = c.id AND d.status = 'OPEN') AS open_disputes,
                CASE WHEN c.status = 'AUTHORISED' THEN br13_closure_blocker(c.id) END AS closure_blocker
@@ -419,7 +424,7 @@ export class Br13Service {
     const ackStatus = physical.length === 0 || physical.every((l) => l.ack_status === 'NONE') ? 'NONE'
       : physical.every((l) => l.ack_status === 'FULL') ? 'FULL' : 'PARTIAL';
     const conf = cfg[0];
-    return {
+    const view = {
       ...c,
       lines: lineViews,
       authorisation_events: events,
@@ -448,6 +453,15 @@ export class Br13Service {
         supplier_return_window_min_days: conf.wmin, supplier_return_window_max_days: conf.wmax,
         return_window_enforced: false,
       },
+    };
+    const employee_names = await employeeNames(this.pg, actor.companyId, view);
+    const nameOf = (id: string | null | undefined) => (id ? employee_names[id] ?? null : null);
+    return {
+      ...view,
+      registered_by_name: nameOf(c.registered_by_id),
+      decided_by_name: nameOf(c.decided_by_id),
+      closed_by_name: nameOf(c.closed_by_id),
+      employee_names,
     };
   }
 

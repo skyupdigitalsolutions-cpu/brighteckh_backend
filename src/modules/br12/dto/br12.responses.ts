@@ -68,6 +68,12 @@ export class ReturnSla {
 }
 
 export class ReturnCaseDetail extends Br12ReturnCasesRow {
+  @ApiProperty({ type: 'string', nullable: true, description: 'employees.full_name of registered_by_id' }) registered_by_name!: string | null;
+  @ApiProperty({ type: 'string', nullable: true, description: 'employees.full_name of decided_by_id' }) decided_by_name!: string | null;
+  @ApiProperty({ type: 'string', nullable: true, description: 'employees.full_name of closed_by_id' }) closed_by_name!: string | null;
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'string' },
+    description: 'employee id -> full name for EVERY actor id in this response (registered / decided / received / verified / inspected / requested / issued / posted / recorded / closed by …)' })
+  employee_names!: Record<string, string>;
   @ApiProperty() customer_name!: string;
   @ApiProperty() sales_order_number!: string;
   @ApiProperty({ type: [ReturnLineView] }) lines!: ReturnLineView[];
@@ -93,6 +99,7 @@ export class ReturnCaseRow {
   @ApiProperty({ format: 'uuid' }) sales_order_id!: string;
   @ApiProperty() sales_order_number!: string;
   @ApiProperty({ type: 'string', format: 'date-time' }) registered_at!: string;
+  @ApiProperty({ type: 'string', nullable: true, description: 'employees.full_name of the registrant' }) registered_by_name!: string | null;
   @ApiProperty({ type: 'integer' }) lines_count!: number;
   @dec('Σ requested qty') requested_qty!: string;
   @ApiProperty({ type: 'string', nullable: true }) closure_blocker!: string | null;
@@ -123,4 +130,6 @@ export class SalesReturnCreditNote {
   @ApiProperty() refundable_paise!: string;
   @ApiProperty({ type: [Br08CreditNoteLinesRow] }) lines!: Br08CreditNoteLinesRow[];
   @ApiProperty({ type: [Br08CustomerRefundsRow] }) refunds!: Br08CustomerRefundsRow[];
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'string' }, description: 'employee id -> full name of each refund poster' })
+  employee_names!: Record<string, string>;
 }

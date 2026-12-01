@@ -95,6 +95,12 @@ export class SupplierReturnConfigGates {
 }
 
 export class SupplierReturnDetail extends Br13CasesRow {
+  @ApiProperty({ type: 'string', nullable: true, description: 'employees.full_name of registered_by_id' }) registered_by_name!: string | null;
+  @ApiProperty({ type: 'string', nullable: true, description: 'employees.full_name of decided_by_id' }) decided_by_name!: string | null;
+  @ApiProperty({ type: 'string', nullable: true, description: 'employees.full_name of closed_by_id' }) closed_by_name!: string | null;
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'string' },
+    description: 'employee id -> full name for EVERY actor id in this response (registered / decided / received / verified / inspected / requested / issued / posted / recorded / closed by …)' })
+  employee_names!: Record<string, string>;
   @ApiProperty() po_number!: string;
   @ApiProperty() currency_code!: string;
   @ApiProperty() grn_number!: string;
@@ -126,6 +132,7 @@ export class SupplierReturnRow {
   @nstr() supplier_id!: string | null;
   @ApiProperty() supplier_name_snapshot!: string;
   @ApiProperty({ format: 'date-time' }) registered_at!: string;
+  @nstr('employees.full_name of the registrant') registered_by_name!: string | null;
   @ApiProperty({ type: 'integer' }) lines_count!: number;
   @ApiProperty({ type: 'integer' }) open_disputes!: number;
   @nstr() closure_blocker!: string | null;
@@ -164,6 +171,7 @@ export class SupplierInvoiceView {
   @paise('Paid to the supplier (Finance-entered)') paid_paise!: string;
   @ApiProperty() document_uri!: string;
   @ApiProperty({ format: 'uuid' }) registered_by_id!: string;
+  @nstr() registered_by_name!: string | null;
   @ApiProperty({ format: 'date-time' }) registered_at!: string;
   @paise('Σ posted vendor credits') credited_paise!: string;
   @paise('Σ posted supplier refunds') refunded_paise!: string;
@@ -188,5 +196,6 @@ export class SupplierApInboxRow {
   @ApiProperty({ format: 'uuid' }) requested_by_id!: string;
   @nstr() requested_by_name!: string | null;
   @ApiProperty({ format: 'date-time' }) requested_at!: string;
+  @nstr('employees.full_name of the Finance poster') posted_by_name!: string | null;
   @ApiProperty({ type: Br08SupplierApPostingsRow, nullable: true }) posting!: Br08SupplierApPostingsRow | null;
 }

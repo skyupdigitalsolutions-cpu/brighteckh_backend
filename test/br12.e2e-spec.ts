@@ -328,8 +328,17 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       fails(await api('post', `/return-receipt-lines/${s.R1L.id}/dispositions`, P(), { disposition: 'RESTOCK', qty: 1, reason: 'x' }),
         400, /technical inspection/);
       fails(await api('post', `/return-receipt-lines/${s.R1L.id}/inspection`, P(), { outcome: 'NO_FAULT', observed_fault: 'none' }), 403);
+      // engineer worklist: the quarantined, uninspected line is waiting for an engineer (ENGINEER only)
+      fails(await api('get', '/engineer/returns', P()), 403);
+      const work = ok(await api('get', `/engineer/returns?kind=BR12_INSPECTION&search=${encodeURIComponent(s.rma)}`, E()));
+      expect(work.rows.find((r: any) => r.target_id === s.R1L.id)).toMatchObject({
+        kind: 'BR12_INSPECTION', case_id: s.A.id, case_number: s.rma, case_status: 'AUTHORISED', photos: expect.any(Number) });
+      expect(work.counts_by_kind).toEqual({ BR12_INSPECTION: expect.any(Number), BR13_OPINION: expect.any(Number) });
+      fails(await api('get', '/engineer/returns?kind=OTHER', E()), 400);
       const a = ok(await api('post', `/return-receipt-lines/${s.R1L.id}/inspection`, E(), { outcome: 'RETURNABLE', observed_fault: 'cosmetic dent only' }));
       expect(a.receipts[0].lines[0].inspection).toMatchObject({ outcome: 'RETURNABLE', inspector_id: f.engineer });
+      const after = ok(await api('get', `/engineer/returns?search=${encodeURIComponent(s.rma)}`, E()));
+      expect(after.rows.map((r: any) => r.target_id)).not.toContain(s.R1L.id);
       fails(await api('post', `/return-receipt-lines/${s.R1L.id}/inspection`, E(), { outcome: 'UNFIT', observed_fault: 'x' }), 400, /already inspected/);
     });
   });
@@ -553,6 +562,14 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       const list = ok(await api('get', `/return-cases?search=${encodeURIComponent(soNo)}`, P()));
       expect(list.rows.map((r: any) => r.id)).toEqual(expect.arrayContaining([s.A.id, s.W.id, s.L.id]));
       expect(list.rows.find((r: any) => r.id === s.A.id)).toMatchObject({ status: 'CLOSED', rma_number: s.rma, closure_blocker: null });
+      // employee names (additive): registrant on the list row; every actor id of the detail resolved to a full name
+      const nameOf = async (id: string) => (await c.query(`SELECT full_name FROM employees WHERE id=$1`, [id])).rows[0].full_name;
+      expect(list.rows.find((r: any) => r.id === s.A.id).registered_by_name).toBe(await nameOf(f.sales));
+      const d = ok(await api('get', `/return-cases/${s.A.id}`, f.finance));
+      expect(d).toMatchObject({ registered_by_name: await nameOf(f.sales), closed_by_name: await nameOf(d.closed_by_id),
+        decided_by_name: await nameOf(d.decided_by_id) });
+      expect(d.employee_names).toMatchObject({ [f.engineer]: await nameOf(f.engineer), [f.sales]: await nameOf(f.sales) });
+      for (const id of [d.receipts[0].received_by_id, d.receipts[0].verified_by_id]) expect(d.employee_names[id]).toBe(await nameOf(id));
       fails(await api('get', `/return-cases/${s.A.id}`, f.stores), 403);
       fails(await api('get', `/return-cases/${s.A.id}`, s.bPurchase), 404);
       fails(await api('get', '/return-cases?status=OPEN', P()), 400);

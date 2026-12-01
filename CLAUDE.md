@@ -996,6 +996,21 @@ the 20 mandatory negatives N1..N20).
 6. The Stores desk "received over all GRNs" counts replacement GRN quantity (PO RECEIVED does not).
 7. Who may raise / resolve disputes and record acknowledgements: built as PURCHASE only (Stores may need acknowledgement entry).
 
+**Returns polish (1 Dec 2026, no migration).** Tests: `test/br12.e2e-spec.ts` (inspection + reads), `test/br13.e2e-spec.ts` (authorisation
+gates + N19 reads).
+- **Employee names (additive):** `GET /return-cases/:id` and `GET /supplier-returns/:id` add `registered_by_name`, `decided_by_name`,
+  `closed_by_name` and `employee_names` = { employee id -> full_name } for EVERY actor id anywhere in the response (registered / decided /
+  received / verified / inspected / requested / issued / sent / recorded / handed over / packed / raised / resolved / settlement-approved /
+  posted by …), resolved in one query restricted to the caller's company (`src/common/database/employee-names.ts`). List rows add
+  `registered_by_name`; `GET /credit-notes/:id/sales-return` adds `employee_names` (refund posters); `GET /supplier-ap-requests` adds
+  `posted_by_name`; `GET /supplier-invoices` adds `registered_by_name`.
+- **Engineer returns worklist:** `GET /engineer/returns` (ENGINEER only, company-wide: no assignment exists for returns and both actions are
+  open to any active engineer; `src/modules/purchase-desk/engineer-returns-desk.*`). `BR12_INSPECTION` = a QUARANTINED BR-12 receipt line with
+  no technical inspection on an AUTHORISED RMA; `BR13_OPINION` = a BR-13 WARRANTY_DEFECT case line with no engineer opinion on a REGISTERED /
+  ON_HOLD / AUTHORISED case. Rows: kind, target_id (receipt line / case line id), case id / number / status, customer or supplier, item, qty,
+  reason, detail (receipt condition / reason code), photo count, waiting_since; oldest first. `kind` (csv), `search` (case no., customer /
+  supplier, item), paging, `counts_by_kind` (search only). No money. Frontend: `/jobs/returns` (+ inspect / opinion screens).
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch
