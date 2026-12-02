@@ -1,0 +1,15 @@
+# Railway (Nixpacks) build for the Brightech JMS API. Node 22 pinned (also package.json "engines" + .nvmrc).
+# Install includes devDependencies: the build needs the Nest CLI, TypeScript and the Prisma CLI.
+# The build only generates the Prisma client (`prisma generate`). It never migrates: the Neon schema is
+# already applied, and migrations run only by hand (npm run db:migrate) against a reviewed target.
+[variables]
+NIXPACKS_NODE_VERSION = "22"
+
+[phases.install]
+cmds = ["npm ci --include=dev"]
+
+[phases.build]
+cmds = ["npm run build"]
+
+[start]
+cmd = "npm run start:prod"
