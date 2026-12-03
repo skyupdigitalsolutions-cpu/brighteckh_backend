@@ -325,10 +325,23 @@ export class Br12Service {
       this.pg.query(`SELECT * FROM br08_customer_refunds WHERE credit_note_id=$1 ORDER BY posted_at`, [id]),
     ]);
     const refunded = refunds.rows.reduce((a, r) => a + BigInt(r.amount_paise), 0n);
+    // Refundable now = what br08_guard_customer_refund (031) will accept: the credit note's remainder AND the money actually
+    // received on its invoice (amount_paid_paise) less refunds already posted against ANY credit note of that invoice.
+    const inv = (await this.pg.query(
+      `SELECT i.amount_paid_paise,
+              (SELECT COALESCE(sum(r.amount_paise), 0) FROM br08_customer_refunds r JOIN br08_credit_notes x ON x.id = r.credit_note_id
+                WHERE x.invoice_id = i.id) AS refunded_on_invoice
+         FROM br08_invoices i WHERE i.id = $1`, [cn.invoice_id])).rows[0];
+    const cnRemaining = BigInt(cn.total_paise) - refunded;
+    const paidLeft = BigInt(inv.amount_paid_paise) - BigInt(inv.refunded_on_invoice);
+    const lower = cnRemaining < paidLeft ? cnRemaining : paidLeft;
+    const refundable = lower > 0n ? lower : 0n;
     return {
       id: cn.id, credit_note_number: cn.credit_note_number, reason_code: cn.reason_code, invoice_id: cn.invoice_id,
       invoice_number: cn.invoice_number, customer_id: cn.customer_id, total_paise: String(cn.total_paise),
-      refunded_paise: String(refunded), refundable_paise: String(BigInt(cn.total_paise) - refunded),
+      refunded_paise: String(refunded), credit_note_remaining_paise: String(cnRemaining),
+      invoice_paid_paise: String(inv.amount_paid_paise), invoice_refunded_paise: String(inv.refunded_on_invoice),
+      refundable_paise: String(refundable),
       lines: lines.rows, refunds: refunds.rows,
       employee_names: await employeeNames(this.pg, actor.companyId, refunds.rows),
     };

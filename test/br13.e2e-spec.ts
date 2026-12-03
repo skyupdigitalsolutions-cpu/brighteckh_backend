@@ -414,7 +414,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
         api('post', `/supplier-return-remedies/${rem}/ap-requests`, who, body, { 'Idempotency-Key': key });
       fails(await req(credit, { supplier_invoice_ref_id: s.inv.id, amount_paise: 1000 }, ''), 400, /Idempotency-Key/);
       fails(await req(credit, { supplier_invoice_ref_id: s.invB.id, amount_paise: 1000 }), 400, /not the original invoice of this return/);
-      fails(await req(credit, { supplier_invoice_ref_id: s.small.id, amount_paise: 150000 }), 400, /credit exceeds the supplier invoice \(total 118000/);
+      fails(await req(credit, { supplier_invoice_ref_id: s.small.id, amount_paise: 150000 }), 400, /credit exceeds the supplier invoice \(total ₹1,180\.00/);
       fails(await req(credit, { supplier_invoice_ref_id: s.inv.id, amount_paise: LINE2 + 1 }), 400, /exceeds the remedy amount/);
       fails(await req(refund, { supplier_invoice_ref_id: s.small.id, amount_paise: 1000 }), 400, /refund exceeds what was paid/);
       const k1 = idem();

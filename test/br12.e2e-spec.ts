@@ -375,7 +375,9 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       // 1 x 1250.00 + 9 % + 9 % = 1475.00
       expect(dd.credit_request.credit_note_total_paise).toBe('147500');
       const cn = ok(await api('get', `/credit-notes/${dd.credit_request.br08_credit_note_id}/sales-return`, F()));
-      expect(cn).toMatchObject({ reason_code: 'SALES_RETURN', invoice_id: s.invoice.id, total_paise: '147500', refundable_paise: '147500' });
+      expect(cn).toMatchObject({ reason_code: 'SALES_RETURN', invoice_id: s.invoice.id, total_paise: '147500', credit_note_remaining_paise: '147500' });
+      // nothing received on the invoice yet -> nothing refundable now, though the credit note has 1475.00 left (031 cap)
+      expect(cn).toMatchObject({ invoice_paid_paise: '0', refundable_paise: '0' });
       expect(cn.lines).toEqual([expect.objectContaining({ quantity: '1.0000', taxable_paise: '125000', cgst_paise: '11250', sgst_paise: '11250' })]);
       const invAfter = (await c.query(`SELECT invoice_status, amount_paid_paise, total_paise FROM br08_invoices WHERE id=$1`, [s.invoice.id])).rows[0];
       expect(invAfter).toEqual(invBefore); // a sales-return credit note never cancels / re-states the invoice
@@ -431,10 +433,12 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       });
       ok(await pay(100000, 'A'));
       fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(100001), { 'Idempotency-Key': idem() }),
-        400, /refund exceeds the amount received from the customer \(paid 100000/);
+        400, /refund exceeds the amount received from the customer \(paid ₹1,000\.00 on invoice/);
       const key = idem();
       const r1 = ok(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(100000), { 'Idempotency-Key': key }));
-      expect(r1).toMatchObject({ refunded_paise: '100000', refundable_paise: '47500' });
+      // credit note still has 475.00 left, but everything received (1000.00) is refunded -> refundable now 0
+      expect(r1).toMatchObject({ refunded_paise: '100000', credit_note_remaining_paise: '47500', invoice_paid_paise: '100000',
+        invoice_refunded_paise: '100000', refundable_paise: '0' });
       expect(r1.refunds).toHaveLength(1);
       const r2 = ok(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(100000), { 'Idempotency-Key': key }));
       expect(r2.refunds).toHaveLength(1); // same key + same refund = same posting, no second row
@@ -445,6 +449,7 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       expect((await caseOf(s.A.id)).receipts[1].lines[0].dispositions[0]).toMatchObject({ disposition: 'REFUND', done: false });
       // a second payment makes the rest refundable; the credit-note cap still applies on top
       ok(await pay(100000, 'B'));
+      expect(ok(await api('get', `/credit-notes/${cnId}/sales-return`, F()))).toMatchObject({ refundable_paise: '47500' }); // min(475.00, 2000.00 - 1000.00)
       fails(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(47501), { 'Idempotency-Key': idem() }), 400, /exceed the issued credit note/);
       const r3 = ok(await api('post', `/credit-notes/${cnId}/refunds`, F(), body(47500), { 'Idempotency-Key': idem() }));
       expect(r3).toMatchObject({ refunded_paise: '147500', refundable_paise: '0' });

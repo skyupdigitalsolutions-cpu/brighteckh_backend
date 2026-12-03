@@ -1,6 +1,7 @@
 // CommonJS modules; the project tsconfig has no esModuleInterop, so no default imports.
 import * as ExcelJS from 'exceljs';
 import PDFDocument = require('pdfkit');
+import { formatMoneyPaise } from '../../common/money-format';
 
 export interface MaskRule { column_name: string; applies_to: 'EXPORT' | 'ALWAYS' | 'PII'; mask_rule: 'REDACT' | 'PARTIAL' }
 
@@ -36,6 +37,35 @@ const cell = (v: unknown): string => {
   return String(v);
 };
 
+// Money in exports: report rows carry *_paise integers (minor units). A file must never show them raw: CSV / XLSX get a
+// "<name> (₹)" column holding the rupee decimal ("1000.00", still summable in a spreadsheet); PDF prints "₹1,000.00".
+// Nested objects under a *_paise key (e.g. outstanding_by_aging_bucket_paise) are converted value by value.
+const PAISE_KEY = /_paise$/;
+const moneyHeader = (k: string) => (PAISE_KEY.test(k) ? `${k.replace(PAISE_KEY, '')} (₹)` : k);
+
+function paiseToRupeeDecimal(v: unknown): string | null {
+  if (v === null || v === undefined || v === '') return null;
+  const s = typeof v === 'bigint' ? v.toString() : typeof v === 'number' ? String(Math.round(v)) : String(v).trim();
+  if (!/^-?\d+$/.test(s)) return null;
+  const p = BigInt(s);
+  const a = p < 0n ? -p : p;
+  return `${p < 0n ? '-' : ''}${a / 100n}.${(a % 100n).toString().padStart(2, '0')}`;
+}
+
+function moneyValue(v: unknown, pdf: boolean): unknown {
+  if (v !== null && typeof v === 'object' && !(v instanceof Date)) {
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, moneyValue(x, pdf)]));
+  }
+  const dec = paiseToRupeeDecimal(v);
+  if (dec === null) return v;
+  return pdf ? formatMoneyPaise(String(v)) : dec;
+}
+
+/** Rows with every *_paise column renamed "<name> (₹)" and its value in rupees (exported for the tests). */
+export function moneyForExport(rows: Record<string, unknown>[], pdf = false): Record<string, unknown>[] {
+  return rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => (PAISE_KEY.test(k) ? [moneyHeader(k), moneyValue(v, pdf)] : [k, v]))));
+}
+
 function columns(rows: Record<string, unknown>[]): string[] {
   const set = new Set<string>();
   rows.forEach((r) => Object.keys(r).forEach((k) => set.add(k)));
@@ -44,14 +74,16 @@ function columns(rows: Record<string, unknown>[]): string[] {
 
 export interface ExportMeta { title: string; reportCode: string; generatedBy: string; generatedAt: string; companies: string[]; period: string; kpiStatus: string }
 
-export function toCsv(rows: Record<string, unknown>[]): Buffer {
+export function toCsv(raw: Record<string, unknown>[]): Buffer {
+  const rows = moneyForExport(raw);
   const cols = columns(rows);
   const esc = (s: string) => (/[",\r\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g, '""')}"` : s);
   const lines = [cols.join(','), ...rows.map((r) => cols.map((c) => esc(cell(r[c]))).join(','))];
   return Buffer.from('﻿' + lines.join('\r\n'), 'utf8');
 }
 
-export async function toXlsx(rows: Record<string, unknown>[], meta: ExportMeta): Promise<Buffer> {
+export async function toXlsx(raw: Record<string, unknown>[], meta: ExportMeta): Promise<Buffer> {
+  const rows = moneyForExport(raw);
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Brightech JMS BR-10';
   const ws = wb.addWorksheet(meta.reportCode.slice(0, 31));
@@ -66,7 +98,8 @@ export async function toXlsx(rows: Record<string, unknown>[], meta: ExportMeta):
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
-export function toPdf(rows: Record<string, unknown>[], meta: ExportMeta): Promise<Buffer> {
+export function toPdf(raw: Record<string, unknown>[], meta: ExportMeta): Promise<Buffer> {
+  const rows = moneyForExport(raw, true);
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30 });
     const chunks: Buffer[] = [];

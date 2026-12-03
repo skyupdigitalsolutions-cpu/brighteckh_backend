@@ -126,8 +126,15 @@ export class SalesReturnCreditNote {
   @ApiProperty() invoice_number!: string;
   @ApiProperty({ format: 'uuid' }) customer_id!: string;
   @ApiProperty() total_paise!: string;
-  @ApiProperty() refunded_paise!: string;
-  @ApiProperty() refundable_paise!: string;
+  @ApiProperty({ description: 'Refunds posted against THIS credit note (paise)' }) refunded_paise!: string;
+  @ApiProperty({ description: 'total_paise - refunded_paise' }) credit_note_remaining_paise!: string;
+  @ApiProperty({ description: 'Money received on the credited invoice (br08_invoices.amount_paid_paise)' }) invoice_paid_paise!: string;
+  @ApiProperty({ description: 'Refunds already posted against ANY credit note of the invoice (paise)' }) invoice_refunded_paise!: string;
+  @ApiProperty({
+    description: 'What can be refunded now = max(0, min(credit_note_remaining_paise, invoice_paid_paise - invoice_refunded_paise)) '
+      + '-- the same caps br08_guard_customer_refund enforces.',
+  })
+  refundable_paise!: string;
   @ApiProperty({ type: [Br08CreditNoteLinesRow] }) lines!: Br08CreditNoteLinesRow[];
   @ApiProperty({ type: [Br08CustomerRefundsRow] }) refunds!: Br08CustomerRefundsRow[];
   @ApiProperty({ type: 'object', additionalProperties: { type: 'string' }, description: 'employee id -> full name of each refund poster' })

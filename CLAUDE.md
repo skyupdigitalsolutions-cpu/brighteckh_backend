@@ -884,7 +884,9 @@ Tests: `test/br12.e2e-spec.ts` (23 tests: the full story + every SOP mandatory n
   12C-07). `br08_customer_refunds` (`POST /credit-notes/:id/refunds`, FINANCE, `Idempotency-Key`): only against a SALES_RETURN
   credit note, customer must match, refunds <= credit-note total AND <= money actually received on the invoice (031), bank
   reference required, append-only; same key + same
-  refund returns the same posting, a different refund on a used key = 409. `GET /credit-notes/:id/sales-return`.
+  refund returns the same posting, a different refund on a used key = 409. `GET /credit-notes/:id/sales-return`
+  (`refundable_paise` = max(0, min(`credit_note_remaining_paise`, `invoice_paid_paise` - `invoice_refunded_paise`)) — the
+  same two caps as the guard, so the UI never offers more than the server accepts).
 - **BR-11 adapter:** `br11_replacement_outwards` (`/replacement-outwards`, PURCHASE), separate from sales-order outwards so the
   original line's shipped / invoiceable qty never changes (no double billing). Customer / item / line come from the original
   sale (DB guard); needs a REPLACE disposition (received + inspected) or an APPROVED advance-replacement exception. Dispatch
@@ -1068,4 +1070,10 @@ currently not validated for any particular role/authority).
 ## 7. Conventions
 - `/api` global prefix. DTO validation on every input. snake_case in DB, camelCase in TS
   (Prisma maps it). Timestamps in UTC. Money in integer paise or `numeric` — match the schema.
+- **Money in text (migration 033, 3 Dec 2026): never show raw minor units.** A RAISE that interpolates money wraps it in
+  `fmt_money_paise(paise [, currency])` / `fmt_money_rupees(numeric [, currency])` ('₹1,24,500.00'; other ISO codes
+  'USD 1,234.50'); TS messages use `formatMoneyPaise` / `formatMoneyRupees` (src/common/money-format.ts); BR-10 CSV / XLSX
+  exports write *_paise columns as "<name> (₹)" rupee decimals, PDF as '₹…'. Guard: `test/money-messages.e2e-spec.ts` scans
+  the LIVE function catalogue + src/ exception strings and fails on an unformatted money argument. To change a message in an
+  existing function, CREATE OR REPLACE it in a new migration from its latest definition (033 shows how).
 - Put a `who/when/before/after` audit row on every significant write (audit table exists).
