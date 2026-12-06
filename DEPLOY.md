@@ -1,7 +1,17 @@
 # Deploy: Brightech JMS API → Railway (staging)
 
 The API runs on Railway. The database stays on the **existing Neon staging instance**, where the schema is already migrated.
-The frontend is on Vercel (see `DEPLOY.md` in brightech-frontend).
+The frontend is on Cloudflare Workers (see `DEPLOY.md` in brightech-frontend).
+
+## Live addresses (staging)
+
+| What | URL |
+|---|---|
+| API (Railway) | `https://brighteckhbackend-production.up.railway.app` (health: `/api/health`, returns `version` = the short git sha Railway built) |
+| Frontend (Cloudflare) | `https://brighteckh-frontend.skyupdigitalsolutions.workers.dev` |
+
+If either address changes, update this table, the frontend `DEPLOY.md` and the comment in brightech-frontend
+`src/api/http.ts`. To check a deploy is current, compare `/api/health` `version` with `git log -1 --format=%h`.
 
 > **No migrations run on deploy.** The build only runs `prisma generate` (it creates the typed client from
 > `prisma/schema.prisma` and never touches the database). Nothing in install, build or start calls `db:migrate`,
@@ -28,7 +38,7 @@ The server listens on `0.0.0.0:$PORT`. Railway injects `PORT`; don't set it your
 | `DATABASE_URL` | Neon **pooled** connection string, e.g. `postgresql://USER:PASSWORD@ep-xxxx-pooler.REGION.aws.neon.tech/DBNAME?sslmode=require` | Use the host containing `-pooler`. The same Neon staging database the team uses today. |
 | `JWT_SECRET` | a new random string, ≥ 32 characters | Generate with `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`. Don't reuse a local one. The API refuses to boot without it. |
 | `NODE_ENV` | `production` | Turns Swagger and the dev dashboard off (see `ENABLE_DASHBOARD`). |
-| `CORS_ORIGIN` | the Vercel URL, e.g. `https://brightech-jms.vercel.app` | Exact origin, no trailing slash. Several origins can be comma-separated. `*` is refused, because credentials are allowed. **In production the API won't boot without it.** |
+| `CORS_ORIGIN` | the frontend origin: `https://brighteckh-frontend.skyupdigitalsolutions.workers.dev` | Exact origin, no trailing slash. Several origins can be comma-separated. `*` is refused, because credentials are allowed. **In production the API won't boot without it.** |
 
 Optional:
 
@@ -45,14 +55,13 @@ Optional:
 
 1. Railway → **New Project** → **Deploy from GitHub repo** → pick this repo, branch `main`. Railway reads
    `railway.json` and `nixpacks.toml`.
-2. Set the variables above. For `CORS_ORIGIN`, use the Vercel URL if you already have it; otherwise a placeholder, and
-   update it in step 5.
+2. Set the variables above. For `CORS_ORIGIN`, use the frontend origin (`https://brighteckh-frontend.skyupdigitalsolutions.workers.dev`).
 3. (Recommended) Add a Volume mounted at `/data` and set `UPLOAD_DIR=/data/uploads`.
 4. Deploy. When it's green: **Settings → Networking → Generate Domain**. Check
-   `https://<your-railway-domain>/api/health` returns `{"status":"ok","db":"up",...}`.
-5. Deploy the frontend with `VITE_API_BASE_URL=https://<your-railway-domain>`. Then set `CORS_ORIGIN` here to the
-   final Vercel URL and **redeploy** (variable changes need a redeploy).
-6. Log in from the Vercel URL with a demo user.
+   `https://brighteckhbackend-production.up.railway.app/api/health` returns `{"status":"ok","db":"up",...}`.
+5. Deploy the frontend with the build variable `VITE_API_BASE_URL=https://brighteckhbackend-production.up.railway.app`. If the frontend origin
+   ever changes, set `CORS_ORIGIN` here to it and **redeploy** (variable changes need a redeploy).
+6. Log in from the frontend URL with a demo user.
 
 ## Demo logins (already in Neon, verified 2 Dec 2026)
 

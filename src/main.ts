@@ -81,7 +81,7 @@ async function bootstrap() {
   }
 }
 /**
- * Allowed browser origins. CORS_ORIGIN = one origin or a comma-separated list (e.g. the Vercel URL). Credentials are allowed,
+ * Allowed browser origins. CORS_ORIGIN = one origin or a comma-separated list (e.g. the Cloudflare frontend URL). Credentials are allowed,
  * so a wildcard is refused. Production without CORS_ORIGIN fails at boot; outside production an unset value allows only
  * localhost / 127.0.0.1 on any port (Vite dev :5173, preview :4173).
  */
@@ -90,7 +90,7 @@ function corsOrigins(): (string | RegExp)[] {
   if (list.includes('*')) throw new Error('CORS_ORIGIN must list exact origins: "*" is not allowed with credentials');
   if (list.length) return list;
   if (process.env.NODE_ENV === 'production') {
-    throw new Error('CORS_ORIGIN must be set in production (the frontend origin, e.g. https://brightech-jms.vercel.app)');
+    throw new Error('CORS_ORIGIN must be set in production (the frontend origin, e.g. https://brighteckh-frontend.skyupdigitalsolutions.workers.dev)');
   }
   return [/^http:\/\/localhost:\d+$/, /^http:\/\/127\.0\.0\.1:\d+$/];
 }
