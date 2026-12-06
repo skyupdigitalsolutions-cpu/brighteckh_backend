@@ -1286,7 +1286,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
   // ============================================================== BR-09
   describe('BR-09 complaint -> repeat return -> claim -> credit-note request -> case closure', () => {
     const F = () => f.finance;
-    let savedAuth: any[] = [];
+    let savedAuth: any[] | null = null; // null = never saved: afterAll must not delete the real config
 
     // The approver roles are CLIENT-UNCONFIRMED company config. The suite assigns
     // them temporarily and restores whatever was there before.
@@ -1295,6 +1295,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       await c.query(`DELETE FROM br09_authority_config WHERE company_id=$1`, [f.companyId]);
     });
     afterAll(async () => {
+      if (!savedAuth) return;
       await c.query(`DELETE FROM br09_authority_config WHERE company_id=$1`, [f.companyId]);
       for (const r of savedAuth) {
         await c.query(
@@ -1660,7 +1661,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
   // ============================================================== BR-10
   describe('BR-10 read-only MIS + RBAC (bindings, named grants, row scope, masking)', () => {
     const ADM = () => f.admin;
-    let savedAuth: any[] = [];
+    let savedAuth: any[] | null = null; // null = never saved: afterAll must not delete the real config
 
     // Source-module tables BR-10 must never write (counts + content checksums).
     const SOURCE_TABLES = [
@@ -1685,6 +1686,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       await c.query(`DELETE FROM br10_authority_config WHERE company_id=$1`, [f.companyId]);
     });
     afterAll(async () => {
+      if (!savedAuth) return;
       await c.query(`DELETE FROM br10_authority_config WHERE company_id=$1`, [f.companyId]);
       for (const r of savedAuth) {
         await c.query(

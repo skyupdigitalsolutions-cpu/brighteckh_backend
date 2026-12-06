@@ -155,8 +155,9 @@ export class SalesSupplyDeskService {
   /**
    * GET /sales-supply/invoice-queue (Finance). Orders a PRODUCT_SALES invoice could be raised for (VERIFIED /
    * PART_DELIVERED / DELIVERED with value not yet invoiced). Readiness mirrors br08_build_sales_invoice: the same
-   * company-profile / trigger / GST-rate / customer checks, and br11_line_invoiceable_qty - br11_line_invoiced_qty per line.
-   * Item-level checks (an item no longer APPROVED/ACTIVE) only surface in the preview.
+   * company-profile / trigger / GST-rate / customer checks, the per-item checks on the lines it would invoice now (item
+   * APPROVED / ACTIVE, valid item HSN unless the PRODUCT_SALE rate row carries one), and br11_line_invoiceable_qty -
+   * br11_line_invoiced_qty per line. So an order is never READY here and then refused by the preview.
    */
   async invoiceQueue(q: InvoiceQueueQueryDto, actor: Actor) {
     const cfg = (await this.pg.query<{ invoice_trigger: string | null; gst: boolean }>(`
@@ -197,6 +198,21 @@ export class SalesSupplyDeskService {
                                   - br11_line_invoiced_qty(l.id), 0) AS remaining
                     FROM br11_sales_order_lines l
                    WHERE l.sales_order_id = o.id AND l.line_status <> 'CANCELLED') x) ln ON true
+        -- the per-item refusals of br08_build_sales_invoice, on the lines a full preview would invoice now (remaining > 0):
+        -- item no longer APPROVED / ACTIVE, or no valid item HSN (^[0-9]{4,8}$) with no rate-level HSN to fall back on
+        LEFT JOIN LATERAL (
+          SELECT CASE WHEN im.status NOT IN ('APPROVED', 'ACTIVE')
+                      THEN 'item ' || im.item_code || ' (line ' || l.line_no || ') is ' || im.status || ' in the Item Master'
+                      ELSE 'item ' || im.item_code || ' (line ' || l.line_no || ') has no HSN code in the Item Master: add it there before invoicing'
+                 END AS reason
+            FROM br11_sales_order_lines l
+            JOIN fdn_item_master im ON im.id = l.item_id
+           WHERE l.sales_order_id = o.id AND l.line_status <> 'CANCELLED' AND $3::boolean
+             AND br11_line_invoiceable_qty(l.id) - br11_line_invoiced_qty(l.id) > 0
+             AND (im.status NOT IN ('APPROVED', 'ACTIVE')
+                  OR (COALESCE(im.hsn_tax, '') !~ '^[0-9]{4,8}$'
+                      AND (SELECT r.hsn_sac FROM br08_gst_rate_config r WHERE r.is_active AND r.quote_line_type = 'PRODUCT_SALE' LIMIT 1) IS NULL))
+           ORDER BY l.line_no LIMIT 1) itm ON true
         LEFT JOIN LATERAL (
           SELECT * FROM (
             SELECT 'ADVANCE_CONFIRMED'::text AS kind, NULL::text AS ref, pc.finance_confirmed_at AS at
@@ -221,6 +237,7 @@ export class SalesSupplyDeskService {
                       OR le.bank_name IS NULL OR le.bank_account_no IS NULL OR le.bank_ifsc IS NULL
                    THEN 'company invoicing profile incomplete (prefix, GSTIN, state, address, bank name / account / IFSC)'
                  WHEN c.status <> 'APPROVED' THEN 'customer is ' || c.status || ': an invoice needs an APPROVED customer'
+                 ELSE itm.reason
             END) AS reason) blk ON true  -- 028: a customer without GSTIN is no longer blocked (bill_kind CASH_BILL)
        WHERE o.company_id = $1 AND o.status IN ('VERIFIED', 'PART_DELIVERED', 'DELIVERED')
          AND ln.uninvoiced_taxable_paise > 0

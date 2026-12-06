@@ -506,7 +506,9 @@ Never joins sourcing authorisations / supplier offers / SALES_ORDER PO prices. M
   server wording) > READY (some line has `br11_line_invoiceable_qty - br11_line_invoiced_qty > 0`) > WAITING. Returns
   tax regime (customer vs company state), invoiceable / un-invoiced taxable paise, the newest trigger event (advance
   confirmed / SOUT dispatched / POD delivered) and `config` {invoice_trigger, product_gst_rate_configured, blocked}.
-  Item-level refusals (item no longer APPROVED / ACTIVE) only show in the preview.
+  Item-level refusals (item not APPROVED / ACTIVE, or no valid item HSN `^[0-9]{4,8}$` while the PRODUCT_SALE rate row has no
+  HSN) on the lines a full preview would invoice now are BLOCKED too (6 Dec 2026), so the queue never says READY for an order
+  the preview refuses.
 - `GET /payments` (FINANCE / MANAGEMENT, BR-08 module; was POST-only): receipts with customer name, unallocated amount,
   `advance_backed_paise` (BR-11 advances confirmed against it) and `available_for_advance_paise` (same arithmetic as
   `br11_guard_payment_condition`). `customer_id`, `search`, paging. Receipts have no receipt number (none exists in BR-08).
@@ -1070,6 +1072,12 @@ currently not validated for any particular role/authority).
 ## 7. Conventions
 - `/api` global prefix. DTO validation on every input. snake_case in DB, camelCase in TS
   (Prisma maps it). Timestamps in UTC. Money in integer paise or `numeric` — match the schema.
+- **Error text (migration 034, 6 Dec 2026):** no internal table / function names in RAISE text (034 re-created the 3 that had
+  them). The frontend cleans server text for display only (`src/lib/serverText.ts` in the UI repo: drops the `BR08:` prefix,
+  `CLIENT-UNCONFIRMED` -> "Not set up yet", `--` -> `:`, reference codes in parentheses); keep writing messages that read well
+  after that, and never rely on the UI to hide a table name.
+- `GET /health` returns `version` = short git sha of the running build (`RAILWAY_GIT_COMMIT_SHA` / `GIT_COMMIT`, else null):
+  compare it with the repo head to spot a stale deployment.
 - **Money in text (migration 033, 3 Dec 2026): never show raw minor units.** A RAISE that interpolates money wraps it in
   `fmt_money_paise(paise [, currency])` / `fmt_money_rupees(numeric [, currency])` ('₹1,24,500.00'; other ISO codes
   'USD 1,234.50'); TS messages use `formatMoneyPaise` / `formatMoneyRupees` (src/common/money-format.ts); BR-10 CSV / XLSX

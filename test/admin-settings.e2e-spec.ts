@@ -11,15 +11,17 @@ describe('Admin settings (027)', () => {
   let f: Fixtures;
   let zzb: string;
   let savedEntity: any;
-  let savedPolicy: any[] = [];
-  let savedSales: any[] = [];
-  let savedBr09: any[] = [];
-  let savedBr10: any[] = [];
+  let savedPolicy: any[] | null = null;
+  let savedSales: any[] | null = null;
+  let savedBr09: any[] | null = null;
+  let savedBr10: any[] | null = null;
   let savedSla: any;
-  let savedFreight: any[] = [];
+  let savedFreight: any[] | null = null;
   let createdCalendar: string | null = null;
 
-  const restoreRows = async (table: string, rows: any[]) => {
+  // rows = null when beforeAll never saved them: skip, never delete config that was not captured (6 Dec 2026)
+  const restoreRows = async (table: string, rows: any[] | null) => {
+    if (!rows) return;
     await c.query(`DELETE FROM ${table} WHERE company_id=$1`, [zzb]);
     for (const r of rows) {
       const cols = Object.keys(r);
@@ -56,9 +58,9 @@ describe('Admin settings (027)', () => {
     await c.query(`UPDATE br07_test_sla_targets SET target_amount=$1, target_unit=$2 WHERE priority='URGENT'`,
       [savedSla.target_amount, savedSla.target_unit]);
     // GST: drop the FREIGHT rows this suite created, restore any earlier FREIGHT rows' active flag
-    const keep = savedFreight.map((r) => r.id);
-    await c.query(`DELETE FROM br08_gst_rate_config WHERE quote_line_type='FREIGHT' AND NOT (id = ANY($1::uuid[]))`, [keep]);
-    for (const r of savedFreight) await c.query(`UPDATE br08_gst_rate_config SET is_active=$2 WHERE id=$1`, [r.id, r.is_active]);
+    const keep = (savedFreight ?? []).map((r) => r.id);
+    if (savedFreight) await c.query(`DELETE FROM br08_gst_rate_config WHERE quote_line_type='FREIGHT' AND NOT (id = ANY($1::uuid[]))`, [keep]);
+    for (const r of savedFreight ?? []) await c.query(`UPDATE br08_gst_rate_config SET is_active=$2 WHERE id=$1`, [r.id, r.is_active]);
     if (createdCalendar) {
       await c.query(`DELETE FROM calendar_holidays WHERE calendar_id=$1`, [createdCalendar]);
       await c.query(`DELETE FROM working_calendar_day_rules WHERE calendar_id=$1`, [createdCalendar]);

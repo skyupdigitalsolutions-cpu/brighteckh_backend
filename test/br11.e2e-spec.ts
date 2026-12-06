@@ -28,8 +28,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
   let c: Client;
   let f: Fixtures;
   const s: Record<string, any> = {};
-  let savedPolicy: any[] = [];
-  let savedGst: any[] = [];
+  let savedPolicy: any[] | null = null; // null until beforeAll has SAVED the rows: a restore with nothing saved would wipe the company's real config (6 Dec 2026)
+  let savedGst: any[] | null = null;
   let jobsBefore = 0;
   const P = () => f.purchase;
   /** GET /sales-supply/<list>?<qs> as `actor` (default Purchase). */
@@ -79,8 +79,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
 
   afterAll(async () => {
     try {
-      await c.query(`DELETE FROM br11_company_policies WHERE company_id=$1`, [f.companyId]);
-      for (const r of savedPolicy) {
+      if (savedPolicy) await c.query(`DELETE FROM br11_company_policies WHERE company_id=$1`, [f.companyId]);
+      for (const r of savedPolicy ?? []) {
         await c.query(
           `INSERT INTO br11_company_policies(company_id,invoice_trigger,requires_full_payment_for_closure,note,updated_by_id,updated_at,
              advance_policy)
@@ -88,8 +88,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
           [r.company_id, r.invoice_trigger, r.requires_full_payment_for_closure, r.note, r.updated_by_id, r.updated_at,
             r.advance_policy ?? null]);
       }
-      await c.query(`DELETE FROM br08_gst_rate_config WHERE quote_line_type='PRODUCT_SALE'`);
-      for (const r of savedGst) {
+      if (savedGst) await c.query(`DELETE FROM br08_gst_rate_config WHERE quote_line_type='PRODUCT_SALE'`);
+      for (const r of savedGst ?? []) {
         await c.query(
           `INSERT INTO br08_gst_rate_config(id,quote_line_type,hsn_sac,cgst_rate,sgst_rate,igst_rate,is_active,created_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
@@ -507,6 +507,23 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       fails(await api('post', '/sales-invoices/preview', F(), { sales_order_id: s.so.id, lines: [{ sales_order_line_id: s.sol, quantity: 5 }] }),
         400, /exceeds the invoiceable quantity/);
       fails(await api('post', '/sales-invoices', P(), { sales_order_id: s.so.id }, { 'Idempotency-Key': idem() }), 403);
+    });
+
+    it('queue never says READY for an order the preview refuses: an item with no HSN (and no rate HSN) is BLOCKED with the reason', async () => {
+      const item = (await c.query(`SELECT l.item_id, i.item_code, i.hsn_tax FROM br11_sales_order_lines l
+                                     JOIN fdn_item_master i ON i.id = l.item_id WHERE l.id = $1`, [s.sol])).rows[0];
+      await c.query(`UPDATE fdn_item_master SET hsn_tax = NULL WHERE id = $1`, [item.item_id]);
+      await c.query(`UPDATE br08_gst_rate_config SET hsn_sac = NULL WHERE is_active AND quote_line_type = 'PRODUCT_SALE'`);
+      try {
+        fails(await api('post', '/sales-invoices/preview', F(), { sales_order_id: s.so.id }), 400, /no valid HSN/);
+        const q = await desk('invoice-queue', `search=${encodeURIComponent(s.soNumber)}`, F());
+        expect(q.rows[0]).toMatchObject({ readiness: 'BLOCKED' });
+        expect(q.rows[0].blocked_reason).toContain(`item ${item.item_code.trim()} (line 1) has no HSN code`);
+      } finally {
+        await c.query(`UPDATE br08_gst_rate_config SET hsn_sac = '8532' WHERE is_active AND quote_line_type = 'PRODUCT_SALE'`);
+        await c.query(`UPDATE fdn_item_master SET hsn_tax = $2 WHERE id = $1`, [item.item_id, item.hsn_tax]);
+      }
+      expect((await desk('invoice-queue', `search=${encodeURIComponent(s.soNumber)}`, F())).rows[0].readiness).toBe('READY');
     });
 
     it('cash bill (028): a no-GSTIN customer gets a non-GST product bill (CB series, amount only); the queue says CASH_BILL', async () => {

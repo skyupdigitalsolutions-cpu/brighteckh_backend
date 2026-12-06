@@ -99,14 +99,14 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
   afterAll(async () => {
     try {
       if (s.itHold) await c.query(`SELECT fdn_release_reservation($1)`, [s.itHold]);
-      await c.query(`DELETE FROM br11_company_policies WHERE company_id=$1`, [f.companyId]);
+      if (saved.br11) await c.query(`DELETE FROM br11_company_policies WHERE company_id=$1`, [f.companyId]); // not saved = never wipe
       for (const r of saved.br11 ?? []) {
         await c.query(
           `INSERT INTO br11_company_policies(company_id,invoice_trigger,requires_full_payment_for_closure,note,updated_by_id,updated_at,advance_policy)
            VALUES ($1,$2,$3,$4,$5,$6,$7)`,
           [r.company_id, r.invoice_trigger, r.requires_full_payment_for_closure, r.note, r.updated_by_id, r.updated_at, r.advance_policy ?? null]);
       }
-      await c.query(`DELETE FROM company_policy_config WHERE company_id=$1`, [f.companyId]);
+      if (saved.cfg) await c.query(`DELETE FROM company_policy_config WHERE company_id=$1`, [f.companyId]);
       for (const r of saved.cfg ?? []) {
         const cols = Object.keys(r);
         await c.query(`INSERT INTO company_policy_config(${cols.join(',')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')})`,

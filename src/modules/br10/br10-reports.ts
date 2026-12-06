@@ -99,7 +99,7 @@ async function servicePipeline(q: Q, ent: Entitlement, p: unknown[]): Promise<Re
       dispatched_not_invoiced: rows.filter((r) => r.dispatched && !r.invoiced && !r.waived).length,
     },
     rows,
-    readiness: [{ item: 'Workload', status: 'COUNTS_ONLY', note: 'Assigned active jobs only; productivity is not inferred from elapsed time (10A-05)' }],
+    readiness: [{ item: 'Workload', status: 'COUNTS_ONLY', note: 'Counts assigned, active jobs only. Productivity is not worked out from elapsed time.' }],
   };
 }
 
@@ -136,8 +136,8 @@ async function qualityWarranty(q: Q, ent: Entitlement, p: unknown[]): Promise<Re
       technical_outcomes: outcomes, goodwill_cases: rows.filter((r) => r.resolution === 'GOODWILL').length,
     },
     rows,
-    readiness: [{ item: 'Complaints vs warranty', status: 'INFO', note: 'A complaint is not a valid warranty claim; repeat = BR-02 repeat link only (10A-07, 10B-09, T14)' }],
-    formulas: { repeat_job_rate: 'jobs with a BR-02 job_repeat_links row / jobs created in period (null if no jobs)' },
+    readiness: [{ item: 'Complaints vs warranty', status: 'INFO', note: 'A complaint is not automatically a valid warranty claim. A job counts as a repeat only when it is linked to the original job.' }],
+    formulas: { repeat_job_rate: 'Jobs linked as a repeat of an earlier job ÷ jobs created in the period (blank when no jobs were created)' },
   };
 }
 
@@ -174,9 +174,9 @@ async function slaMonitor(q: Q, ent: Entitlement, p: unknown[]): Promise<ReportR
     rows,
     readiness: [
       { item: 'Working calendar', status: Number(cal.n) === ent.companyIds.length ? 'ACTIVE' : 'PENDING_CONFIG',
-        note: 'Due dates computed from migration-012 calendars (10C-02)' },
-      { item: 'BR-09 case targets', status: 'PENDING_CONFIG', note: 'br09_sla_targets unseeded -> case clocks show NO_TARGET' },
-      { item: 'Alerts / 75% reminder / +2h escalation', status: 'PENDING_CONFIG', note: 'Thresholds and recipients pending (10C-03/04, P11, P15); no alerts emitted' },
+        note: 'Due dates use the company working calendar (working hours, lunch break, Sundays and holidays excluded).' },
+      { item: 'After-sales case targets', status: 'PENDING_CONFIG', note: 'Response-time targets for after-sales cases are not set yet, so those clocks show "No target".' },
+      { item: 'Alerts / 75% reminder / +2h escalation', status: 'PENDING_CONFIG', note: 'Alert thresholds and recipients are not set yet, so no alerts are sent.' },
     ],
   };
 }
@@ -212,8 +212,8 @@ async function procurement(q: Q, ent: Entitlement, p: unknown[]): Promise<Report
     },
     rows,
     readiness: [
-      { item: 'Supplier performance by supplier', status: 'SUPPLIER_MASTER_PENDING', note: 'Needs canonical Supplier Master IDs (10B-02, T09)' },
-      { item: 'Supplier lead time / on-time %', status: 'DRAFT', note: 'Partial-delivery and exclusion rules pending (10B-08, P09, T23)' },
+      { item: 'Supplier performance by supplier', status: 'SUPPLIER_MASTER_PENDING', note: 'Available once the Supplier Master is live.' },
+      { item: 'Supplier lead time / on-time %', status: 'DRAFT', note: 'Rules for partial deliveries and exclusions are still to be confirmed.' },
     ],
   };
 }
@@ -237,7 +237,7 @@ async function inventory(q: Q, ent: Entitlement): Promise<ReportResult> {
   return {
     summary: { balance_rows: rows.length, qty_by_location_role: byRole, ...res },
     rows,
-    readiness: [{ item: 'Source', status: 'LEDGER', note: 'Authoritative fdn_inventory_balances only; never BR-06/07 requests (10B-03/04, T10)' }],
+    readiness: [{ item: 'Source', status: 'LEDGER', note: 'Taken from the stock ledger only (actual stock movements), never from open requests.' }],
   };
 }
 
@@ -269,8 +269,8 @@ async function receivables(q: Q, ent: Entitlement): Promise<ReportResult> {
     },
     rows,
     readiness: [
-      { item: 'Aging buckets', status: 'CONFIRMED', note: 'NOT_DUE / 0-15 / 16-30 / 31-60 / 60+ days past due date (edges client-confirmed 26 Nov 2026; measured from the due date)' },
-      { item: 'TDS', status: 'NOT_MODELLED', note: 'BR-08 open decision 6: TDS short-payments stay outstanding' },
+      { item: 'Aging buckets', status: 'CONFIRMED', note: 'Not due / 0-15 / 16-30 / 31-60 / 60+ days past the due date.' },
+      { item: 'TDS', status: 'NOT_MODELLED', note: 'TDS deducted by customers is not recorded yet, so a short-paid invoice still shows the TDS amount as outstanding.' },
     ],
   };
 }
@@ -289,7 +289,7 @@ async function receivableStatus(q: Q, ent: Entitlement, p: unknown[]): Promise<R
   return {
     summary: { invoices: rows.length, by_status: st, overdue: rows.filter((r) => Number(r.days_overdue) > 0).length },
     rows,
-    readiness: [{ item: 'Amounts', status: 'WITHHELD', note: 'Receivable-status tier shows status/due date only; amounts need a RECEIVABLES grant' }],
+    readiness: [{ item: 'Amounts', status: 'WITHHELD', note: 'Shows status and due date only. Amounts need access to the Receivables report.' }],
   };
 }
 
@@ -326,10 +326,10 @@ async function profitability(q: Q, ent: Entitlement, p: unknown[]): Promise<Repo
       kpi_status: 'UNVERIFIED',
     },
     rows,
-    readiness: [{ item: 'Margin basis', status: 'UNVERIFIED', note: 'Margin bases and cost allocation pending (10B-05, P10); labour/stock/freight costs not included' }],
+    readiness: [{ item: 'Margin basis', status: 'UNVERIFIED', note: 'Provisional: the margin basis is still to be confirmed. Labour, stock issued and freight costs are not included.' }],
     formulas: {
-      provisional_margin_paise: 'invoiced taxable value (live BR-08 invoice lines for the job) - job-linked supplier PO cost (BR-06 lines qty x unit_price, POs not DRAFT/CANCELLED) x 100',
-      provisional_margin_pct: 'provisional margin / invoiced taxable value x 100',
+      provisional_margin_paise: 'Invoiced value before tax (live invoice lines for the job) − supplier PO cost for the job (quantity × unit price on its released purchase orders)',
+      provisional_margin_pct: 'Provisional margin ÷ invoiced value before tax × 100',
     },
   };
 }
@@ -352,7 +352,7 @@ async function engineerPerformance(q: Q, ent: Entitlement, p: unknown[]): Promis
       repair_active_seconds: rows.reduce((a, r) => a + Number(r.repair_active_seconds), 0),
     },
     rows,
-    readiness: [{ item: 'Productivity', status: 'NOT_INFERRED', note: 'Active jobs, recorded time and completions shown separately (10A-05)' }],
+    readiness: [{ item: 'Productivity', status: 'NOT_INFERRED', note: 'Active jobs, recorded time and completions are shown separately; no productivity score is calculated.' }],
   };
 }
 

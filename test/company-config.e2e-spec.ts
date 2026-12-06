@@ -9,11 +9,12 @@ import { api, db, dbRejects, Fixtures, fails, ok, setupFixtures } from './helper
 describe('Company config + client-confirmed rules (026)', () => {
   let c: Client;
   let f: Fixtures;
-  let saved: any[] = [];
+  let saved: any[] | null = null; // null until beforeAll has SAVED the rows: a restore with nothing saved would wipe the company's real config (6 Dec 2026)
 
   const restore = async () => {
+    if (!saved) return;
     await c.query(`DELETE FROM company_policy_config WHERE company_id=$1`, [f.companyId]);
-    for (const r of saved) {
+    for (const r of saved!) {
       const cols = Object.keys(r);
       await c.query(`INSERT INTO company_policy_config(${cols.join(',')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')})`,
         cols.map((k) => r[k]));

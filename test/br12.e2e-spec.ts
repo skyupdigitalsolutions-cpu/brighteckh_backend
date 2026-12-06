@@ -31,7 +31,8 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
   const E = () => f.engineer;
   const PRICE = 125000;
   const caseOf = async (id: string, actor = P()) => ok(await api('get', `/return-cases/${id}`, actor));
-  const restore = async (table: string, where: string, params: unknown[], rows: any[]) => {
+  const restore = async (table: string, where: string, params: unknown[], rows: any[] | undefined) => {
+    if (!rows) return; // not saved (beforeAll failed first): never delete the real config
     await c.query(`DELETE FROM ${table} WHERE ${where}`, params);
     for (const r of rows) {
       const cols = Object.keys(r);
@@ -118,8 +119,8 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
   afterAll(async () => {
     try {
       await restore('br11_company_policies', 'company_id=$1', [f.companyId], saved.br11);
-      await c.query(`DELETE FROM br08_gst_rate_config WHERE quote_line_type='PRODUCT_SALE'`);
-      for (const r of saved.gst) {
+      if (saved.gst) await c.query(`DELETE FROM br08_gst_rate_config WHERE quote_line_type='PRODUCT_SALE'`);
+      for (const r of saved.gst ?? []) {
         const cols = Object.keys(r);
         await c.query(`INSERT INTO br08_gst_rate_config(${cols.join(',')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')})`, cols.map((k) => r[k]));
       }
@@ -387,7 +388,7 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
         `INSERT INTO br08_credit_notes(company_id,invoice_id,customer_id,credit_note_number,credit_note_seq,fiscal_year,credit_note_date,
            reason_code,reason,sub_total_paise,cgst_paise,sgst_paise,igst_paise,total_paise,issued_by_id)
          VALUES ($1,$2,$3,'x',0,'0000-00',CURRENT_DATE,'SALES_RETURN','direct',1,0,0,0,1,$4)`,
-        [f.companyId, s.invoice.id, f.customerId, f.finance])).toMatch(/only through br08_issue_sales_return_credit_note/);
+        [f.companyId, s.invoice.id, f.customerId, f.finance])).toMatch(/issued only from a customer-return \(RMA\) credit request/);
     });
 
     it('closure with a partially received line is refused; R2 receives the last unit', async () => {
