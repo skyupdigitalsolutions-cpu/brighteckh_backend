@@ -15,7 +15,7 @@ Contents:
 
 1. Configuration check: live staging versus your confirmed answers
 2. Section A: already confirmed and loaded
-3. Section B: still open, by module (**82 decisions**)
+3. Section B: still open, by module (**85 decisions**)
 4. Information we need from you (data, not decisions)
 
 ---
@@ -85,7 +85,7 @@ These are your answers. They are in force, and a System Admin can change each on
 
 ---
 
-## 3. Section B: still open (82 decisions)
+## 3. Section B: still open (85 decisions)
 
 ### Repair quotes and pricing
 
@@ -214,6 +214,14 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-81 | Supplier write-off / partial settlement approver and limits | AUTH-02 | Supplier returns → partial settlement | **BLOCKED**: partial settlements are refused; there are no value limits on supplier returns | Who approves write-offs / partial settlements, and up to what value? |
 | B-82 | Supplier return details | — | Supplier returns | **DEFAULT**: Purchase records acknowledgements and disputes; an engineer opinion is needed only for warranty-defect lines; an alternate product must be the same item; a rejected claim just closes; the supplier's paid amount cannot be amended | Confirm each, or say who else should act and what happens after a rejected claim |
 
+### Sign-in and passwords
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-83 | Self-service password reset by email | — | Login → Forgot password? | **NOT BUILT**: no email service is set up and employee records have no email address, so "Forgot password?" says "Contact your System Admin". The System Admin resets the password (temporary password, changed at next sign-in) | Do you want reset-by-email? If yes: which email service / sender address, and each employee's work email |
+| B-84 | Password rule | — | Change password | **DEFAULT**: at least 10 characters, 3 of lower-case / upper-case / number / symbol, not containing the login ID. No expiry, no reuse history | Confirm the rule. Should passwords expire, or old ones be blocked from reuse? |
+| B-85 | Who can reset a password | — | System Admin → Users | **DEFAULT**: a System Admin resets users of their own company only, never their own password (they use Change password). CHN has no System Admin, so CHN users cannot be reset yet (see section 4, item 3) | Confirm, or name another role (e.g. Management) who may reset passwords |
+
 ---
 
 ## 4. Information we need from you (data, not decisions)
@@ -230,4 +238,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 82 open decisions (section 3) and 7 items of information to supply (section 4).**
+**Totals: 85 open decisions (section 3) and 7 items of information to supply (section 4).**

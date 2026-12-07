@@ -1,12 +1,17 @@
-import { Injectable, Logger, OnModuleInit, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { createHash, randomBytes, randomUUID } from 'crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
 import { QueryResult } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import { AccessClaims, AuthUser, JWT_AUDIENCE, JWT_ISSUER } from '../../common/auth/auth.types';
-import { LoginDto, RefreshDto } from './dto/auth.dto';
+import { AdminUsersQueryDto, ChangePasswordDto, ForgotPasswordDto, LoginDto, RefreshDto } from './dto/auth.dto';
+import { SessionStateService } from './session-state.service';
+import { passwordProblems } from './password-policy';
+import { RateLimiter, tooMany } from './rate-limiter';
 
 export interface RequestContext { ip?: string; userAgent?: string }
 
@@ -16,7 +21,11 @@ interface Queryable { query(text: string, params?: unknown[]): Promise<QueryResu
 interface EmployeeRow {
   employee_id: string; employee_code: string; full_name: string; role_code: string; company_id: string;
   emp_active: boolean; cred_active: boolean; login_id: string;
+  must_change_password: boolean; session_version: number;
 }
+
+/** Same answer for every forgot-password request (known login, unknown login, inactive): no account enumeration. */
+export const FORGOT_PASSWORD_MESSAGE = 'Contact your System Admin to reset your password.';
 
 const INVALID_LOGIN = 'invalid login or password';
 const INVALID_REFRESH = 'invalid or expired refresh token';
@@ -30,7 +39,18 @@ export class AuthService implements OnModuleInit {
   /** Compared against when the login_id is unknown, so response time doesn't reveal which logins exist. */
   private dummyHash = '';
 
-  constructor(private readonly pg: PgService, private readonly jwt: JwtService, cfg: ConfigService) {
+  /** Forgot-password requests: 50 per 15 min per client IP, 5 per 15 min per login ID typed (429 looks the same for any login). */
+  readonly forgotByIp = new RateLimiter(50, 15 * 60_000);
+  readonly forgotByLogin = new RateLimiter(5, 15 * 60_000);
+  /** Wrong current password on change-password: 5 per 15 min per account. */
+  readonly changeFailures = new RateLimiter(5, 15 * 60_000);
+  /** Admin resets: 30 per hour per admin. */
+  readonly adminResets = new RateLimiter(30, 60 * 60_000);
+
+  constructor(
+    private readonly pg: PgService, private readonly jwt: JwtService, cfg: ConfigService,
+    private readonly sessions: SessionStateService,
+  ) {
     this.accessTtl = Number(cfg.get('JWT_ACCESS_TTL_SECONDS') ?? 900);
     this.refreshTtlDays = Number(cfg.get('JWT_REFRESH_TTL_DAYS') ?? 7);
     this.bcryptCost = Number(cfg.get('BCRYPT_COST') ?? 12);
@@ -139,8 +159,185 @@ export class AuthService implements OnModuleInit {
     return {
       id: emp.employee_id, employee_code: emp.employee_code, full_name: emp.full_name,
       role: emp.role_code, company_id: emp.company_id, login_id: emp.login_id,
+      must_change_password: emp.must_change_password,
       token_expires_at: user.token_exp ? new Date(user.token_exp * 1000).toISOString() : null,
     };
+  }
+
+  // ---------------------------------------------------------------- forgot password (admin-driven, 035)
+
+  /**
+   * Email delivery is not configured, so a reset is done by a System Admin. This records the request (audit) and
+   * always returns the same message, whether or not the login exists or is active: nothing reveals an account.
+   * Rate-limited per IP and per login ID typed; the 429 is the same for every login.
+   */
+  async forgotPassword(dto: ForgotPasswordDto, ctx: RequestContext) {
+    const login = dto.login_id.trim();
+    const ipKey = `ip:${ctx.ip ?? '?'}`;
+    const loginKey = `login:${login.toLowerCase()}`;
+    if (this.forgotByIp.exceeded(ipKey) || this.forgotByLogin.exceeded(loginKey)) throw tooMany();
+    this.forgotByIp.record(ipKey);
+    this.forgotByLogin.record(loginKey);
+    const emp = await this.findByLogin(this.pg, login);
+    await this.event(this.pg, 'PASSWORD_RESET_REQUESTED', ctx, {
+      login, emp, reason: emp ? 'ADMIN_RESET_PATH' : 'UNKNOWN_LOGIN',
+    });
+    return { message: FORGOT_PASSWORD_MESSAGE, reset_mode: 'ADMIN' as const };
+  }
+
+  // ---------------------------------------------------------------- change password (self, 035)
+
+  /**
+   * The signed-in user changes their own password (also the forced change after an admin reset). Needs the current
+   * password; the new one must meet the strength rule and differ from the current one. Ends every existing session
+   * (session_version + 1, every refresh token revoked) and returns a fresh token pair for this one.
+   */
+  async changePassword(user: AuthUser, dto: ChangePasswordDto, ctx: RequestContext) {
+    const failKey = `emp:${user.id}`;
+    if (this.changeFailures.exceeded(failKey)) throw tooMany();
+    const emp = await this.findByEmployeeId(this.pg, user.id);
+    if (!emp || !emp.emp_active || !emp.cred_active) throw new UnauthorizedException('account is inactive');
+
+    const hash = await this.hashFor(emp.employee_id);
+    if (!(await bcrypt.compare(dto.current_password, hash))) {
+      this.changeFailures.record(failKey);
+      await this.event(this.pg, 'PASSWORD_CHANGE_FAILED', ctx, { emp, reason: 'BAD_CURRENT_PASSWORD' });
+      // 400, not 401: the session is valid, only the typed password is wrong (a 401 would make clients refresh).
+      throw new BadRequestException('Your current password is incorrect.');
+    }
+    if (dto.new_password !== dto.confirm_password) {
+      throw new BadRequestException('The new password and its confirmation do not match.');
+    }
+    const problems = passwordProblems(dto.new_password, [emp.login_id, emp.employee_code]);
+    if (problems.length) {
+      await this.event(this.pg, 'PASSWORD_CHANGE_FAILED', ctx, { emp, reason: 'WEAK_PASSWORD' });
+      throw new BadRequestException(`The new password must have ${problems.join('; ')}.`);
+    }
+    if (await bcrypt.compare(dto.new_password, hash)) {
+      await this.event(this.pg, 'PASSWORD_CHANGE_FAILED', ctx, { emp, reason: 'SAME_AS_CURRENT' });
+      throw new BadRequestException('The new password must be different from the current one.');
+    }
+
+    const newHash = await bcrypt.hash(dto.new_password, this.bcryptCost);
+    const result = await this.pg.tx(async (client) => {
+      const r = await client.query(
+        `UPDATE employee_credentials
+            SET password_hash=$2, must_change_password=false, session_version=session_version+1,
+                password_changed_at=now()
+          WHERE employee_id=$1 AND password_hash=$3
+          RETURNING session_version`, [emp.employee_id, newHash, hash],
+      );
+      // The hash moved under us (a concurrent reset / change): refuse rather than overwrite it.
+      if (!r.rows[0]) throw new BadRequestException('Your password was changed elsewhere. Please sign in again.');
+      const revoked = await this.revokeAll(client, emp.employee_id, 'PASSWORD_CHANGED');
+      await this.event(client, 'PASSWORD_CHANGED', ctx, {
+        emp, reason: emp.must_change_password ? 'FORCED_AFTER_ADMIN_RESET' : 'SELF_SERVICE',
+      });
+      const fresh = { ...emp, must_change_password: false, session_version: Number(r.rows[0].session_version) };
+      const refresh = await this.issueRefresh(client, emp.employee_id, randomUUID());
+      return { pair: this.tokenPair(fresh, refresh), revoked };
+    });
+    this.sessions.invalidate(emp.employee_id);
+    return { ...result.pair, sessions_ended: result.revoked };
+  }
+
+  // ---------------------------------------------------------------- admin: users + reset (035)
+
+  /** Logins of the admin's own company (no password data). */
+  async listUsers(admin: AuthUser, q: AdminUsersQueryDto) {
+    const page = q.page ?? 1;
+    const size = q.page_size ?? 50;
+    const params: unknown[] = [admin.company_id];
+    let where = 'e.company_id=$1';
+    if (q.search?.trim()) {
+      params.push(`%${q.search.trim().toLowerCase()}%`);
+      where += ` AND (lower(e.full_name) LIKE $${params.length} OR lower(e.employee_code) LIKE $${params.length}
+                 OR lower(c.login_id) LIKE $${params.length} OR lower(e.role_code) LIKE $${params.length})`;
+    }
+    const total = Number((await this.pg.query(
+      `SELECT count(*)::int n FROM employees e JOIN employee_credentials c ON c.employee_id=e.id WHERE ${where}`, params,
+    )).rows[0].n);
+    params.push(size, (page - 1) * size);
+    const rows = (await this.pg.query(
+      `SELECT e.id AS employee_id, e.employee_code, e.full_name, e.role_code, e.is_active AS employee_active,
+              c.login_id, c.is_active AS login_active, c.must_change_password, c.password_changed_at,
+              c.password_reset_at, c.password_reset_by_id, rb.full_name AS password_reset_by_name,
+              (SELECT max(ae.occurred_at) FROM auth_events ae
+                WHERE ae.employee_id=e.id AND ae.event_type='LOGIN_SUCCESS') AS last_login_at
+         FROM employees e
+         JOIN employee_credentials c ON c.employee_id=e.id
+         LEFT JOIN employees rb ON rb.id=c.password_reset_by_id
+        WHERE ${where}
+        ORDER BY e.is_active DESC, e.full_name, e.employee_code
+        LIMIT $${params.length - 1} OFFSET $${params.length}`, params,
+    )).rows;
+    return { rows, total, page, page_size: size };
+  }
+
+  /**
+   * SYSTEM_ADMIN resets another user's password in the admin's own company: a random temporary password (returned
+   * ONCE in this response, never stored in clear or logged), must_change_password = true, session_version + 1 and
+   * every refresh token revoked, so all the user's sessions end now. Audited in auth_events + activity_audit_log
+   * (who reset whom; never the password).
+   */
+  async adminResetPassword(admin: AuthUser, employeeId: string, ctx: RequestContext) {
+    if (employeeId === admin.id) {
+      throw new BadRequestException('Use "Change password" to change your own password.');
+    }
+    this.adminResets.hit(`admin:${admin.id}`);
+    const target = await this.findByEmployeeId(this.pg, employeeId);
+    // Another company's user is reported exactly like an unknown one.
+    if (!target || target.company_id !== admin.company_id) throw new NotFoundException('User not found.');
+    const actor = await this.findByEmployeeId(this.pg, admin.id);
+    if (!actor || !actor.emp_active || !actor.cred_active) throw new ForbiddenException('account is inactive');
+
+    const temporary = temporaryPassword();
+    const hash = await bcrypt.hash(temporary, this.bcryptCost);
+    const out = await this.pg.tx(async (client) => {
+      const before = (await client.query(
+        `SELECT must_change_password, session_version, password_changed_at, password_reset_at
+           FROM employee_credentials WHERE employee_id=$1 FOR UPDATE`, [employeeId],
+      )).rows[0];
+      const after = (await client.query(
+        `UPDATE employee_credentials
+            SET password_hash=$2, must_change_password=true, session_version=session_version+1,
+                password_changed_at=now(), password_reset_at=now(), password_reset_by_id=$3
+          WHERE employee_id=$1
+          RETURNING must_change_password, session_version, password_changed_at, password_reset_at`,
+        [employeeId, hash, admin.id],
+      )).rows[0];
+      const revoked = await this.revokeAll(client, employeeId, 'PASSWORD_RESET');
+      await this.event(client, 'PASSWORD_RESET_BY_ADMIN', ctx, {
+        emp: target, reason: `BY_ADMIN ${actor.employee_code}`.slice(0, 200),
+      });
+      await client.query(
+        `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+         VALUES ($1,$2,'employee_credentials',$3,'AUTH_PASSWORD_RESET_BY_ADMIN',$4,$5)`,
+        [admin.company_id, admin.id, employeeId,
+          JSON.stringify({ ...before, login_id: target.login_id }),
+          JSON.stringify({ ...after, login_id: target.login_id, password_reset_by_id: admin.id, sessions_ended: revoked })],
+      );
+      return { revoked, after };
+    });
+    this.sessions.invalidate(employeeId);
+    return {
+      employee_id: employeeId,
+      employee_code: target.employee_code,
+      full_name: target.full_name,
+      login_id: target.login_id,
+      temporary_password: temporary,
+      must_change_password: true,
+      sessions_ended: out.revoked,
+      password_reset_at: out.after.password_reset_at,
+    };
+  }
+
+  private async revokeAll(client: Queryable, employeeId: string, reason: 'PASSWORD_RESET' | 'PASSWORD_CHANGED') {
+    const r = await client.query(
+      `UPDATE auth_refresh_tokens SET revoked_at=now(), revoked_reason=$2
+        WHERE employee_id=$1 AND revoked_at IS NULL AND expires_at > now()`, [employeeId, reason],
+    );
+    return r.rowCount ?? 0;
   }
 
   // ---------------------------------------------------------------- credential provisioning (seed only)
@@ -162,7 +359,9 @@ export class AuthService implements OnModuleInit {
   // ---------------------------------------------------------------- internals
 
   private tokenPair(emp: EmployeeRow, refresh: { token: string; expiresAt: Date }) {
-    const claims: AccessClaims = { sub: emp.employee_id, role: emp.role_code, company_id: emp.company_id, typ: 'access' };
+    const claims: AccessClaims = {
+      sub: emp.employee_id, role: emp.role_code, company_id: emp.company_id, typ: 'access', sv: emp.session_version,
+    };
     const access = this.jwt.sign(claims, {
       algorithm: 'HS256', expiresIn: this.accessTtl, issuer: JWT_ISSUER, audience: JWT_AUDIENCE,
     });
@@ -174,7 +373,7 @@ export class AuthService implements OnModuleInit {
       refresh_expires_at: refresh.expiresAt.toISOString(),
       user: {
         id: emp.employee_id, employee_code: emp.employee_code, full_name: emp.full_name,
-        role: emp.role_code, company_id: emp.company_id,
+        role: emp.role_code, company_id: emp.company_id, must_change_password: emp.must_change_password,
       },
     };
   }
@@ -197,6 +396,7 @@ export class AuthService implements OnModuleInit {
   private async findByLogin(q: Queryable, loginId: string): Promise<EmployeeRow | null> {
     const r = await q.query(
       `SELECT c.employee_id, c.login_id, c.is_active AS cred_active, e.is_active AS emp_active,
+              c.must_change_password, c.session_version,
               e.employee_code, e.full_name, e.role_code, e.company_id
          FROM employee_credentials c JOIN employees e ON e.id=c.employee_id
         WHERE lower(c.login_id)=lower($1)`, [loginId.trim()],
@@ -207,6 +407,7 @@ export class AuthService implements OnModuleInit {
   private async findByEmployeeId(q: Queryable, employeeId: string): Promise<EmployeeRow | null> {
     const r = await q.query(
       `SELECT c.employee_id, c.login_id, c.is_active AS cred_active, e.is_active AS emp_active,
+              c.must_change_password, c.session_version,
               e.employee_code, e.full_name, e.role_code, e.company_id
          FROM employee_credentials c JOIN employees e ON e.id=c.employee_id
         WHERE c.employee_id=$1`, [employeeId],
@@ -231,6 +432,19 @@ export class AuthService implements OnModuleInit {
       throw e;
     }
   }
+}
+
+/**
+ * 14-character temporary password from an unambiguous alphabet (no 0/O, 1/l/I), with at least one lower, upper,
+ * digit and symbol, so it always passes the strength rule. crypto.randomInt = uniform, CSPRNG.
+ */
+function temporaryPassword(): string {
+  const sets = ['abcdefghijkmnpqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '!@#$%*?-'];
+  const all = sets.join('');
+  const chars = sets.map((set) => set[randomInt(set.length)]);
+  while (chars.length < 14) chars.push(all[randomInt(all.length)]);
+  for (let i = chars.length - 1; i > 0; i--) { const j = randomInt(i + 1); [chars[i], chars[j]] = [chars[j], chars[i]]; }
+  return chars.join('');
 }
 
 function sha256(s: string): string {

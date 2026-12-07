@@ -1015,6 +1015,44 @@ gates + N19 reads).
   reason, detail (receipt condition / reason code), photo count, waiting_since; oldest first. `kind` (csv), `search` (case no., customer /
   supplier, item), paging, `counts_by_kind` (search only). No money. Frontend: `/jobs/returns` (+ inspect / opinion screens).
 
+## 4n. Password reset (admin-driven) + forced change — migration 035, src/modules/auth (7 Dec 2026)
+
+Email delivery is NOT configured (no mail provider / env keys, no email column on `employees`), so the reset path is
+admin-driven. Self-service email reset is OPEN_CLIENT_DECISIONS B-83. Tests: `test/password-reset.e2e-spec.ts`; UI flow
+`brightech-frontend/e2e/flows/11-password-reset.spec.ts`.
+- **035:** `employee_credentials` + `must_change_password`, `session_version` (default 1), `password_reset_at`,
+  `password_reset_by_id`; refresh `revoked_reason` + PASSWORD_RESET / PASSWORD_CHANGED; `auth_events` + PASSWORD_RESET_REQUESTED /
+  PASSWORD_RESET_BY_ADMIN / PASSWORD_CHANGED / PASSWORD_CHANGE_FAILED.
+- **Session invalidation:** access tokens carry `sv` (= session_version at issue; tokens without it count as 1). `JwtAuthGuard`
+  is now async and reads the credential's state through `SessionStateService` (30 s cache, dropped at once by a reset / change on
+  this instance): `sv` older than the DB = 401 "session ended". A reset / change bumps the version AND revokes every live refresh
+  token, so all sessions end immediately (other API instances, if ever added, within 30 s).
+- **Forced change:** while `must_change_password` is set every route answers 403 `{ error: 'PASSWORD_CHANGE_REQUIRED' }` except
+  routes marked `@AllowPendingPasswordChange()` (`GET /auth/me`, `POST /auth/change-password`; login / refresh / logout are public).
+  Login still succeeds; `user.must_change_password` (login / refresh / me) tells the UI to open `/change-password`.
+- `POST /auth/forgot-password` (public, `{login_id}`): always `{ message: 'Contact your System Admin to reset your password.',
+  reset_mode: 'ADMIN' }` whatever the login; audited (employee id when known, reason UNKNOWN_LOGIN otherwise); 429 after 5 per login
+  ID or 50 per client IP in 15 min (same 429 for any login).
+- `POST /auth/change-password` (any signed-in user, `{current_password, new_password, confirm_password}`): wrong current = 400
+  (not 401, so clients don't refresh) + PASSWORD_CHANGE_FAILED, 5 failures / 15 min = 429; rule = `password-policy.ts` (10-72
+  chars, 3 of lower / upper / digit / symbol, not containing login ID or employee code, not one repeated char; mirrored in the UI's
+  `src/auth/passwordPolicy.ts`); must differ from the current one. Bumps the version, revokes all refresh tokens, returns a NEW pair
+  (+ `sessions_ended`).
+- `GET /admin/users` + `POST /admin/users/:employeeId/reset-password` (SYSTEM_ADMIN, own company from the token; other company /
+  unknown = 404 "User not found."; own account = 400). Reset = 14-char random temporary password (CSPRNG, unambiguous alphabet,
+  always passes the rule) returned ONCE (`Cache-Control: no-store`), never stored in clear or logged; must_change = true; version + 1;
+  refresh tokens revoked. Audit: `auth_events` PASSWORD_RESET_BY_ADMIN (reason `BY_ADMIN <admin code>`) + `activity_audit_log`
+  `AUTH_PASSWORD_RESET_BY_ADMIN` (actor = admin, entity = target credential, before / after flags + version, no password).
+  30 resets / hour / admin. Rate limiters are in memory (one API instance).
+
+**OPEN DECISIONS (password reset, flagged, not resolved):**
+1. Email reset not built (B-83). Password rule, expiry / history (B-84) and who may reset (B-85) are developer defaults.
+2. Fastify has no `trustProxy`, so behind Railway's proxy `req.ip` (per-IP forgot-password limit, `auth_events.ip_address`) is
+   the proxy's address: the 50 / 15 min IP limit is effectively shared by everyone. The per-login limit still holds. Setting
+   `trustProxy` needs to know Railway's proxy hops.
+3. Deactivating an employee still takes effect at the next refresh (the guard checks the session version, not `is_active`).
+4. An admin cannot unlock / deactivate logins from the Users screen (no rule given); `login_active` is shown read-only.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

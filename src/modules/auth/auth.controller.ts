@@ -1,11 +1,14 @@
-import { Body, Controller, Get, HttpCode, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Post, Req } from '@nestjs/common';
 import {
   ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import type { FastifyRequest } from 'fastify';
 import { AuthService, RequestContext } from './auth.service';
-import { LoginDto, RefreshDto } from './dto/auth.dto';
-import { LogoutResponse, MeResponse, TokenPairResponse } from './dto/auth.responses';
+import { ChangePasswordDto, ForgotPasswordDto, LoginDto, RefreshDto } from './dto/auth.dto';
+import {
+  ChangePasswordResponse, ForgotPasswordResponse, LogoutResponse, MeResponse, TokenPairResponse,
+} from './dto/auth.responses';
+import { AllowPendingPasswordChange } from '../../common/auth/password-change.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { CurrentActor } from '../../common/auth/current-actor.decorator';
 import { AuthUser } from '../../common/auth/auth.types';
@@ -62,7 +65,39 @@ export class AuthController {
     return this.svc.logout(dto, ctxOf(req));
   }
 
+  @Public()
+  @Post('forgot-password')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Forgot password (admin-driven reset)',
+    description: 'Email delivery is not configured, so passwords are reset by a System Admin. Always returns the same '
+      + 'message, whether or not the login exists (no account enumeration). Audited (PASSWORD_RESET_REQUESTED). '
+      + 'Rate-limited: 5 requests per login ID and 50 per client IP in 15 minutes, then 429 (same for any login).',
+  })
+  @ApiOkResponse({ type: ForgotPasswordResponse })
+  forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: FastifyRequest) {
+    return this.svc.forgotPassword(dto, ctxOf(req));
+  }
+
+  @Post('change-password')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @AllowPendingPasswordChange()
+  @ApiBearerAuth(BEARER_SCHEME)
+  @ApiOperation({
+    summary: 'Change my password (also the forced change after an admin reset)',
+    description: 'Needs the current password. The new one: 10-72 characters, 3 of lower / upper / digit / symbol, not '
+      + 'containing the login ID, different from the current one. Ends EVERY existing session of the user (all refresh '
+      + 'tokens revoked, older access tokens rejected) and returns a fresh token pair. 400 for a wrong current password '
+      + '(5 failures in 15 minutes = 429). Works while must_change_password is set.',
+  })
+  @ApiOkResponse({ type: ChangePasswordResponse })
+  changePassword(@CurrentActor() user: AuthUser, @Body() dto: ChangePasswordDto, @Req() req: FastifyRequest) {
+    return this.svc.changePassword(user, dto, ctxOf(req));
+  }
+
   @Get('me')
+  @AllowPendingPasswordChange()
   @ApiBearerAuth(BEARER_SCHEME)
   @ApiOperation({ summary: 'Current user (from the access token, confirmed against the employee record)' })
   @ApiOkResponse({ type: MeResponse })

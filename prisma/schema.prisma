@@ -3679,14 +3679,19 @@ model customers {
 /// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
 /// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
 model employee_credentials {
-  employee_id         String    @id @db.Uuid
-  login_id            String    @db.VarChar(120)
-  password_hash       String
-  is_active           Boolean   @default(true)
-  password_changed_at DateTime  @default(now()) @db.Timestamptz(6)
-  created_at          DateTime  @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime  @default(now()) @db.Timestamptz(6)
-  employees           employees @relation(fields: [employee_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employee_id                                                    String     @id @db.Uuid
+  login_id                                                       String     @db.VarChar(120)
+  password_hash                                                  String
+  is_active                                                      Boolean    @default(true)
+  password_changed_at                                            DateTime   @default(now()) @db.Timestamptz(6)
+  created_at                                                     DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at                                                     DateTime   @default(now()) @db.Timestamptz(6)
+  must_change_password                                           Boolean    @default(false)
+  session_version                                                Int        @default(1)
+  password_reset_at                                              DateTime?  @db.Timestamptz(6)
+  password_reset_by_id                                           String?    @db.Uuid
+  employees                                                      employees  @relation(fields: [employee_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees_employee_credentials_password_reset_by_idToemployees employees? @relation("employee_credentials_password_reset_by_idToemployees", fields: [password_reset_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
 
 model employees {
@@ -3894,6 +3899,7 @@ model employees {
   custody_movements_custody_movements_recorded_by_idToemployees                                                 custody_movements[]                   @relation("custody_movements_recorded_by_idToemployees")
   custody_movements_custody_movements_to_employee_idToemployees                                                 custody_movements[]                   @relation("custody_movements_to_employee_idToemployees")
   employee_credentials                                                                                          employee_credentials?
+  employee_credentials_employee_credentials_password_reset_by_idToemployees                                     employee_credentials[]                @relation("employee_credentials_password_reset_by_idToemployees")
   legal_entities                                                                                                legal_entities                        @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   equipment_photos                                                                                              equipment_photos[]
   equipment_quantity_adjustments_equipment_quantity_adjustments_approved_by_idToemployees                       equipment_quantity_adjustments[]      @relation("equipment_quantity_adjustments_approved_by_idToemployees")

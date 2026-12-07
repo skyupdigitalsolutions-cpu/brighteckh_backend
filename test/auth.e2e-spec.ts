@@ -33,7 +33,10 @@ describe('Auth (JWT login / refresh / logout)', () => {
     expect(body.access_token.split('.')).toHaveLength(3);
     expect(body.refresh_token.length).toBeGreaterThan(30);
     expect(body.user).toMatchObject({ id: f.purchase, role: 'PURCHASE', company_id: f.companyId });
-    expect(JSON.stringify(body)).not.toMatch(/password|\$2[aby]\$/);
+    // no password value or hash (the must_change_password flag is the only password-related field)
+    expect(JSON.stringify(body)).not.toMatch(/"password"|password_hash|\$2[aby]\$/);
+    expect(JSON.stringify(body)).not.toContain(loginFor(f.purchase).password);
+    expect(body.user.must_change_password).toBe(false);
 
     const me = ok(await get('/auth/me', body.access_token));
     expect(me).toMatchObject({ id: f.purchase, role: 'PURCHASE', login_id: loginFor(f.purchase).login_id });

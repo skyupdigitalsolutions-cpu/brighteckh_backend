@@ -10,6 +10,8 @@ export class AuthUserProfile {
   })
   role!: string;
   @ApiProperty({ format: 'uuid', description: 'From employees.company_id at token issue time' }) company_id!: string;
+  @ApiProperty({ description: 'true after an admin password reset: every route except change-password / me answers 403 PASSWORD_CHANGE_REQUIRED until it is changed' })
+  must_change_password!: boolean;
 }
 
 /** POST /auth/login and POST /auth/refresh */
@@ -33,4 +35,54 @@ export class LogoutResponse {
 export class MeResponse extends AuthUserProfile {
   @ApiProperty({ example: 'DEMO-PUR' }) login_id!: string;
   @ApiProperty({ type: 'string', format: 'date-time', description: 'Access token expiry' }) token_expires_at!: string;
+}
+
+/** POST /auth/forgot-password */
+export class ForgotPasswordResponse {
+  @ApiProperty({ example: 'Contact your System Admin to reset your password.', description: 'Identical for every request' })
+  message!: string;
+  @ApiProperty({ enum: ['ADMIN'], description: 'ADMIN = no email delivery is configured; a System Admin resets passwords' })
+  reset_mode!: string;
+}
+
+/** POST /auth/change-password */
+export class ChangePasswordResponse extends TokenPairResponse {
+  @ApiProperty({ type: 'integer', description: 'Refresh tokens revoked (every session that existed before the change)' })
+  sessions_ended!: number;
+}
+
+export class AdminUserRow {
+  @ApiProperty({ format: 'uuid' }) employee_id!: string;
+  @ApiProperty() employee_code!: string;
+  @ApiProperty() full_name!: string;
+  @ApiProperty() role_code!: string;
+  @ApiProperty() employee_active!: boolean;
+  @ApiProperty() login_id!: string;
+  @ApiProperty() login_active!: boolean;
+  @ApiProperty({ description: 'true after an admin reset, until the user sets their own password' }) must_change_password!: boolean;
+  @ApiProperty({ type: 'string', format: 'date-time', nullable: true }) password_changed_at!: string | null;
+  @ApiProperty({ type: 'string', format: 'date-time', nullable: true }) password_reset_at!: string | null;
+  @ApiProperty({ type: 'string', format: 'uuid', nullable: true }) password_reset_by_id!: string | null;
+  @ApiProperty({ type: 'string', nullable: true }) password_reset_by_name!: string | null;
+  @ApiProperty({ type: 'string', format: 'date-time', nullable: true }) last_login_at!: string | null;
+}
+
+export class AdminUserPage {
+  @ApiProperty({ type: [AdminUserRow] }) rows!: AdminUserRow[];
+  @ApiProperty() total!: number;
+  @ApiProperty() page!: number;
+  @ApiProperty() page_size!: number;
+}
+
+export class AdminPasswordResetResponse {
+  @ApiProperty({ format: 'uuid' }) employee_id!: string;
+  @ApiProperty() employee_code!: string;
+  @ApiProperty() full_name!: string;
+  @ApiProperty() login_id!: string;
+  @ApiProperty({ description: 'Shown ONCE: it is not stored in clear and cannot be fetched again. Give it to the user privately.' })
+  temporary_password!: string;
+  @ApiProperty({ enum: [true] }) must_change_password!: boolean;
+  @ApiProperty({ type: 'integer', description: 'Refresh tokens revoked; access tokens stop working at once (session version)' })
+  sessions_ended!: number;
+  @ApiProperty({ type: 'string', format: 'date-time' }) password_reset_at!: string;
 }

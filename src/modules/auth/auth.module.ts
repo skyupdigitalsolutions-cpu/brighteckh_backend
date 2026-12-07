@@ -4,6 +4,8 @@ import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { AdminUsersController } from './admin-users.controller';
+import { SessionStateService } from './session-state.service';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { CompanyScopeGuard } from '../../common/auth/company-scope.guard';
 
@@ -20,15 +22,16 @@ import { CompanyScopeGuard } from '../../common/auth/company-scope.guard';
       },
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, AdminUsersController],
   providers: [
     AuthService,
+    SessionStateService,
     // Global guards run in this order:
     // 1) every route needs a valid access token unless marked @Public();
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     // 2) a body/query company_id must equal the token's company (else 403).
     { provide: APP_GUARD, useClass: CompanyScopeGuard },
   ],
-  exports: [AuthService],
+  exports: [AuthService, SessionStateService],
 })
 export class AuthModule {}

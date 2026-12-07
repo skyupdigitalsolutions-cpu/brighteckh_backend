@@ -4,6 +4,8 @@ export interface AccessClaims {
   role: string;         // employees.role_code
   company_id: string;   // employees.company_id
   typ: 'access';
+  /** employee_credentials.session_version at issue time (035). A reset / change bumps it, so older tokens stop working. */
+  sv?: number;
 }
 
 /**
