@@ -1,0 +1,233 @@
+# Brightech JMS: Open client decisions
+
+Prepared 7 December 2026 from the current build (backend + web app) and the live staging configuration.
+
+**How to read this.** Each row is one decision Brightech still needs to make. "What the system does now" says how the software behaves until you decide:
+
+- **BLOCKED**: the action is refused until the decision is made.
+- **DEFAULT**: the system follows the rule shown. It is in force today and changes once you decide.
+- **NOT ENFORCED**: no rule is applied, so anyone with access to the screen can do it.
+- **NOT BUILT**: the situation has no path in the system yet.
+
+Codes in brackets (09B-08, P-12, 11C-07…) are the references from your review packs, where one exists.
+
+Contents:
+
+1. Configuration check: live staging versus your confirmed answers
+2. Section A: already confirmed and loaded
+3. Section B: still open, by module (**82 decisions**)
+4. Information we need from you (data, not decisions)
+
+---
+
+## 1. Configuration check: live staging versus your confirmed answers
+
+We compared the live staging settings for Brightech Industrial Automation (BLR) and Brightech Engineering (CHN) with your confirmed answers of 26 November 2026.
+
+| Item | You confirmed | Live: BLR | Live: CHN | Result |
+|---|---|---|---|---|
+| Maximum discount on a repair quote before an approver is needed | 5% | 5% | 5% | ✅ Matches. ⚠ The **quote screen's help text still says "Above 10%"**, but the system enforces 5%. This is a display error we will fix. |
+| Customer return window | 15 days | 15 | 15 | ✅ |
+| Supplier return window | 15–20 days | 15–20 | 15–20 | ✅ (stored; see B-74) |
+| Return freight paid by | Customer | Customer | Customer | ✅ |
+| Quote follow-up | 5 days | 5 | 5 | ✅ (stored; no reminder yet, see B-34) |
+| Customer return (RMA) approver | Purchase | Purchase | Purchase | ✅ |
+| Supplier return approver | Purchase | Purchase | Purchase | ✅ |
+| Supplier refund / payables officer | Finance | Finance | Finance | ✅ |
+| KPI sign-off | Management | Management | Management | ✅ |
+| Warranty claim decision / goodwill approval | Purchase / Purchase | Purchase / Purchase | Purchase / Purchase | ✅ |
+| Refund-or-replacement review / replacement approval | Finance / Sales | Finance / Sales | Finance / Sales | ✅ |
+| Financial report access approver | MD (Management) | Management | Management | ✅ (see B-59) |
+| Product-sales invoice raised at | Dispatch | Dispatch | **not set** | ⚠ CHN: product invoicing and sales-order closure are **BLOCKED**. Loading this needs a CHN System Admin user. |
+| Full payment before sales-order closure | No | No | **not set** | ⚠ CHN: as above |
+| Blanket advance on sales orders | None | None | **not set** | ⚠ CHN: as above |
+| GST on product sales | 18% (9 + 9 / 18), HSN per item | ✅ | ✅ (shared) | ✅ But **0 of 486 items have an HSN code**, so every product invoice is refused (see section 4). |
+| GST on repair services | SAC 998732 @ 18% | ✅ | ✅ (shared) | ✅ |
+| Company GSTIN, registered address and bank details on invoices | Real company details | **Test placeholders** (dummy GSTIN, "IT staging address", "IT Staging Bank") | GSTIN 33CVKPP7269M2ZP ✅; address and bank **empty** | ⚠ BLR invoices print placeholder details; CHN invoicing is **BLOCKED**. Our automated tests fill in placeholders whenever the GSTIN is empty. We need the real values (section 4). |
+| Working hours | Mon–Fri 09:30–18:30, Sat 09:30–16:00, lunch 13:30–14:15 | ✅ | ✅ | ✅ |
+| Holidays | Added as announced | **none loaded** | **none loaded** | ⚠ SLA clocks treat every Mon–Sat as a working day (section 4) |
+| Warranty period per equipment model | Varies by product | **0 of 350 models set** | (shared) | ⚠ Every model uses the 3-month default (section 4) |
+
+**Confirmed values were wiped once before:** an earlier test run erased BLR's confirmed settings. They were reloaded on 6 December 2026, and the tests were changed so this cannot happen again. Today every confirmed value is in place on BLR. The differences above are the only ones.
+
+---
+
+## 2. Section A: already confirmed and loaded
+
+These are your answers. They are in force, and a System Admin can change each one from Admin Settings.
+
+| Area | Decision in force |
+|---|---|
+| Companies | BLR = Brightech Industrial Automation Pvt Ltd (prefix BIAPL, Karnataka 29); CHN = Brightech Engineering (prefix BE, GSTIN 33CVKPP7269M2ZP, Tamil Nadu 33) |
+| Document numbering | Invoices `BIAPL/496/26-27`, delivery challans `417/BIAPL/NA/2026-27`, credit notes `CN/BIAPL/12/26-27`, cash bills `CB/BIAPL/…`; per company, per financial year (Apr–Mar), assigned by the system |
+| Repair dispatch | Purchase creates dispatch batches, job-work delivery challans and proof of delivery. One customer per batch. |
+| Repair invoicing | Finance only; raised at or after dispatch, not payment-first. One invoice per dispatch batch. Lines come from the customer-accepted quote and Finance cannot change amounts. Due date = invoice date + the customer's credit days (default 30). Three print copies. |
+| Masters before invoicing | Quotes are allowed on pending customers / equipment models; an invoice needs both approved |
+| Customer authority | Customer PO, or job order, or verified email |
+| GST | Same state = CGST 9% + SGST 9%, otherwise IGST 18%; worked out per line, rounded to the paisa |
+| Customers without GSTIN | Receive a non-GST cash bill, not a tax invoice (but see B-10) |
+| Payments | Finance records receipts and allocates them (part payments allowed); a fully paid invoice closes its jobs |
+| Credit notes | Finance raises and approves; full cancellation for warranty failure (within the warranty period from proof of delivery) or invoice correction |
+| No-charge closure (waiver) | Sales only |
+| Warranty | Set per equipment model (1–120 months), default 3 months from proof of delivery |
+| Repair quote pricing | No formula: Purchase picks any supplier quote as reference and types the customer price. Supplier cost is hidden from the customer. Full component breakup is shown. One RFQ per job. |
+| Repair quote discount | More than **5%** below the authorised price needs a named approver and a reason |
+| Material requests | No approval step: the engineer's request goes straight to Purchase. Editable for 1 working hour or until Purchase starts processing. |
+| Test-start targets | Critical 2 working hours, Urgent 4 working hours, Normal 1 working day |
+| Supplier PO "received" | A PO is marked received once every line's quantity has been posted |
+| After-sales approvers | Claim decision = Purchase, goodwill = Purchase, refund / replacement review = Finance, replacement approval = Sales |
+| Management reports | Financial-report access approved by Management (MD). Ageing buckets: not due / 0–15 / 16–30 / 31–60 / 60+ days past due. |
+| Product sales (BLR) | Invoice raised at dispatch; full payment not needed to close an order; no blanket advance (an order's own terms still apply) |
+| Customer returns (RMA) | Sales registers, Purchase approves (never the same person); 15-day window from proof of delivery; freight paid by the customer |
+| Supplier returns | Purchase registers, a different Purchase user approves; Finance records supplier credits / refunds; window 15–20 days |
+| KPI sign-off | Management |
+| Working calendar | Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00, lunch 13:30–14:15 excluded |
+
+---
+
+## 3. Section B: still open (82 decisions)
+
+### Repair quotes and pricing
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-1 | What makes up a quote's total | G-D-2 | Purchase → job → Quote; Sales quote preview; Finance → invoice | **BLOCKED** for invoicing: a quote revision with a freight charge or inspection fee cannot be invoiced. Screens show the pre-tax value without a grand total. | Do freight and the inspection fee go on the invoice? Are they taxed, and at what rate? |
+| B-2 | Invoicing a partly accepted quote | G-D-2 | Finance → repair invoice | **BLOCKED**: an approval for less than the full quote value cannot be invoiced | How is a partly accepted quote billed: accepted lines only, or a re-issued quote? |
+| B-3 | Who may approve a discount above 5% | G-D-4 | Purchase → Quote → Revise | **NOT ENFORCED**: any active employee can be named as the approver | Which role (or named person) may approve a larger discount? Is there an upper limit? |
+| B-4 | Margin rule | G-D-3, P10 | Purchase quote builder; Management "Job profitability" report | **NOT BUILT**: no margin is calculated on quotes. The report shows a provisional margin marked "unverified" (excludes labour, stock issued and freight). | How is margin calculated? Is there a minimum margin? |
+| B-5 | Discount / margin bands on product sales | 11A-05, G22 | Sales & Supply → quote | **NOT ENFORCED**: no band warning; the repair 5% rule does not apply to product sales | Do product sales have discount or margin limits? Who approves exceptions? |
+| B-6 | Supplier PO approval limits | DOFA | Purchase → Purchase orders → Release | **NOT ENFORCED**: any Purchase user can release a PO of any value | Value limits per role, and who approves above them |
+| B-7 | Choosing a supplier offer other than the cheapest | G23 | Purchase → sourcing (repair and sales) | **DEFAULT**: needs an approver name, a date and an evidence file; anyone can be named as the MD approver | Must the approver be the MD (or a named role)? Is uploaded evidence enough, or should the MD approve inside the app? |
+| B-8 | GST rate for spare parts on repair invoices | — | Finance → repair invoice | **DEFAULT**: every repair line uses SAC 998732 @ 18% | Should parts on a repair invoice carry a goods HSN and rate instead? |
+
+### Invoicing, payments and credit notes
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-9 | Customer TDS deductions | — | Finance → payments | **NOT BUILT**: an invoice short-paid by TDS never shows as paid, so its jobs never close automatically | How is TDS recorded: as an allocation, a write-off, or something else? |
+| B-10 | Cash bill without GST | — | Finance → invoice for a customer with no GSTIN | **DEFAULT**: a cash bill with no GST added | Confirm with your CA: is a non-GST cash bill correct, or should it be a B2C tax invoice with GST and no buyer GSTIN? |
+| B-11 | Money left over after a full credit note | — | Finance → credit notes | **DEFAULT**: the reversed amount stays as unused customer credit | Is it refunded, carried forward against future invoices, or both? Who approves? |
+| B-12 | Reopening a job after its invoice is cancelled | — | Finance → credit notes | **DEFAULT**: a job closed by payment stays closed; it can be invoiced again | Should cancelling the invoice reopen the job? |
+| B-13 | Rounding the invoice total | — | All invoices | **DEFAULT**: exact to the paisa, no round-off | Round to the nearest rupee (with a round-off line) or not? |
+| B-14 | Meaning of "NA" in the delivery challan number | — | Delivery challans | **DEFAULT**: "NA" copied literally from your sample (`417/BIAPL/NA/2026-27`) | What should that part of the number be? |
+| B-15 | One invoice per dispatch for product sales | — | Finance → product invoice | **DEFAULT**: one product invoice can cover several shipments of the same order | Must product sales also be invoiced one invoice per shipment, as repairs are? |
+| B-16 | Product invoice cancellation | G21 | Finance → product invoice | **DEFAULT**: only a full "invoice correction" credit note; no cancel action on the screen | Rules for cancelling or partly crediting a product invoice outside a customer return |
+
+### Inward, jobs and engineering
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-17 | Inward receipt status after registration | — | Purchase → Inward register | **NOT BUILT**: every receipt stays "Registered"; on hold, closed etc. are never set | When does a receipt move to on hold / closed, and who moves it? |
+| B-18 | Correcting unit details after a Job ID exists | — | Purchase → Inward → unit | **NOT BUILT**: serial, make, model and fault can be edited only before verification | Can details be corrected after verification? By whom, and with what audit? |
+| B-19 | Which Item Master items engineers can request | — | Engineer → material request | **DEFAULT**: approved / active items can be requested; draft / under-review items are "pending"; on-hold / inactive / superseded items cannot be requested | Confirm this mapping |
+| B-20 | Part quantities in fractions | — | Engineer → material request | **DEFAULT**: whole numbers only | Do any parts need fractional quantities (cable by the metre, etc.)? Which ones? |
+| B-21 | A part that is not in the Item Master | — | Engineer → material request | **DEFAULT**: handled outside the system: the engineer asks Purchase, who adds and approves the item | Is that acceptable, or do engineers need an in-app "request new item"? |
+| B-22 | Applying an accepted change to a material request | — | Purchase → Requests | **NOT BUILT**: accepting an engineer's change request records the decision but does not change the parts or quantities | Should acceptance change the request automatically? |
+| B-23 | Returned / withdrawn / closed material requests | — | Purchase → Requests | **NOT BUILT**: nothing moves a request to these statuses | When is a request returned, withdrawn or closed, and by whom? |
+| B-24 | Who issues material to engineers | — | Purchase → job → Repair / test | **DEFAULT**: Purchase only | Should Stores issue material instead of, or as well as, Purchase? |
+| B-25 | Review after repeated test failures | — | Purchase → job → Repair / test | **DEFAULT**: after two failures, every further failure needs its own Purchase review | One review after the second failure, or a review after every failure? |
+| B-26 | Stopped repairs (beyond economic repair / return unrepaired / scrap) | — | Purchase → job → Repair / test | **NOT BUILT**: a "stop" decision blocks further work; the unit has no return or scrap path | What happens to a stopped unit (return to customer, scrap, charge)? |
+| B-27 | Dispatch with engineer-held material not reconciled | — | Purchase → job → Repair / test | **DEFAULT**: allowed; the outstanding quantity is only recorded | Should handoff be blocked until engineer-held material is consumed or returned? |
+| B-28 | New repair report after a failed test | — | Engineer → job | **DEFAULT**: not required | Must the engineer submit a new repair report version after a failure? |
+| B-29 | Dispatching a waived (no-charge) unit | — | Sales → waiver; Purchase → dispatch | **NOT BUILT**: a unit closed by waiver without a dispatch release has no delivery challan path | How does a waived unit go back to the customer? |
+
+### Stores, purchase orders and stock
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-30 | Reason for held or rejected goods at GRN | — | Stores → GRN post; Stores → Quarantine | **NOT BUILT**: quantities only; the reason shows "—" | Must Stores record a reason (list or free text)? |
+| B-31 | Receiving more than ordered | — | Stores → Receive | **NOT ENFORCED** by the server (the screen caps it) | Is over-receipt allowed? Within what tolerance, and who approves? |
+| B-32 | Accepting held stock back into the main store | — | Stores → Quarantine | **NOT BUILT**: held stock leaves quarantine only through a supplier return | Can held stock be released to the main store after inspection? By whom? |
+| B-33 | Cancelling and closing a supplier PO | — | Purchase → Orders | **NOT BUILT**: no cancel action; no PO ever becomes "closed" | Who may cancel a PO, and is a reason required? When is a PO closed? |
+| B-34 | Quote follow-up reminders | — | Sales → quotes | **NOT BUILT**: the confirmed 5-day follow-up is stored but no reminder is raised; the chase list counts every quote awaiting a reply | Who gets the reminder, and how (on screen, email)? |
+| B-35 | Stores access to stock and item screens | — | Purchase → Stock | **DEFAULT**: Purchase and Management only | Should Stores see the stock journal / item master screens? |
+| B-36 | Stock adjustments | — | Purchase → Stock journal | **NOT BUILT**: no adjustment document, so no stock correction is possible | Is a stock-adjustment document needed (number, reason, approver)? |
+| B-37 | Assigning a new supplier PO's goods to its sales order | — | Stores → GRN | **DEFAULT**: goods for a sales-order PO go to general main-store stock and are not set aside for that order | Should they be reserved for the order automatically? |
+
+### Sales & supply (product sales)
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-38 | Who does outward, picking, packing and proof of delivery | — | Sales & Supply → Outward | **DEFAULT**: Purchase only (reservations too) | Should Stores do these steps? |
+| B-39 | Which items may be sold | — | Sales & Supply → quote | **DEFAULT**: any approved / active item | Is a "saleable" flag needed on items? |
+| B-40 | Starting reservation and sourcing before an advance is confirmed | G17 | Sales & Supply → order | **DEFAULT**: waits until Finance confirms the advance (not just recorded) | Confirm, or allow work to start once the advance is recorded |
+| B-41 | Changes to a sales order other than cancellation | P-05 | Sales & Supply → order → change request | **DEFAULT**: price / quantity / substitution changes are recorded as decisions only; a new quote and order are needed. Cancellation is allowed only if nothing has shipped, been invoiced, reserved or ordered. | Which changes may be applied to an existing order, any value limits, and who approves (separate from the requester?) |
+| B-42 | Short delivery, failed or damaged delivery | G20, 11C-10 | Sales & Supply → proof of delivery | **NOT BUILT**: such a line never completes, so the order can never close | Re-dispatch, return to stock, or credit note: who decides? |
+| B-43 | Re-using one advance receipt across orders; changing agreed payment terms | — | Finance → advances | **DEFAULT**: a receipt can back several orders up to its amount; recorded terms cannot be amended | Confirm advance re-use; how are payment terms amended? |
+| B-44 | Transfers between BLR and CHN | 11B-07, P-14 | Sales & Supply | **NOT BUILT** | How are inter-company transfers documented and priced? |
+| B-45 | Payment reminder cadence | 11C-08, P-06 | Finance | **NOT BUILT** | Reminder schedule and recipients |
+| B-46 | Document number formats | 11A-08 | Enquiry / quote / order / outward / case / RMA / supplier return numbers | **DEFAULT**: our house format, e.g. `SO-BLR-000001` (6 digits); your pack suggested 7 digits | Confirm the formats for SE, SQ, SO, SOUT, ASC, RMA, SRN, VOUT and ROUT |
+
+### After-sales and warranty
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-47 | Response / assessment / resolution targets for support cases | P05, P06 | After-sales → cases | **DEFAULT**: no targets, so no due dates and no breach alerts | Target time for each stage, per priority |
+| B-48 | Goodwill scope and cost limits | 09B-08, P02, P03 | After-sales → goodwill | **NOT ENFORCED**: Purchase approves any goodwill with no value limit | Value limits and what goodwill may cover |
+| B-49 | Free warranty repairs needing parts | — | After-sales → repeat job | **DEFAULT**: material needs a customer PO / job order / email, which a free repair does not have. The repeat job is closed by a Sales waiver. | How is material authorised for a free warranty repair? |
+| B-50 | Shipping a replacement unit | — | After-sales → replacement | **NOT BUILT**: no delivery challan path for a free replacement | How is a replacement shipped (delivery challan series)? |
+| B-51 | Refund after the warranty period | — | After-sales → refund review | **BLOCKED**: refunds outside the warranty period are refused | Are out-of-warranty refunds allowed? Under which rule? |
+| B-52 | Customer acknowledgement before closing a case | P09, P14 | After-sales → close case | **DEFAULT**: only a sent resolution message is needed | Must the customer confirm before closure? |
+| B-53 | Who may hold or cancel a case; cancelling once a unit came back; holding a case and the SLA clock | — | After-sales → case | **DEFAULT**: Purchase only; cancel refused once a returned unit is linked; the clock keeps running while on hold | Should Sales cancel duplicates? Can a case with a returned unit be cancelled? Should "on hold" pause the clock? |
+| B-54 | Same person deciding a claim and approving its goodwill / refund | — | After-sales | **NOT ENFORCED**: one person can do both if both roles are theirs | Require two different people? |
+| B-55 | Engineers adding case evidence (test records) | — | After-sales → evidence | **DEFAULT**: Sales or Purchase only | Should engineers attach test records? |
+| B-56 | Return freight, root-cause escalation, supplier warranty claims | 09B-02, P10, P13 | After-sales | **NOT BUILT** | Who pays return freight on warranty returns? Root-cause escalation threshold and owner. Do you claim from suppliers? |
+| B-57 | Freezing the warranty term | — | Warranty checks | **DEFAULT**: the term is read when checked, so changing a model's term changes open warranties | Freeze the term at dispatch / invoice? |
+| B-58 | Who maintains warranty terms | — | Admin Settings → Warranty terms | **DEFAULT**: System Admin | System Admin, or the master-data owner (Purchase)? |
+
+### Management reports and access
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-59 | Financial report access: "MD & Accounts" | — | Management reports → access grants | **DEFAULT**: one approver role (Management) | Must both MD and Accounts approve, or either? |
+| B-60 | Approver for another company's reports | P07 | Management reports → cross-company grants | **BLOCKED**: no cross-company access can be approved | Who approves BLR staff seeing CHN reports (and the reverse)? |
+| B-61 | Approver for customer personal data (name, GSTIN) | — | Management reports | **DEFAULT**: the company's System Admin | Who approves unmasked customer data? |
+| B-62 | Which customer fields are personal data; multi-company rule | — | Management reports | **DEFAULT**: name + GSTIN masked; unmasked only if allowed for every company in the report | Confirm the masked fields and the all-companies rule |
+| B-63 | Auditor role; Stores and External Coordinator access | — | Management reports | **BLOCKED**: an auditor cannot be set up; Stores / External Coordinator get no report access | Is an auditor role needed? Should Stores / coordinators see any reports? |
+| B-64 | Gaps in the permission table | — | Management reports | **BLOCKED**: Management has no procurement, engineer-performance, audit or customer-data access; Finance has no operations access; no inventory-specific access class exists | Fill the gaps in the permission table |
+| B-65 | Data retention and masking policy | P07, 10C-08 | Management reports / exports | **DEFAULT**: a minimal set masked on export; no retention rule | Retention period and the full masking policy |
+| B-66 | Ageing basis | — | Receivables ageing report | **DEFAULT**: days past the due date | Days past due date, or days since the invoice date? |
+| B-67 | KPI alerts, escalation recipients, review cadence | 10C-03/04/05, P11, P12 | Management dashboard | **NOT BUILT** | Which KPIs alert, who receives them, how often reviews happen |
+| B-68 | KPI validation | 10C-10, P13 | All management reports | **DEFAULT**: every report is labelled draft | How a KPI is validated before it counts as official |
+| B-69 | Review actions and scheduled extracts | 10C-06, 10A-08 | Management reports | **NOT BUILT** | Are recorded review actions / scheduled report extracts needed? |
+| B-70 | Access grant expiry and justification | — | Admin → report access | **DEFAULT**: grants never expire; no justification needed | Expiry period and whether a reason is required |
+
+### Customer returns (RMA)
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-71 | Approver for goods returned to the other company's site | D03 | Returns → record receipt | **BLOCKED**: a return received by the other company is refused | Who approves cross-company custody, and how is the stock moved between companies? |
+| B-72 | Returns outside the 15-day window | 12A-03 | Returns → approve | **BLOCKED**: approval is refused, with no override | Can someone override the window? Who? |
+| B-73 | Return exclusions and customer-specific terms | 12A-03, D01 | Returns | **NOT BUILT** | Item exclusions or per-customer return terms? |
+| B-74 | Enforcing the supplier return window | 13A-04 | Supplier returns | **NOT ENFORCED**: the 15–20 days is stored only | Enforce it? From which date (GRN, discovery)? Who can override? |
+| B-75 | RMA turnaround target and return SLAs | 12C-10, D05, CAL-01 | Returns and supplier returns | **DEFAULT**: no targets ("pending configuration"); the RMA turnaround target is configurable but empty | Targets for customer and supplier returns |
+| B-76 | Inspection before every disposition | — | Returns → disposition | **DEFAULT**: required for every disposition | Which dispositions can skip inspection? |
+| B-77 | Refurbish / quarantine follow-up; sending rejected goods back | — | Returns → disposition | **NOT BUILT**: refurbish and quarantine end the return; rejected goods go back with a reference only (no delivery challan) | Refurbish and scrap process; is a delivery challan needed for rejected returns? |
+| B-78 | Refund versus amount still owed; adjusting credit against invoices | D08 | Finance → refunds | **DEFAULT**: refund up to what the customer paid; no adjustment against open invoices | Should the refund net off what the customer still owes? Allow adjustment instead of refund? |
+| B-79 | Replacement with a different price or specification | 12C-03 | Returns → replacement | **DEFAULT**: the same item ships at no charge | How are price / spec differences charged or credited? |
+
+### Supplier returns and supplier payables
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-80 | Supplier Master go-live | MASTER-01 | Supplier returns → formal claim; Finance → supplier credits | **BLOCKED**: formal supplier claims and supplier credit / refund requests are refused; only drafts are allowed | Confirm when the Supplier Master is live and approved |
+| B-81 | Supplier write-off / partial settlement approver and limits | AUTH-02 | Supplier returns → partial settlement | **BLOCKED**: partial settlements are refused; there are no value limits on supplier returns | Who approves write-offs / partial settlements, and up to what value? |
+| B-82 | Supplier return details | — | Supplier returns | **DEFAULT**: Purchase records acknowledgements and disputes; an engineer opinion is needed only for warranty-defect lines; an alternate product must be the same item; a rejected claim just closes; the supplier's paid amount cannot be amended | Confirm each, or say who else should act and what happens after a rejected claim |
+
+---
+
+## 4. Information we need from you (data, not decisions)
+
+These are not policy choices. The system is waiting for the values.
+
+1. **BLR company details for invoices**: the real GSTIN, registered address and bank details (account name, bank, account number, IFSC, branch). Staging currently holds test placeholders.
+2. **CHN company details**: registered address and bank details. CHN invoicing is blocked until they are entered.
+3. **A System Admin user for CHN**: needed to load CHN's confirmed product-sales settings (invoice at dispatch, no payment before closure, no blanket advance).
+4. **HSN codes for every item sold**: 0 of 486 items have one, so product invoices are refused.
+5. **Warranty period per equipment model**: none set, so all 350 models use the 3-month default.
+6. **Holiday list** for each company: none loaded.
+7. **RMA turnaround target** (working days): configurable, no value yet.
+
+---
+
+**Totals: 82 open decisions (section 3) and 7 items of information to supply (section 4).**
