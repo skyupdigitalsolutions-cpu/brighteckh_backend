@@ -10,7 +10,7 @@ import { MasterDataService } from './master-data.service';
 import {
   ApproveMasterDto, CreateCustomerDto, CreateEquipmentModelDto, CreateSupplierDto, CustomerDuplicateCheckDto, CustomerListQueryDto,
   DuplicateCheckResponse, EquipmentModelListQueryDto, MasterDataConfigResponse, NameDuplicateCheckDto, RejectMasterDto,
-  SupplierDuplicateCheckDto, SupplierListQueryDto, UpdateCustomerDto, UpdateSupplierDto,
+  SupplierDuplicateCheckDto, SupplierListQueryDto, UpdateCustomerDto,
 } from './dto/master-data.dto';
 
 /** Every desk role that may see master lists (approvers are configurable, so any of them may need the queue). */
@@ -92,8 +92,8 @@ export class MasterDataController {
   // ------------------------------------------------------------ suppliers
   @Get('suppliers')
   @Roles(...VIEWERS)
-  @ApiOperation({ summary: 'Supplier master (global; pending first) + counts_by_status',
-    description: '`status` csv (DRAFT = returned for changes, PENDING, ACTIVE, SUSPENDED), `search`, paging.' })
+  @ApiOperation({ summary: 'Supplier master (global) + counts_by_status',
+    description: '`status` csv (ACTIVE, SUSPENDED; DRAFT / PENDING only on legacy rows), `search`, paging.' })
   listSuppliers(@Query() q: SupplierListQueryDto) { return this.svc.listSuppliers(q); }
 
   @Post('suppliers/duplicate-check')
@@ -111,31 +111,10 @@ export class MasterDataController {
 
   @Post('suppliers')
   @Roles(Role.PURCHASE)
-  @ApiOperation({ summary: 'Create a supplier (PURCHASE): PENDING, code SUP-00001',
+  @ApiOperation({ summary: 'Create a supplier (PURCHASE): ACTIVE at once (no approval step, migration 037), code SUP-00001',
     description: 'Mandatory: legal_name, duplicate_review_note. Same GSTIN = 409 DUPLICATE; same name = 409 DUPLICATE_SUSPECTED '
-      + 'unless confirm_not_duplicate. Only an ACTIVE supplier counts for BR-13 formal claims.' })
+      + 'unless confirm_not_duplicate. approved_by / approved_at = the creator / now (BR-13 formal claims need ACTIVE).' })
   createSupplier(@Body() dto: CreateSupplierDto, @CurrentActor() a: Actor) { return this.svc.createSupplier(dto, a); }
-
-  @Patch('suppliers/:id')
-  @Roles(Role.PURCHASE)
-  @ApiOperation({ summary: 'Edit a PENDING or returned (DRAFT) supplier (PURCHASE); a returned one goes back to PENDING' })
-  updateSupplier(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateSupplierDto, @CurrentActor() a: Actor) {
-    return this.svc.updateSupplier(id, dto, a);
-  }
-
-  @Post('suppliers/:id/approve')
-  @Roles(...VIEWERS)
-  @ApiOperation({ summary: 'Approve a pending supplier -> ACTIVE (configured supplier approver only; unset = 403)' })
-  approveSupplier(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ApproveMasterDto, @CurrentActor() a: Actor) {
-    return this.svc.decideSupplier(id, true, dto.note, a);
-  }
-
-  @Post('suppliers/:id/reject')
-  @Roles(...VIEWERS)
-  @ApiOperation({ summary: 'Return a pending supplier for changes (-> DRAFT) with a reason (configured approver only)' })
-  rejectSupplier(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RejectMasterDto, @CurrentActor() a: Actor) {
-    return this.svc.decideSupplier(id, false, dto.reason.trim(), a);
-  }
 
   // ------------------------------------------------------------ equipment models
   @Get('equipment-models')

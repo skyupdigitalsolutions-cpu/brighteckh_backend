@@ -10,7 +10,7 @@ import { Actor, likeTerm, paging } from '../purchase-desk/purchase-desk.service'
 import {
   CreateCustomerDto, CreateEquipmentModelDto, CreateSupplierDto, CustomerDuplicateCheckDto, CustomerListQueryDto,
   CUSTOMER_STATUSES, EQUIPMENT_STATUSES, EquipmentModelListQueryDto, NameDuplicateCheckDto, SUPPLIER_STATUSES,
-  SupplierDuplicateCheckDto, SupplierListQueryDto, UpdateCustomerDto, UpdateSupplierDto,
+  SupplierDuplicateCheckDto, SupplierListQueryDto, UpdateCustomerDto,
 } from './dto/master-data.dto';
 
 /** Fixed creators (BR-01C chart, product owner 8 Dec 2026) and the fixed Item / Assembly Master approver (19 Nov 2026). */
@@ -26,13 +26,12 @@ type Match = { id: string; code: string; name: string; status: string; reasons: 
 
 const CUSTOMER_EDITABLE = ['customer_name', 'trade_name', 'contact_person', 'mobile', 'whatsapp', 'primary_email', 'billing_address',
   'gstin', 'state_code', 'pan', 'credit_days', 'duplicate_review_note'] as const;
-const SUPPLIER_EDITABLE = ['legal_name', 'display_name', 'supplier_role', 'gstin', 'state_code', 'pan', 'payment_terms',
-  'contact_person', 'mobile', 'whatsapp', 'email', 'address', 'material_scope', 'lead_time_days', 'duplicate_review_note'] as const;
 
 /**
  * Master data onboarding (BR-01C customers + suppliers, BR-02 equipment models; migration 036, CLAUDE.md §4o).
- * create -> pending -> approve / reject. Creators are fixed roles; customer + supplier approvers are the company's
- * configured roles (unset = BLOCKED, never defaulted). Every write is one transaction + one activity_audit_log row.
+ * Customers: create -> pending -> approve / reject by the company's configured approver (unset = BLOCKED, never defaulted).
+ * Suppliers: Purchase creates them ACTIVE at once (no approval step, product owner 8 Dec 2026, migration 037).
+ * Creators are fixed roles. Every write is one transaction + one activity_audit_log row.
  */
 @Injectable()
 export class MasterDataService {
@@ -42,27 +41,24 @@ export class MasterDataService {
 
   private async approverRoles(c: Queryable, companyId: string) {
     const r = await c.query(
-      `SELECT customer_approval_authority_role AS customer, supplier_approval_authority_role AS supplier
-         FROM company_policy_config WHERE company_id=$1`, [companyId]);
-    return { customer: (r.rows[0]?.customer ?? null) as string | null, supplier: (r.rows[0]?.supplier ?? null) as string | null };
+      `SELECT customer_approval_authority_role AS customer FROM company_policy_config WHERE company_id=$1`, [companyId]);
+    return { customer: (r.rows[0]?.customer ?? null) as string | null };
   }
 
   async config(actor: Actor) {
     const roles = await this.approverRoles(this.pg, actor.companyId);
     return {
       customer_approver_role: roles.customer,
-      supplier_approver_role: roles.supplier,
       item_approver_role: ITEM_APPROVER,
       can_create_customers: actor.role === CUSTOMER_CREATOR,
       can_approve_customers: !!roles.customer && roles.customer === actor.role,
       can_create_suppliers: actor.role === SUPPLIER_CREATOR,
-      can_approve_suppliers: !!roles.supplier && roles.supplier === actor.role,
       can_create_items: actor.role === ITEM_APPROVER,
       can_edit_hsn: actor.role === 'PURCHASE' || actor.role === 'FINANCE',
     };
   }
 
-  private async assertApprover(c: PoolClient, actor: Actor, kind: 'customer' | 'supplier') {
+  private async assertApprover(c: PoolClient, actor: Actor, kind: 'customer') {
     const role = (await this.approverRoles(c, actor.companyId))[kind];
     if (!role) {
       throw new ForbiddenException(`${kind === 'customer' ? 'Customer' : 'Supplier'} approval is not set up yet: a System Admin must `
@@ -356,72 +352,14 @@ export class MasterDataService {
       const code = (await c.query(`SELECT mdm_next_global_code('SUP') AS v`)).rows[0].v;
       const row = (await c.query(
         `INSERT INTO fdn_suppliers(supplier_code,legal_name,display_name,supplier_role,gstin,state_code,pan,payment_terms,
-            contact_person,mobile,whatsapp,email,address,material_scope,lead_time_days,duplicate_review_note,created_by_id,status)
-         VALUES ($1,$2,$3,COALESCE($4,'SUPPLIER'),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'PENDING') RETURNING *`,
+            contact_person,mobile,whatsapp,email,address,material_scope,lead_time_days,duplicate_review_note,created_by_id,status,
+            approved_by_id,approved_at)
+         VALUES ($1,$2,$3,COALESCE($4,'SUPPLIER'),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'ACTIVE',$17,now()) RETURNING *`,
         [code, dto.legal_name.trim(), dto.display_name ?? null, dto.supplier_role ?? null, dto.gstin ?? null, state, dto.pan ?? null,
           dto.payment_terms ?? null, dto.contact_person ?? null, dto.mobile ?? null, dto.whatsapp ?? null, dto.email ?? null,
           dto.address ?? null, dto.material_scope ?? null, dto.lead_time_days ?? null, dto.duplicate_review_note.trim(), actor.id])).rows[0];
       await this.audit(c, actor, 'fdn_suppliers', row.id, 'MDM_SUPPLIER_CREATED', null, row);
       return row.id as string;
-    });
-    return this.getSupplier(id);
-  }
-
-  async updateSupplier(id: string, dto: UpdateSupplierDto, actor: Actor) {
-    await this.tx(async (c) => {
-      const before = (await c.query(`SELECT * FROM fdn_suppliers WHERE id=$1 FOR UPDATE`, [id])).rows[0];
-      if (!before) throw new NotFoundException('Supplier not found.');
-      if (!['DRAFT', 'PENDING'].includes(before.status)) {
-        throw new BadRequestException(`An ${before.status.toLowerCase()} supplier can't be edited here: only pending or returned suppliers can be changed.`);
-      }
-      const d = dto as Record<string, unknown>;
-      const next: Record<string, unknown> = {};
-      for (const f of SUPPLIER_EDITABLE) next[f] = d[f] !== undefined ? d[f] : before[f];
-      if (dto.clear_gstin) next.gstin = null;
-      next.state_code = this.resolveState(next.gstin as string | null, (d.state_code !== undefined ? d.state_code : (dto.gstin || dto.clear_gstin ? null : before.state_code)) as string | null);
-      await this.assertState(c, next.state_code as string | null);
-      const nameChanged = nameKey(String(next.legal_name)) !== nameKey(before.legal_name);
-      const gstChanged = (next.gstin ?? null) !== (before.gstin ?? null);
-      if (nameChanged || gstChanged) {
-        const m = await this.supplierDuplicates({
-          legal_name: nameChanged ? String(next.legal_name) : undefined,
-          gstin: gstChanged ? (next.gstin as string | undefined) ?? undefined : undefined, exclude_id: id,
-        }, c);
-        this.enforceDuplicates('supplier', m, dto.confirm_not_duplicate);
-      }
-      const resubmit = before.status === 'DRAFT';
-      const after = (await c.query(
-        `UPDATE fdn_suppliers SET legal_name=$2, display_name=$3, supplier_role=COALESCE($4,'SUPPLIER'), gstin=$5, state_code=$6, pan=$7,
-            payment_terms=$8, contact_person=$9, mobile=$10, whatsapp=$11, email=$12, address=$13, material_scope=$14,
-            lead_time_days=$15, duplicate_review_note=$16, status='PENDING',
-            decided_by_id=CASE WHEN $17 THEN NULL ELSE decided_by_id END,
-            decided_at=CASE WHEN $17 THEN NULL ELSE decided_at END,
-            decision_note=CASE WHEN $17 THEN NULL ELSE decision_note END
-          WHERE id=$1 RETURNING *`,
-        [id, String(next.legal_name).trim(), next.display_name ?? null, next.supplier_role ?? null, next.gstin ?? null, next.state_code ?? null,
-          next.pan ?? null, next.payment_terms ?? null, next.contact_person ?? null, next.mobile ?? null, next.whatsapp ?? null,
-          next.email ?? null, next.address ?? null, next.material_scope ?? null, next.lead_time_days ?? null,
-          String(next.duplicate_review_note ?? '').trim() || null, resubmit])).rows[0];
-      await this.audit(c, actor, 'fdn_suppliers', id, resubmit ? 'MDM_SUPPLIER_RESUBMITTED' : 'MDM_SUPPLIER_UPDATED', before, after);
-    });
-    return this.getSupplier(id);
-  }
-
-  /** Approve = ACTIVE (+ the existing approved_by / approved_at); reject = returned to DRAFT with the reason. */
-  async decideSupplier(id: string, approve: boolean, note: string | undefined, actor: Actor) {
-    await this.tx(async (c) => {
-      await this.assertApprover(c, actor, 'supplier');
-      const before = (await c.query(`SELECT * FROM fdn_suppliers WHERE id=$1 FOR UPDATE`, [id])).rows[0];
-      if (!before) throw new NotFoundException('Supplier not found.');
-      if (before.status !== 'PENDING') {
-        throw new BadRequestException(`Only a pending supplier can be ${approve ? 'approved' : 'returned'}; this one is ${before.status.toLowerCase()}.`);
-      }
-      const after = (await c.query(
-        `UPDATE fdn_suppliers SET status=$2, decided_by_id=$3, decided_at=now(), decision_note=$4,
-            approved_by_id=CASE WHEN $5 THEN $3 ELSE approved_by_id END, approved_at=CASE WHEN $5 THEN now() ELSE approved_at END
-          WHERE id=$1 RETURNING *`,
-        [id, approve ? 'ACTIVE' : 'DRAFT', actor.id, note ?? null, approve])).rows[0];
-      await this.audit(c, actor, 'fdn_suppliers', id, approve ? 'MDM_SUPPLIER_APPROVED' : 'MDM_SUPPLIER_RETURNED', before, after);
     });
     return this.getSupplier(id);
   }

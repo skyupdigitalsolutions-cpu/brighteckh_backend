@@ -117,13 +117,6 @@ export class CreateSupplierDto extends SupplierFields {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() confirm_not_duplicate?: boolean;
 }
 
-export class UpdateSupplierDto extends SupplierFields {
-  @ApiPropertyOptional() @IsOptional() @IsNotBlank({ message: 'Legal name cannot be blank.' }) @IsString() @MaxLength(200) legal_name?: string;
-  @ApiPropertyOptional() @IsOptional() @IsNotBlank({ message: 'Duplicate review note cannot be blank.' }) @IsString() @MaxLength(1000) duplicate_review_note?: string;
-  @ApiPropertyOptional() @IsOptional() @IsBoolean() confirm_not_duplicate?: boolean;
-  @ApiPropertyOptional({ description: 'true = clear the GSTIN' }) @IsOptional() @IsBoolean() clear_gstin?: boolean;
-}
-
 export class SupplierDuplicateCheckDto {
   @ApiPropertyOptional() @IsOptional() @optText() @IsString() @MaxLength(200) legal_name?: string;
   @ApiPropertyOptional() @IsOptional() @upper() @IsString() @MaxLength(15) gstin?: string;
@@ -188,12 +181,10 @@ export class DuplicateCheckResponse {
 export class MasterDataConfigResponse {
   @ApiProperty({ nullable: true, type: String, description: 'company_policy_config.customer_approval_authority_role (null = approval BLOCKED)' })
   customer_approver_role!: string | null;
-  @ApiProperty({ nullable: true, type: String }) supplier_approver_role!: string | null;
   @ApiProperty({ description: 'Item / Assembly Master + equipment-model approver (fixed)' }) item_approver_role!: string;
   @ApiProperty() can_create_customers!: boolean;
   @ApiProperty() can_approve_customers!: boolean;
   @ApiProperty() can_create_suppliers!: boolean;
-  @ApiProperty() can_approve_suppliers!: boolean;
   @ApiProperty() can_create_items!: boolean;
   @ApiProperty() can_edit_hsn!: boolean;
 }

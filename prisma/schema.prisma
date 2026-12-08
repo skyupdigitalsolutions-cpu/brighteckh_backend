@@ -3608,7 +3608,6 @@ model company_policy_config {
   canonical_supplier_master_live       Boolean?
   supplier_writeoff_authority_role     String?        @db.VarChar(40)
   customer_approval_authority_role     String?        @db.VarChar(40)
-  supplier_approval_authority_role     String?        @db.VarChar(40)
   legal_entities                       legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   employees                            employees?     @relation(fields: [updated_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }

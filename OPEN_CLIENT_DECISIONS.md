@@ -15,7 +15,7 @@ Contents:
 
 1. Configuration check: live staging versus your confirmed answers
 2. Section A: already confirmed and loaded
-3. Section B: still open, by module (**97 decisions**)
+3. Section B: still open, by module (**96 decisions**)
 4. Information we need from you (data, not decisions)
 
 ---
@@ -79,13 +79,14 @@ These are your answers. They are in force, and a System Admin can change each on
 | Management reports | Financial-report access approved by Management (MD). Ageing buckets: not due / 0–15 / 16–30 / 31–60 / 60+ days past due. |
 | Product sales (BLR) | Invoice raised at dispatch; full payment not needed to close an order; no blanket advance (an order's own terms still apply) |
 | Customer returns (RMA) | Sales registers, Purchase approves (never the same person); 15-day window from proof of delivery; freight paid by the customer |
+| Supplier master | Purchase adds suppliers; a saved supplier is Active at once, with no approval step (decided 8 Dec 2026, was B-87) |
 | Supplier returns | Purchase registers, a different Purchase user approves; Finance records supplier credits / refunds; window 15–20 days |
 | KPI sign-off | Management |
 | Working calendar | Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00, lunch 13:30–14:15 excluded |
 
 ---
 
-## 3. Section B: still open (97 decisions)
+## 3. Section B: still open (96 decisions)
 
 ### Repair quotes and pricing
 
@@ -219,12 +220,12 @@ These are your answers. They are in force, and a System Admin can change each on
 | # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
 |---|---|---|---|---|---|
 | B-86 | Who approves a new customer | BR-01 D02 | Customers (Sales adds; Settings › Authorisers › New customer approval) | **BLOCKED**: no approver is set, so new customers stay Pending approval. A pending customer can be used on a repair inward; product quotes, sales orders and invoices need it approved | Which role approves new customers (e.g. Management or Finance)? |
-| B-87 | Who approves a new supplier | BR-01 D03 | Suppliers (Purchase adds; Settings › Authorisers › New supplier approval) | **BLOCKED**: no approver is set, so new suppliers stay Pending | Which role approves new suppliers? |
-| B-88 | Same person creates and approves | — | Customers, suppliers, items | **NOT ENFORCED**: if the creator's role is also the approver role, they can approve their own record (items: Purchase creates and approves) | Must a different person approve (maker-checker)? |
+| ~~B-87~~ | ~~Who approves a new supplier~~ | BR-01 D03 | Suppliers | **RESOLVED 8 Dec 2026**: no supplier approval. Purchase owns suppliers end to end, so a supplier Purchase saves is Active at once (no pending state, no approver setting) | — |
+| B-88 | Same person creates and approves | — | Customers, items (not suppliers: N/A, no supplier approval since B-87) | **NOT ENFORCED**: if the creator's role is also the approver role, they can approve their own record (items: Purchase creates and approves) | Must a different person approve (maker-checker)? |
 | B-89 | Who approves items, assemblies and equipment models | BR-01B | Stock › Items / Assemblies / Equipment models | **DEFAULT**: Purchase approves (one step). BR-01B proposes a technical review plus a data-steward approval | Confirm Purchase, or name the two approvers |
 | B-90 | Code formats | — | All masters | **DEFAULT**: customers `CUST-BLR-000001` (per company), suppliers `SUP-00001`, equipment models `EQM-000001`, items / assemblies the 12-digit class code issued when the draft is saved | Confirm the formats, and whether an item code is issued at save or only at approval |
 | B-91 | Two customers with the same GSTIN | — | New customer / supplier | **DEFAULT**: refused (use the existing record). Branches that share one GSTIN cannot be separate customers | Allow branches with one GSTIN? |
-| B-92 | Changing an approved customer or supplier | — | Customers, suppliers | **NOT BUILT**: only pending or rejected records can be edited; a new address / phone / GSTIN on an approved customer has no screen | Who may change an approved record, and does the change need re-approval? |
+| B-92 | Changing an approved customer or a saved supplier | — | Customers, suppliers | **NOT BUILT**: only pending or rejected customers can be edited, and a saved supplier (always Active now) has no edit screen; a new address / phone / GSTIN has no path | Who may change an approved customer or a supplier, and does a customer change need re-approval? |
 | B-93 | Who adds customers | — | Customers; Inward | **DEFAULT**: Sales only (+ New customer in New enquiry). Purchase cannot add a walk-in repair customer at inward; it asks Sales | Should Purchase also add customers (at inward)? |
 | B-94 | Customer and supplier fields not built | BR-01C | Customers, suppliers | **NOT BUILT**: party type, business vertical, credit limit, several contacts / addresses per customer, supplier quality status and approved categories | Which of these do you need, and are any mandatory? |
 | B-95 | Who maintains HSN codes | — | Masters › HSN codes (Finance), Stock › HSN codes (Purchase) | **DEFAULT**: Finance and Purchase can enter or correct the HSN code of any item, at any status | Confirm, or keep it to Finance only |
@@ -255,4 +256,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 97 open decisions (section 3) and 7 items of information to supply (section 4).**
+**Totals: 96 open decisions (section 3) and 7 items of information to supply (section 4).**

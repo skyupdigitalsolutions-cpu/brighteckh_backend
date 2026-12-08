@@ -3714,8 +3714,6 @@ export class CompanyPolicyConfigRow {
   supplier_writeoff_authority_role!: string | null;
   @ApiProperty({ enum: ["PURCHASE","ENGINEER","SALES","STORES_QUALITY","EXTERNAL_COORD","FINANCE","MANAGEMENT","SYSTEM_ADMIN"], nullable: true })
   customer_approval_authority_role!: string | null;
-  @ApiProperty({ enum: ["PURCHASE","ENGINEER","SALES","STORES_QUALITY","EXTERNAL_COORD","FINANCE","MANAGEMENT","SYSTEM_ADMIN"], nullable: true })
-  supplier_approval_authority_role!: string | null;
 }
 
 /** Row of `br11_company_policies` as returned by SELECT * */

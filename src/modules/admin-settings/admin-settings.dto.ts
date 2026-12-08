@@ -53,8 +53,6 @@ export class AuthorityRolesDto {
   supplier_return_authority_role?: string | null;
   @ApiPropertyOptional({ enum: ROLES, nullable: true, description: 'Approves new customers (036). Unset = blocked' }) @IsOptional() @ValidateIf(notNull) @IsIn(ROLES)
   customer_approval_authority_role?: string | null;
-  @ApiPropertyOptional({ enum: ROLES, nullable: true, description: 'Approves new suppliers (036). Unset = blocked' }) @IsOptional() @ValidateIf(notNull) @IsIn(ROLES)
-  supplier_approval_authority_role?: string | null;
 }
 
 export class AdminAuthorisersDto {

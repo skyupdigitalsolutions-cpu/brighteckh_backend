@@ -1053,7 +1053,7 @@ admin-driven. Self-service email reset is OPEN_CLIENT_DECISIONS B-83. Tests: `te
 3. Deactivating an employee still takes effect at the next refresh (the guard checks the session version, not `is_active`).
 4. An admin cannot unlock / deactivate logins from the Users screen (no rule given); `login_active` is shown read-only.
 
-## 4o. Master-data onboarding (customers, suppliers, equipment models, items + HSN) — migration 036, src/modules/master-data (8 Dec 2026)
+## 4o. Master-data onboarding (customers, suppliers, equipment models, items + HSN) — migrations 036/037, src/modules/master-data (8 Dec 2026)
 
 Why: a new client / supplier / part could only be added by seed or raw API, so nobody could onboard one in the UI (and no item
 had an HSN code, which blocks product invoicing). Sources: BR-01B workbook (IM / AM fields, duplicate review IM-030 / AM-024)
@@ -1061,15 +1061,18 @@ had an HSN code, which blocks product invoicing). Sources: BR-01B workbook (IM /
 `e2e/mandatory.spec.ts` (5 new cases) + `e2e/flows/12-master-data.spec.ts`.
 - **036:** customer columns trade_name / contact_person / whatsapp / pan / duplicate_review_note / created_by / decided_* /
   decision_note; the same on `fdn_suppliers` (+ contact, mobile, email, address, state, material scope, lead time) and on
-  `assemblies` (equipment models). `company_policy_config.customer_approval_authority_role` + `supplier_approval_authority_role`
-  (**UNSEEDED = approval BLOCKED, CLIENT-UNCONFIRMED**, SYSTEM_ADMIN sets them in Settings › Authorisers). Codes:
+  `assemblies` (equipment models). `company_policy_config.customer_approval_authority_role` (**UNSEEDED = approval BLOCKED,
+  CLIENT-UNCONFIRMED**, SYSTEM_ADMIN sets it in Settings › Authorisers). 037 dropped 036's `supplier_approval_authority_role`
+  and activated any 036-created PENDING / DRAFT supplier (audit `MDM_SUPPLIER_ACTIVATED_037`). Codes:
   `mdm_next_customer_code` (`CUST-<CODE>-000001`, company counter kind CUST), `mdm_next_global_code` (`SUP-00001`, `EQM-000001`),
   `fdn_next_master_code` (12-digit CC SS TT + sequence; the class must be an active `fdn_code_dictionary` row).
 - **Customers** (`/customers`): SALES creates / edits (PENDING_APPROVAL or REJECTED only; editing a REJECTED one resubmits);
   the configured approver approves / rejects (reason). JIN keeps accepting PENDING + APPROVED; BR-11 enquiry now refuses a
   REJECTED / INACTIVE customer (pending allowed, 11A-03 gates quote issue); invoices need APPROVED (D6, unchanged).
-- **Suppliers** (`/suppliers`, global table): PURCHASE creates / edits (PENDING, or DRAFT = returned); configured approver
-  approves (ACTIVE, approved_by / at) or returns (DRAFT).
+- **Suppliers** (`/suppliers`, global table): **no approval step** (product owner, 8 Dec 2026: Purchase owns suppliers end to
+  end). `POST /suppliers` (PURCHASE) inserts ACTIVE with approved_by / approved_at = creator / now. No approve / reject / PATCH
+  route (removed in 037). The only downstream status reader is BR-13 `br13_formal_claim_blocker` (needs ACTIVE), so a new
+  supplier qualifies at once (the separate `canonical_supplier_master_live` gate still applies).
 - **Equipment models** (`/equipment-models`, the `assemblies` table a JIN picks): PURCHASE creates + approves / rejects (a model
   used on an inward group cannot be rejected).
 - **Items / assemblies** (Masters API): `item_code` / `assembly_code` optional (server-issued); `POST /masters/items|assemblies`
@@ -1083,9 +1086,9 @@ had an HSN code, which blocks product invoicing). Sources: BR-01B workbook (IM /
   Customers + New item / New assembly / Approve; Finance `/f/masters` (HSN codes, customers, suppliers); Management
   `/mg/masters/customers|suppliers`; Admin `/a/masters`.
 
-**OPEN DECISIONS (master data, flagged; OPEN_CLIENT_DECISIONS.md B-86..B-97):** customer / supplier approver unset; no
-maker-checker; item / assembly / equipment approver = PURCHASE (BR-01B proposes technical + steward); code formats + item code
-issued at draft save; same GSTIN hard-blocked (branches); approved customers / suppliers cannot be edited; Purchase cannot create
+**OPEN DECISIONS (master data, flagged; OPEN_CLIENT_DECISIONS.md B-86..B-97; B-87 resolved = no supplier approval):** customer
+approver unset; no maker-checker (customers / items; N/A for suppliers); item / assembly / equipment approver = PURCHASE (BR-01B proposes technical + steward); code formats + item code
+issued at draft save; same GSTIN hard-blocked (branches); approved customers and saved suppliers cannot be edited; Purchase cannot create
 customers (walk-in repair); BR-01C party type / vertical / credit limit / multi-contact / supplier quality not modelled; HSN editable
 by Finance + Purchase at any status; enquiry API accepts a pending customer (UI picker approved-only); BR-01A dictionary not loaded
 (4 item classes, 1 assembly class).

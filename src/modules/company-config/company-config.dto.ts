@@ -51,11 +51,8 @@ export class CompanyPolicyDto {
   @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'BR-12 (029): approver of a cross-company return custody exception. CLIENT-UNCONFIRMED: unset = cross-company receipts BLOCKED' })
   @IsOptional() @ValidateIf(notNull) @IsIn(ROLES) cross_company_custody_authority_role?: string | null;
 
-  @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'Master data (036): approves new customers (Sales creates them). CLIENT-UNCONFIRMED (BR-01 D02/D03): unset = customer approval BLOCKED' })
+  @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'Master data (036): approves new customers (Sales creates them). CLIENT-UNCONFIRMED (BR-01 D02): unset = customer approval BLOCKED' })
   @IsOptional() @ValidateIf(notNull) @IsIn(ROLES) customer_approval_authority_role?: string | null;
-
-  @ApiPropertyOptional({ nullable: true, enum: ROLES, description: 'Master data (036): approves new suppliers (Purchase creates them; BR-01C proposes Management). CLIENT-UNCONFIRMED: unset = supplier approval BLOCKED' })
-  @IsOptional() @ValidateIf(notNull) @IsIn(ROLES) supplier_approval_authority_role?: string | null;
 
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) note?: string;
 }
@@ -66,7 +63,7 @@ export const POLICY_FIELDS = [
   'rma_turnaround_target_working_days', 'customer_return_authority_role', 'supplier_refund_authority_role',
   'kpi_signoff_authority_role', 'supplier_return_authority_role', 'cross_company_custody_authority_role',
   'canonical_supplier_master_live', 'supplier_writeoff_authority_role',
-  'customer_approval_authority_role', 'supplier_approval_authority_role',
+  'customer_approval_authority_role',
 ] as const;
 
 export class CompanyConfigResponse {

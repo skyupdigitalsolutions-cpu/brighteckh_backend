@@ -2,15 +2,15 @@ import { Client } from 'pg';
 import { Fixtures, RUN, api, db, fails, ok, setupFixtures } from './helpers';
 
 /**
- * Master data onboarding (migration 036, CLAUDE.md §4o): customers (Sales creates, configured approver decides), suppliers
- * (Purchase creates, configured approver decides), equipment models (Purchase), Item / Assembly Master codes + HSN edit.
+ * Master data onboarding (migrations 036 + 037, CLAUDE.md §4o): customers (Sales creates, configured approver decides), suppliers
+ * (Purchase creates, ACTIVE at once: no approval step, 037), equipment models (Purchase), Item / Assembly Master codes + HSN edit.
  * Mandatory fields, formats, duplicate review, roles, the approve / reject / resubmit cycle and audit rows.
  * The approver config is saved first and restored afterwards, so a run never changes Brightech's settings.
  */
 describe('Master data onboarding (036)', () => {
   let c: Client;
   let f: Fixtures;
-  let saved: { customer: string | null; supplier: string | null; existed: boolean };
+  let saved: { customer: string | null; existed: boolean };
 
   // Unique, valid GSTINs / PANs per run: 29 + 5 letters + 4 digits + letter + 1 + Z + 5.
   const letters = (RUN.replace(/[^A-Z]/g, '') + 'QWERTYUIOP').slice(0, 5);
@@ -18,26 +18,24 @@ describe('Master data onboarding (036)', () => {
   const gst = (st: string, k: string) => `${st}${letters.slice(0, 4)}${k}${digits4}A1Z5`;
   const name = (s: string) => `IT ${s} ${RUN}`;
 
-  const setRoles = (customer: string | null, supplier: string | null) => c.query(
-    `INSERT INTO company_policy_config(company_id,customer_approval_authority_role,supplier_approval_authority_role)
-     VALUES ($1,$2,$3) ON CONFLICT (company_id) DO UPDATE
-       SET customer_approval_authority_role=EXCLUDED.customer_approval_authority_role,
-           supplier_approval_authority_role=EXCLUDED.supplier_approval_authority_role`, [f.companyId, customer, supplier]);
+  const setRoles = (customer: string | null) => c.query(
+    `INSERT INTO company_policy_config(company_id,customer_approval_authority_role)
+     VALUES ($1,$2) ON CONFLICT (company_id) DO UPDATE
+       SET customer_approval_authority_role=EXCLUDED.customer_approval_authority_role`, [f.companyId, customer]);
 
   beforeAll(async () => {
     c = await db();
     f = await setupFixtures(c);
     const r = (await c.query(
-      `SELECT customer_approval_authority_role AS customer, supplier_approval_authority_role AS supplier
-         FROM company_policy_config WHERE company_id=$1`, [f.companyId])).rows[0];
-    saved = { customer: r?.customer ?? null, supplier: r?.supplier ?? null, existed: !!r };
-    await setRoles(null, null);
+      `SELECT customer_approval_authority_role AS customer FROM company_policy_config WHERE company_id=$1`, [f.companyId])).rows[0];
+    saved = { customer: r?.customer ?? null, existed: !!r };
+    await setRoles(null);
     await c.query(`INSERT INTO fdn_code_dictionary(kind,cc,ss,tt,label) VALUES ('ASSEMBLY','51','01','02','Motor / AC / Induction')
                    ON CONFLICT (kind,cc,ss,tt) DO NOTHING`);
   });
   afterAll(async () => {
-    if (saved.existed) await setRoles(saved.customer, saved.supplier);
-    else await setRoles(null, null);
+    if (saved.existed) await setRoles(saved.customer);
+    else await setRoles(null);
     await c.end();
   });
 
@@ -52,8 +50,10 @@ describe('Master data onboarding (036)', () => {
 
     it('config says who creates / approves; unset approver = null', async () => {
       const s = ok(await api('get', '/master-data/config', f.sales));
-      expect(s).toMatchObject({ customer_approver_role: null, supplier_approver_role: null, item_approver_role: 'PURCHASE',
+      expect(s).toMatchObject({ customer_approver_role: null, item_approver_role: 'PURCHASE',
         can_create_customers: true, can_approve_customers: false, can_create_suppliers: false });
+      expect(s).not.toHaveProperty('supplier_approver_role');
+      expect(s).not.toHaveProperty('can_approve_suppliers');
       expect(ok(await api('get', '/master-data/config', f.purchase))).toMatchObject({ can_create_customers: false, can_create_suppliers: true, can_create_items: true });
       expect(ok(await api('get', '/master-data/config', f.finance))).toMatchObject({ can_edit_hsn: true, can_create_items: false });
     });
@@ -122,7 +122,7 @@ describe('Master data onboarding (036)', () => {
     });
 
     it('configured approver only; reject needs a reason; rejected customer is refused on an enquiry; Sales fixes + resubmits', async () => {
-      await setRoles('MANAGEMENT', null);
+      await setRoles('MANAGEMENT');
       expect(ok(await api('get', '/master-data/config', f.mgmt))).toMatchObject({ customer_approver_role: 'MANAGEMENT', can_approve_customers: true });
       fails(await api('post', `/customers/${cust.id}/approve`, f.sales, {}), 403, /Only the configured customer approver \(management\)/);
       fails(await api('post', `/customers/${cust.id}/reject`, f.mgmt, {}), 400, /Reason is required/);
@@ -168,9 +168,11 @@ describe('Master data onboarding (036)', () => {
       fails(await api('post', '/suppliers', f.purchase, { ...base(), email: 'x@' }), 400, /Email must be a valid email/);
     });
 
-    it('create: PENDING, SUP-nnnnn code, state from GSTIN; duplicates refused / confirmed', async () => {
+    it('create: ACTIVE at once (no approval step), SUP-nnnnn code, state from GSTIN; duplicates refused / confirmed', async () => {
       sup = ok(await api('post', '/suppliers', f.purchase, { ...base(), gstin: gst('33', 'S'), mobile: '044 2345 6789', material_scope: 'Capacitors' }));
-      expect(sup).toMatchObject({ status: 'PENDING', state_code: '33', supplier_role: 'SUPPLIER', created_by_name: `IT PUR ${RUN}` });
+      expect(sup).toMatchObject({ status: 'ACTIVE', approved_by_id: f.purchase, state_code: '33', supplier_role: 'SUPPLIER',
+        created_by_name: `IT PUR ${RUN}`, decided_by_id: null });
+      expect(sup.approved_at).toBeTruthy();
       expect(sup.supplier_code).toMatch(/^SUP-\d{5,}$/);
       expect(await audit(sup.id, 'MDM_SUPPLIER_CREATED')).toBe(1);
       fails(await api('post', '/suppliers', f.purchase, { ...base(), legal_name: name('Different'), gstin: gst('33', 'S') }), 409, /GSTIN is already registered to supplier/);
@@ -179,18 +181,15 @@ describe('Master data onboarding (036)', () => {
       expect(chk.matches[0]).toMatchObject({ id: sup.id, reasons: ['SAME_NAME'] });
     });
 
-    it('approval: blocked until configured; return for changes -> DRAFT; resubmit; approve -> ACTIVE', async () => {
-      fails(await api('post', `/suppliers/${sup.id}/approve`, f.mgmt, {}), 403, /Supplier approval is not set up yet/);
-      await setRoles('MANAGEMENT', 'MANAGEMENT');
-      fails(await api('post', `/suppliers/${sup.id}/approve`, f.purchase, {}), 403, /Only the configured supplier approver/);
-      const back = ok(await api('post', `/suppliers/${sup.id}/reject`, f.mgmt, { reason: 'Add PAN' }));
-      expect(back).toMatchObject({ status: 'DRAFT', decision_note: 'Add PAN' });
-      const re = ok(await api('patch', `/suppliers/${sup.id}`, f.purchase, { pan: `${letters}${digits4}B`.slice(0, 10) }));
-      expect(re.status).toBe('PENDING');
-      const act = ok(await api('post', `/suppliers/${sup.id}/approve`, f.mgmt, {}));
-      expect(act).toMatchObject({ status: 'ACTIVE', approved_by_id: f.mgmt });
-      expect(act.approved_at).toBeTruthy();
-      fails(await api('patch', `/suppliers/${sup.id}`, f.purchase, { mobile: '9999999999' }), 400, /only pending or returned suppliers/);
+    it('no approval or edit path: approve / reject / patch routes are gone; usable on a BR-13 formal-claim check (ACTIVE)', async () => {
+      for (const [m, path] of [['post', `/suppliers/${sup.id}/approve`], ['post', `/suppliers/${sup.id}/reject`], ['patch', `/suppliers/${sup.id}`]] as const) {
+        expect((await api(m, path, f.mgmt, { reason: 'x' })).status).toBe(404);
+      }
+      // br13_formal_claim_blocker's supplier test is exactly status = 'ACTIVE'.
+      expect((await c.query(`SELECT status FROM fdn_suppliers WHERE id=$1`, [sup.id])).rows[0].status).toBe('ACTIVE');
+      const cols = (await c.query(`SELECT column_name FROM information_schema.columns
+                                    WHERE table_name='company_policy_config' AND column_name='supplier_approval_authority_role'`)).rowCount;
+      expect(cols).toBe(0);
       const list = ok(await api('get', `/suppliers?status=ACTIVE&search=${encodeURIComponent(RUN)}`, f.finance));
       expect(list.rows.map((r: any) => r.id)).toContain(sup.id);
     });

@@ -128,9 +128,9 @@ Legend: **Always** = always required. **When …** = required only in that case.
 | Grant approval | Approval kind (fixed buttons) | | |
 | BR-09 support case writes (API) | Contact, fault, summaries, findings, decision / goodwill / review / hold / closure / decline reasons, evidence file | | |
 | New customer (Sales: Customers › New, or + New customer inside New enquiry) | Customer name, Duplicate review note | "This is a different customer" when one has the same name · a same-GSTIN customer blocks the save | Trade name, contact person, mobile, WhatsApp, email, billing address, GSTIN (none = cash bill), state, PAN, credit days (default 30) — formats checked when given (see decisions) |
-| New supplier (Purchase: Stock › Suppliers › New) | Legal name, Duplicate review note | "This is a different supplier" on a same-name match · same GSTIN blocks | Display name, contact, mobile, WhatsApp, email, address, GSTIN, state, PAN, material scope, lead time |
+| New supplier (Purchase: Stock › Suppliers › New; Active at once, no approval since 037) | Legal name, Duplicate review note | "This is a different supplier" on a same-name match · same GSTIN blocks | Display name, contact, mobile, WhatsApp, email, address, GSTIN, state, PAN, material scope, lead time |
 | New equipment model (Purchase: Stock › Equipment models › New) | Name, repairable, saleable, Duplicate review note | Confirmation on a same-name match | |
-| Approve / reject a customer, supplier or equipment model | — | Reason when rejecting / returning | Note when approving |
+| Approve / reject a customer or equipment model | — | Reason when rejecting / returning | Note when approving |
 | HSN code edit (Finance: Masters › HSN codes; Purchase: Stock › HSN codes) | — | 4 to 8 digits when entered | Clearing it is allowed |
 
 ---

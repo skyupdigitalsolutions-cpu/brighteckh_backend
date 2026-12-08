@@ -8,7 +8,7 @@ interface Actor { id: string; role: string; companyId: string }
 const ENFORCED = ['max_discount_percent', 'customer_return_authority_role', 'customer_return_window_days',
   'return_freight_payer', 'cross_company_custody_authority_role', 'supplier_return_authority_role',
   'supplier_refund_authority_role', 'canonical_supplier_master_live', 'supplier_writeoff_authority_role',
-  'customer_approval_authority_role', 'supplier_approval_authority_role'] as const;
+  'customer_approval_authority_role'] as const;
 
 /**
  * Company policy config (migration 026): client-confirmed values with no other home.
