@@ -115,7 +115,7 @@ Legend: **Always** = always required. **When …** = required only in that case.
 
 | Process | Always | When … | Left optional |
 |---|---|---|---|
-| Sign in / forgot password | Login ID, Password | | |
+| Sign in / forgot password | Login ID, Password (marked required; "Sign in" is never disabled so browser autofill can't block it — an empty field is shown on submit) | | |
 | Change password | Current (or temporary) password, New password, Confirm | | |
 | Admin password reset | — (no input) | | |
 | Add holiday | Date, Holiday name (max 150, the column size) | | |
@@ -165,7 +165,6 @@ Legend: **Always** = always required. **When …** = required only in that case.
 | 17 | Customer refund | Payment mode | Fixed list instead of free text? |
 | 18 | Role binding / report grant | Justification note (and expiry) | Required? (already open in CLAUDE.md §4g) |
 | 19 | Company profile | GSTIN / state / address | May a company with no GST registration save its profile? (UI requires them; API only blocks invoicing) |
-| 20 | Sign in | — | Browser autofill can hide a saved password from the page until you click, so "Sign in" may look disabled for a moment. Check on staff browsers; if it bites, the button can stay enabled and show the message instead. |
 
 ## Where it lives
 - Backend: `src/common/validation/` (`IsNotBlank`, the 400 message factory, the DB-error translator) + each module's DTO.
