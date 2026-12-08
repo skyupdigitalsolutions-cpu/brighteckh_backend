@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsNumber, IsObject, IsOptional, IsPositive, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
+import { IsIn, IsNumber, IsObject, IsOptional, IsPositive, IsString, IsUUID, Matches, MaxLength, ValidateIf } from 'class-validator';
+import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 export class CustodyAckDto {
   @IsOptional() @IsString() condition_note?: string;
@@ -8,33 +9,40 @@ export class CustodyAckDto {
 export class StartSessionDto {}
 
 export class PauseSessionDto {
-  @IsString() pause_reason!: string;
+  @IsNotBlank() @IsString() pause_reason!: string;
   @IsOptional() @IsString() pause_category?: string;
 }
 
 export class SubmitInspectionVersionDto {
-  @IsString() inspection_description!: string;
+  @IsNotBlank() @IsString() inspection_description!: string;
   @IsIn(['REPAIR_REQUIRED', 'NO_FAULT_FOUND', 'NOT_REPAIRABLE', 'EXTERNAL_REPAIR_REQUIRED', 'FURTHER_INSPECTION_REQUIRED'])
   outcome!: string;
+  /** Mandatory on every version after the first (DB CHECK); the service checks it once it knows the version number. */
   @IsOptional() @IsString() amendment_reason?: string;
 }
 
 export class AddInspectionMediaDto {
   @IsIn(['PHOTO', 'VIDEO']) media_type!: string;
-  @IsString() file_uri!: string;
-  @IsString() file_name!: string;
+  @IsNotBlank() @IsString() file_uri!: string;
+  @IsNotBlank() @IsString() file_name!: string;
   @IsOptional() customer_visible?: boolean;
 }
 
 export class ReviewInspectionDto {
   @IsIn(['ACCEPT', 'RETURN']) decision!: string;
-  @IsOptional() @IsString() comment?: string;
+  /** Mandatory to RETURN a report (DB CHECK on br03_inspection_reviews); optional to ACCEPT. */
+  @ValidateIf((o) => o.decision === 'RETURN')
+  @IsNotBlank({ message: 'A comment is required to return the report: say what the engineer must change.' })
+  @IsString() comment?: string;
 }
 
 export class CreateMaterialRequestDto {
   @IsIn(['NORMAL', 'URGENT', 'CRITICAL']) priority!: string;
   @IsOptional() @IsString() required_by_date?: string;
-  @IsOptional() @IsString() required_by_reason?: string;
+  /** Mandatory when a required-by date is given (DB CHECK on br03_material_requests). */
+  @ValidateIf((o) => typeof o.required_by_date === 'string' && o.required_by_date.trim() !== '')
+  @IsNotBlank({ message: 'Required-by reason is required when a required-by date is given.' })
+  @IsString() required_by_reason?: string;
 }
 
 export class AddMaterialLineDto {
@@ -42,12 +50,15 @@ export class AddMaterialLineDto {
   @IsNumber() @IsPositive() quantity!: number;
   @IsOptional() @IsString() preferred_manufacturer?: string;
   @IsOptional() @IsString() preferred_part_number?: string;
-  @IsOptional() @IsString() preference_reason?: string;
+  /** Mandatory when a preferred manufacturer or part number is given (DB CHECK on br03_material_request_lines). */
+  @ValidateIf((o) => [o.preferred_manufacturer, o.preferred_part_number].some((v) => typeof v === 'string' && v.trim() !== ''))
+  @IsNotBlank({ message: 'Preference reason is required when a preferred manufacturer or part number is given.' })
+  @IsString() preference_reason?: string;
   @IsOptional() @IsString() technical_note?: string;
 }
 
 export class CreateChangeRequestDto {
-  @IsString() change_reason!: string;
+  @IsNotBlank() @IsString() change_reason!: string;
   @IsObject() proposed_change!: Record<string, unknown>;
 }
 

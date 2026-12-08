@@ -4,6 +4,7 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min,
   MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
+import { IsNotBlank } from '../../common/validation/is-not-blank';
 import { EntityProfileDto } from '../br08/dto/br08.dto';
 import { EntityProfileResponse } from '../br08/dto/br08.responses';
 import { AuthorityConfigDto, ROLES } from '../br09/dto/br09.dto';
@@ -29,7 +30,9 @@ export const GST_LINE_TYPES = [
 /** Company & tax: the BR-08 entity profile plus legal name and Udyam (027). Omitted = unchanged. */
 export class AdminProfileDto extends EntityProfileDto {
   @ApiPropertyOptional({ example: 'Brightech Industrial Automation Pvt Ltd' })
-  @IsOptional() @IsString() @MinLength(1) @MaxLength(200) legal_name?: string;
+  // Optional on a partial save (omitted = unchanged); when sent it cannot be blank.
+  @IsOptional() @IsNotBlank({ message: 'Legal name cannot be blank. Leave it out to keep the current one.' })
+  @IsString() @MinLength(1) @MaxLength(200) legal_name?: string;
   @ApiPropertyOptional({ type: 'string', nullable: true, example: 'UDYAM-KR-03-0012345', description: 'null = clear' })
   @IsOptional() @ValidateIf(notNull) @Matches(/^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/) udyam_number?: string | null;
 }
@@ -71,8 +74,10 @@ export class AdminPoliciesDto {
 export class WorkingDayDto {
   @ApiProperty({ minimum: 1, maximum: 7, description: 'ISO weekday, 1 = Monday .. 7 = Sunday' })
   @Type(() => Number) @IsInt() @Min(1) @Max(7) iso_dow!: number;
-  @ApiProperty({ example: '09:30' }) @Matches(HHMM) start_local!: string;
-  @ApiProperty({ example: '18:30' }) @Matches(HHMM) end_local!: string;
+  @ApiProperty({ example: '09:30' })
+  @IsNotBlank({ message: 'Each working day needs a start time.' }) @Matches(HHMM) start_local!: string;
+  @ApiProperty({ example: '18:30' })
+  @IsNotBlank({ message: 'Each working day needs an end time.' }) @Matches(HHMM) end_local!: string;
   @ApiPropertyOptional({ type: 'string', nullable: true, example: '13:30' })
   @IsOptional() @ValidateIf(notNull) @Matches(HHMM) break_start_local?: string | null;
   @ApiPropertyOptional({ type: 'string', nullable: true, example: '14:00' })
@@ -88,8 +93,11 @@ export class WorkingHoursDto {
 export class GstRateDto {
   @ApiProperty({ enum: GST_LINE_TYPES, nullable: true, description: 'null = the default row used by every line type without its own row' })
   @ValidateIf(notNull) @IsIn(GST_LINE_TYPES) quote_line_type!: string | null;
-  @ApiPropertyOptional({ type: 'string', nullable: true, example: '998732', description: 'Omitted = keep the current HSN/SAC. Required unless PRODUCT_SALE (item HSN applies).' })
-  @IsOptional() @ValidateIf(notNull) @Matches(/^[0-9]{4,8}$/) hsn_sac?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true, example: '998732', description: 'Omitted = keep the current HSN/SAC. Required unless PRODUCT_SALE (item HSN applies): null / blank is refused for every other line type (DB check br08_gst_rate_config).' })
+  // Omitted = keep the current one. Sent: null clears it, which the DB allows only for PRODUCT_SALE.
+  @ValidateIf((o: GstRateDto, v) => v !== undefined && (v !== null || o.quote_line_type !== 'PRODUCT_SALE'))
+  @IsNotBlank({ message: 'HSN / SAC code is required (only the product-sale rate may leave it empty).' })
+  @Matches(/^[0-9]{4,8}$/) hsn_sac?: string | null;
   @ApiProperty({ example: 18, description: 'IGST %. CGST = SGST = IGST / 2.' })
   @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) igst_rate!: number;
 }
@@ -102,7 +110,7 @@ export class TestSlaTargetDto {
 
 export class AdminHolidayDto {
   @ApiProperty({ example: '2026-12-25' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) holiday_date!: string;
-  @ApiProperty({ example: 'Christmas' }) @IsString() @MinLength(1) @MaxLength(200) description!: string;
+  @ApiProperty({ example: 'Christmas', maxLength: 150 }) @IsNotBlank() @IsString() @MinLength(1) @MaxLength(150) description!: string;
 }
 
 // ---------------------------------------------------------------- reads

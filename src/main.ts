@@ -6,6 +6,7 @@ import { OperationObject, ParameterObject } from '@nestjs/swagger/dist/interface
 import { BEARER_SCHEME } from './common/swagger/api-docs';
 import { join } from 'path';
 import { AppModule } from './app.module';
+import { validationExceptionFactory } from './common/validation/validation-exception';
 import { uploadMaxBytes } from './modules/uploads/uploads.service';
 
 async function bootstrap() {
@@ -18,7 +19,8 @@ async function bootstrap() {
   const fastifyMultipart = (await import('@fastify/multipart')).default;
   await app.register(fastifyMultipart as any, { limits: { fileSize: uploadMaxBytes(), files: 1, fields: 0, parts: 1 } });
   app.useGlobalPipes(
-    new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
+    // Missing / blank required fields -> "<Field> is required." (src/common/validation).
+    new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true, exceptionFactory: validationExceptionFactory }),
   );
   app.setGlobalPrefix('api');
 

@@ -2,8 +2,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Length, Max, MaxLength, Min,
-  MinLength, ValidateNested,
+  ValidateBy, ValidateIf, ValidateNested,
 } from 'class-validator';
+import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 // Values mirror the CHECK constraints of migration 032 (the DB is the authority; these give early 400s + OpenAPI enums).
 export const SOURCE_LOCATIONS = ['MAIN_STORE', 'QUARANTINE', 'UNPOSTED', 'NOT_RECEIVED'];
@@ -21,7 +22,12 @@ export const AP_STATUSES = ['REQUESTED', 'POSTED'];
 const QTY = { example: 1, description: 'Quantity in the GRN line UoM (> 0)' };
 const qty = () => (t: object, k: string) => { IsNumber({ maxDecimalPlaces: 4 })(t, k); Min(0.0001)(t, k); };
 const qty0 = () => (t: object, k: string) => { IsOptional()(t, k); IsNumber({ maxDecimalPlaces: 4 })(t, k); Min(0)(t, k); };
-const text = (max: number) => (t: object, k: string) => { IsString()(t, k); MinLength(1)(t, k); MaxLength(max)(t, k); };
+/** Required text: "<Field> is required." when absent / blank (IsNotBlank); `message` overrides it for conditional rules. */
+const text = (max: number, message?: string) => (t: object, k: string) => {
+  IsNotBlank(message ? { message } : undefined)(t, k); IsString()(t, k); MaxLength(max)(t, k);
+};
+/** A value was sent (non-blank): validate its shape even when the field is optional for this case. */
+const filled = (v: unknown) => v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === '');
 const optText = (max: number) => (t: object, k: string) => { IsOptional()(t, k); IsString()(t, k); MaxLength(max)(t, k); };
 
 export class SupplierReturnLineInputDto {
@@ -64,8 +70,14 @@ export class SupplierReturnEvidenceDto {
   @IsIn(EVIDENCE_KINDS) evidence_kind!: string;
   @ApiProperty({ example: '/api/uploads/…' }) @text(1000) file_uri!: string;
   @ApiPropertyOptional() @optText(255) file_name?: string;
-  @ApiPropertyOptional({ format: 'uuid', description: 'Case line (lines[].id)' }) @IsOptional() @IsUUID() case_line_id?: string;
-  @ApiPropertyOptional({ format: 'uuid', description: 'Outward line (outwards[].lines[].id)' }) @IsOptional() @IsUUID() outward_line_id?: string;
+  /** Mandatory for DEFECT_PHOTO -- same rule as the DB. */
+  @ApiPropertyOptional({ format: 'uuid', description: 'Case line (lines[].id); required for DEFECT_PHOTO' })
+  @ValidateIf((o) => o.evidence_kind === 'DEFECT_PHOTO' || filled(o.case_line_id))
+  @IsNotBlank({ message: 'Case line is required for a defect photo.' }) @IsUUID() case_line_id?: string;
+  /** Mandatory for PACKING_PHOTO -- same rule as the DB. */
+  @ApiPropertyOptional({ format: 'uuid', description: 'Outward line (outwards[].lines[].id); required for PACKING_PHOTO' })
+  @ValidateIf((o) => o.evidence_kind === 'PACKING_PHOTO' || filled(o.outward_line_id))
+  @IsNotBlank({ message: 'Outward line is required for a packing photo.' }) @IsUUID() outward_line_id?: string;
 }
 
 export class EngineerOpinionDto {
@@ -111,7 +123,10 @@ export class SupplierAckDto {
   @ApiProperty({ example: '2026-11-30', format: 'date' }) @IsISO8601({ strict: true }) acknowledged_on!: string;
   @ApiPropertyOptional() @optText(120) supplier_reference?: string;
   @ApiProperty() @text(1000) evidence_uri!: string;
-  @ApiPropertyOptional() @optText(2000) dispute_note?: string;
+  /** Mandatory when disputed_qty > 0 -- same rule as the DB. */
+  @ApiPropertyOptional({ description: 'Required when disputed_qty > 0' })
+  @ValidateIf((o) => Number(o.disputed_qty) > 0 || filled(o.dispute_note))
+  @text(2000, 'Dispute note is required when a quantity is disputed.') dispute_note?: string;
 }
 
 export class RaiseDisputeDto {
@@ -122,11 +137,23 @@ export class ResolveDisputeDto {
   @ApiProperty() @text(2000) resolution!: string;
 }
 
+/** Remedies that carry money -- same rule as the DB (VENDOR_CREDIT / SUPPLIER_REFUND > 0, PARTIAL_SETTLEMENT >= 0). */
+const AMOUNT_KINDS = ['VENDOR_CREDIT', 'SUPPLIER_REFUND', 'PARTIAL_SETTLEMENT'];
+
 export class RemedyDto {
   @ApiProperty({ enum: REMEDY_KINDS }) @IsIn(REMEDY_KINDS) remedy_kind!: string;
   @ApiProperty(QTY) @qty() qty!: number;
   @ApiPropertyOptional({ example: 118000, description: 'Integer paise: required (> 0) for VENDOR_CREDIT / SUPPLIER_REFUND, required (>= 0) for PARTIAL_SETTLEMENT, ignored otherwise' })
-  @IsOptional() @IsInt() @Min(0) amount_paise?: number;
+  @ValidateIf((o) => AMOUNT_KINDS.includes(o.remedy_kind) || filled(o.amount_paise))
+  @IsInt() @Min(0)
+  @ValidateBy({
+    name: 'amountPositiveForCredit',
+    validator: {
+      validate: (v: unknown, a) => !['VENDOR_CREDIT', 'SUPPLIER_REFUND'].includes((a?.object as RemedyDto).remedy_kind) || Number(v) > 0,
+      defaultMessage: () => 'Amount must be more than zero for a vendor credit or supplier refund.',
+    },
+  })
+  amount_paise?: number;
   @ApiProperty() @text(2000) reason!: string;
 }
 
@@ -139,11 +166,11 @@ export class SupplierInvoiceDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID() po_id!: string;
   @ApiProperty() @text(80) supplier_invoice_number!: string;
   @ApiProperty({ example: '2026-11-20', format: 'date' }) @IsISO8601({ strict: true }) invoice_date!: string;
-  @ApiProperty({ example: 'INR', description: 'Must equal the PO currency' }) @IsString() @Length(3, 3) currency_code!: string;
+  @ApiProperty({ example: 'INR', description: 'Must equal the PO currency' }) @IsNotBlank() @IsString() @Length(3, 3) currency_code!: string;
   @ApiProperty({ example: 500000, description: 'Integer paise' }) @IsInt() @Min(1) taxable_paise!: number;
   @ApiProperty({ example: 90000, description: 'Integer paise' }) @IsInt() @Min(0) tax_paise!: number;
   @ApiPropertyOptional({ example: 590000, description: 'Integer paise actually paid to the supplier (<= total)' }) @IsOptional() @IsInt() @Min(0) paid_paise?: number;
-  @ApiProperty({ description: 'The supplier invoice document' }) @text(1000) document_uri!: string;
+  @ApiProperty({ description: 'The supplier invoice document' }) @text(1000, 'Supplier invoice document is required (upload it first).') document_uri!: string;
 }
 
 export class ListSupplierInvoicesQueryDto {

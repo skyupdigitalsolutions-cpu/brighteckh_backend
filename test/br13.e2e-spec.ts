@@ -324,7 +324,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       expect(lineOf(cs, 1).ack_status).toBe('FULL');
       expect(cs.supplier_ack_status).toBe('PARTIAL'); // line 3 not acknowledged yet
       fails(await api('post', `/supplier-outward-lines/${s.OL(3).id}/acknowledgements`, P(), { disputed_qty: 2, acknowledged_on: on, evidence_uri: 's3://a4' }), 400,
-        /dispute note/);
+        /dispute note/i);
       cs = ok(await api('post', `/supplier-outward-lines/${s.OL(3).id}/acknowledgements`, P(), {
         disputed_qty: 2, acknowledged_on: on, evidence_uri: 's3://a4', dispute_note: 'Supplier says only 1 excess unit was sent' }));
       expect(cs.supplier_ack_status).toBe('FULL');
@@ -344,7 +344,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       fails(await api('post', `/supplier-return-lines/${s.L(2).id}/remedies`, P(), { remedy_kind: 'PARTIAL_SETTLEMENT', qty: 2, amount_paise: 0, reason: 'x' }), 400,
         /CLIENT-UNCONFIRMED -- no supplier write-off/);
       fails(await api('post', `/supplier-return-lines/${s.L(2).id}/remedies`, P(), { remedy_kind: 'VENDOR_CREDIT', qty: 2, reason: 'x' }), 400,
-        /needs amount_paise > 0/);
+        /Amount is required/);
       ok(await api('post', `/supplier-return-lines/${s.L(1).id}/remedies`, P(), { remedy_kind: 'REPLACEMENT', qty: 2, reason: 'Supplier ships 2 good relays' }));
       ok(await api('post', `/supplier-return-lines/${s.L(2).id}/remedies`, P(), { remedy_kind: 'VENDOR_CREDIT', qty: 2, amount_paise: LINE2, reason: 'Credit for 2 failed' }));
       ok(await api('post', `/supplier-return-lines/${s.L(3).id}/remedies`, P(), { remedy_kind: 'SUPPLIER_REFUND', qty: 2, amount_paise: LINE2, reason: 'Refund excess' }));

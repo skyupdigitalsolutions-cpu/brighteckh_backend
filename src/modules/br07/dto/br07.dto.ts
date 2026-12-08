@@ -1,4 +1,5 @@
-import { IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, MinLength } from 'class-validator';
+import { IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID } from 'class-validator';
+import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 // Material issue: the caller names WHICH committed BR-05 reservation to issue.
 // Quantity, item, engineer and locations are all derived server-side (the
@@ -28,18 +29,18 @@ export class VerifyReturnDto {
 }
 
 export class PauseRepairSessionDto {
-  @IsString() @MinLength(1) pause_reason!: string;
+  @IsNotBlank() @IsString() pause_reason!: string;
   @IsOptional() @IsString() pause_category?: string;
 }
 
 export class SubmitRepairReportDto {
-  @IsString() @MinLength(1) work_performed!: string;
+  @IsNotBlank() @IsString() work_performed!: string;
   @IsOptional() @IsString() root_cause?: string;
   @IsOptional() @IsString() parts_replaced_summary?: string;
 }
 
 export class StartTestRunDto {
-  @IsString() @MinLength(1) test_procedure!: string;
+  @IsNotBlank() @IsString() test_procedure!: string;
 }
 
 export class RecordTestResultDto {
@@ -49,7 +50,7 @@ export class RecordTestResultDto {
 
 export class FailureReviewDto {
   @IsIn(['CONTINUE', 'STOP']) decision!: string;
-  @IsString() @MinLength(1) comment!: string;
+  @IsNotBlank() @IsString() comment!: string;
 }
 
 export class TechnicalHandoffDto {

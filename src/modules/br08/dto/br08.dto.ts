@@ -2,8 +2,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID,
-  Matches, Max, MaxLength, Min, MinLength, ValidateNested,
+  Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
+import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 // NOTE: no DTO accepts a document number, tax type/regime, tax amount, invoice
 // date, due date or price. The DB computes all of them; forbidNonWhitelisted
@@ -11,10 +12,10 @@ import {
 
 export class CreateDispatchBatchDto {
   @ApiProperty() @IsUUID() customer_id!: string;
-  @ApiProperty({ example: 'Blue Dart' }) @IsString() @MinLength(1) @MaxLength(120) carrier_name!: string;
+  @ApiProperty({ example: 'Blue Dart' }) @IsNotBlank() @IsString() @MaxLength(120) carrier_name!: string;
   @ApiPropertyOptional({ description: 'AWB / LR / vehicle number (can also be given at dispatch)' })
   @IsOptional() @IsString() @MaxLength(120) carrier_reference?: string;
-  @ApiProperty() @IsString() @MinLength(1) destination_address!: string;
+  @ApiProperty() @IsNotBlank() @IsString() destination_address!: string;
   @ApiProperty({ type: [String], description: 'Jobs with a BR-07 dispatch release, all of this customer' })
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ArrayUnique() @IsUUID('all', { each: true }) job_ids!: string[];
 }
@@ -24,7 +25,7 @@ export class DispatchBatchDto {
 }
 
 export class ProofOfDeliveryDto {
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(150) received_by_name!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(150) received_by_name!: string;
   @ApiProperty({ example: '2026-11-07T15:20:00+05:30' }) @IsISO8601() received_at!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() pod_document_uri?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() remarks?: string;
@@ -53,7 +54,7 @@ export class RecordPaymentDto {
   @ApiProperty() @IsUUID() customer_id!: string;
   @ApiProperty({ description: 'Integer paise received', example: 106200 }) @IsInt() @Min(1) amount_paise!: number;
   @ApiProperty({ example: '2026-11-05' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) received_on!: string;
-  @ApiProperty({ example: 'NEFT' }) @IsString() @MinLength(1) @MaxLength(30) payment_mode!: string;
+  @ApiProperty({ example: 'NEFT' }) @IsNotBlank() @IsString() @MaxLength(30) payment_mode!: string;
   @ApiPropertyOptional({ example: 'UTR123456' }) @IsOptional() @IsString() @MaxLength(120) payment_reference?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() remarks?: string;
   @ApiPropertyOptional({ type: [AllocationLineDto], description: 'Allocate now (optional; can allocate later)' })
@@ -66,15 +67,17 @@ export class AllocatePaymentDto extends AllocationLineDto {}
 export class CreditNoteDto {
   @ApiProperty({ enum: ['WARRANTY_FAILURE', 'INVOICE_CORRECTION'] })
   @IsIn(['WARRANTY_FAILURE', 'INVOICE_CORRECTION']) reason_code!: string;
-  @ApiProperty() @IsString() @MinLength(1) reason!: string;
+  @ApiProperty() @IsNotBlank() @IsString() reason!: string;
   @ApiPropertyOptional({ description: 'WARRANTY_FAILURE: the job on this invoice that failed (3 months from its POD date)' })
-  @IsOptional() @IsUUID() failed_job_id?: string;
+  /** Mandatory for WARRANTY_FAILURE (DB CHECK on br08_credit_notes); validated as a uuid whenever it is sent. */
+  @ValidateIf((o) => o.reason_code === 'WARRANTY_FAILURE' || o.failed_job_id != null)
+  @IsNotBlank({ message: 'Failed job is required for a warranty-failure credit note.' }) @IsUUID() failed_job_id?: string;
   @ApiPropertyOptional({ description: 'BR-09 hook: the NEW warranty-return Job (BR-02 repeat link to the failed job)' })
   @IsOptional() @IsUUID() warranty_return_job_id?: string;
 }
 
 export class WaiverDto {
-  @ApiProperty() @IsString() @MinLength(1) reason!: string;
+  @ApiProperty() @IsNotBlank() @IsString() reason!: string;
 }
 
 export class ListInvoicesQueryDto {
@@ -89,7 +92,7 @@ export class EntityProfileDto {
   @ApiPropertyOptional({ example: '29' }) @IsOptional() @Matches(/^[0-9]{2}$/) state_code?: string;
   @ApiPropertyOptional({ example: '29ABCDE1234F1Z5' })
   @IsOptional() @Matches(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/) gstin?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) registered_address?: string;
+  @ApiPropertyOptional() @IsOptional() @IsNotBlank({ message: 'Registered address cannot be blank. Leave it out to keep the current one.' }) @IsString() registered_address?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(150) bank_account_name?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) bank_name?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) bank_account_no?: string;

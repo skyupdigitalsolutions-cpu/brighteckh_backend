@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
+import { ConstraintCatalogue, DbErrorFilter } from './common/validation/db-error.filter';
 import { ConfigModule } from '@nestjs/config';
 import { DatabaseModule } from './common/database/database.module';
 import { HealthController } from './health/health.controller';
@@ -51,5 +53,10 @@ import { AdminSettingsModule } from './modules/admin-settings/admin-settings.mod
     AdminSettingsModule,
   ],
   controllers: [HealthController],
+  providers: [
+    ConstraintCatalogue,
+    // Database rule violations -> plain English (no table / constraint names), see db-error.filter.ts.
+    { provide: APP_FILTER, useClass: DbErrorFilter },
+  ],
 })
 export class AppModule {}

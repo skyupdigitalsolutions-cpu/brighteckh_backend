@@ -1114,6 +1114,15 @@ currently not validated for any particular role/authority).
   them). The frontend cleans server text for display only (`src/lib/serverText.ts` in the UI repo: drops the `BR08:` prefix,
   `CLIENT-UNCONFIRMED` -> "Not set up yet", `--` -> `:`, reference codes in parentheses); keep writing messages that read well
   after that, and never rely on the UI to hide a table name.
+- **Mandatory fields (8 Dec 2026, no migration; catalogue + open questions in `MANDATORY_FIELDS.md`).** Every required
+  string uses `@IsNotBlank()` (`src/common/validation/is-not-blank.ts`) before `@IsString()` — `@IsString()` alone accepts "" and
+  "   ". A DB CHECK that requires a field conditionally is mirrored in the DTO with `@ValidateIf(...)` + `@IsNotBlank({ message })`
+  so the user gets a specific sentence. The global ValidationPipe uses `validationExceptionFactory`: a missing / null / blank field
+  = "<Field> is required." (nested: "Line 1: Quantity is required."; labels from `field-label.ts`). `DbErrorFilter` (global)
+  turns any raw not-null / check-constraint error that still reaches the client into plain text ("Required for this step: …") —
+  a safety net, not a substitute for the DTO rule. Frontend: `useRequired` + `required` on kit fields + `Drawer missing=` /
+  `<MissingFields>` (asterisk, disabled submit, "Still needed: …"). Tests: `test/mandatory-*.e2e-spec.ts`, UI `e2e/mandatory.spec.ts`.
+  Never make a field mandatory that the system did not already need: add it to the decisions list in MANDATORY_FIELDS.md instead.
 - `GET /health` returns `version` = short git sha of the running build (`RAILWAY_GIT_COMMIT_SHA` / `GIT_COMMIT`, else null):
   compare it with the repo head to spot a stale deployment.
 - **Money in text (migration 033, 3 Dec 2026): never show raw minor units.** A RAISE that interpolates money wraps it in

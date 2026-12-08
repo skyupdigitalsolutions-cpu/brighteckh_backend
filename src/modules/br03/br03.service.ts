@@ -8,6 +8,9 @@ import {
 
 interface Actor { id: string; role: string; companyId: string }
 
+/** Optional text: blank / whitespace-only counts as "not given" (stored NULL), so it can't trip a DB CHECK. */
+const blankToNull = (v: string | null | undefined) => (typeof v === 'string' && v.trim() !== '' ? v : null);
+
 /**
  * BR-03: custody acknowledgement -> time-tracked inspection session -> versioned
  * inspection report -> Purchase accept/return -> material requirement submitted
@@ -308,6 +311,9 @@ export class Br03Service {
         const assignmentId = await this.currentAssignment(client, report.job_id, actor);
 
         const versionNo = report.status === 'DRAFT' ? 0 : report.current_version_no + 1;
+        if (versionNo > 0 && !blankToNull(dto.amendment_reason)) {
+          throw new BadRequestException('Amendment reason is required when submitting a new version: say what changed.');
+        }
 
         const v = await client.query(
           `INSERT INTO br03_inspection_report_versions
@@ -399,7 +405,7 @@ export class Br03Service {
               required_by_date,required_by_reason)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
           [actor.companyId, jobId, acceptedVersion.rows[0].id, actor.id, num.rows[0].br03_next_request_number,
-            dto.priority, dto.required_by_date ?? null, dto.required_by_reason ?? null],
+            dto.priority, blankToNull(dto.required_by_date), blankToNull(dto.required_by_reason)],
         );
         await this.audit(client, actor.companyId, actor.id, 'br03_material_requests', r.rows[0].id,
           'BR03_MATERIAL_REQUEST_CREATED', null, r.rows[0]);
@@ -434,8 +440,8 @@ export class Br03Service {
            (request_id,item_bridge_id,quantity,uom_snapshot,preferred_manufacturer,preferred_part_number,
             preference_reason,technical_note)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [requestId, dto.item_bridge_id, dto.quantity, item.rows[0].uom, dto.preferred_manufacturer ?? null,
-          dto.preferred_part_number ?? null, dto.preference_reason ?? null, dto.technical_note ?? null],
+        [requestId, dto.item_bridge_id, dto.quantity, item.rows[0].uom, blankToNull(dto.preferred_manufacturer),
+          blankToNull(dto.preferred_part_number), blankToNull(dto.preference_reason), dto.technical_note ?? null],
       );
       return r.rows[0];
     } catch (e) {

@@ -303,8 +303,8 @@ export class Br02Service {
           `SELECT id FROM job_assignments WHERE job_id=$1 AND is_current`, [jobId],
         );
         if (current.rows[0]) {
-          if (!dto.reassignment_reason) {
-            throw new BadRequestException('reassignment_reason is required when reassigning an already-assigned job');
+          if (!dto.reassignment_reason?.trim()) {
+            throw new BadRequestException('Reassignment reason is required when the job already has an engineer.');
           }
           await client.query(
             `UPDATE job_assignments SET is_current=false WHERE id=$1`, [current.rows[0].id],

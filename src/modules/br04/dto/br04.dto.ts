@@ -1,7 +1,8 @@
 import {
-  IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Min, ValidateNested,
+  ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 export class StockCheckDto {
   @IsUUID() material_request_id!: string;
@@ -12,19 +13,23 @@ export class StockCheckDto {
 
 class RfqLineDto {
   @IsUUID() shortage_source_id!: string;
-  @IsString() technical_specification!: string;
+  @IsNotBlank() @IsString() technical_specification!: string;
   @IsOptional() @IsString() manufacturer_preference?: string;
-  @IsOptional() @IsString() preference_reason?: string;
+  /** Mandatory when a preferred make / part is given -- same rule as the DB (br04_rfq_lines CHECK). */
+  @ValidateIf((o) => typeof o.manufacturer_preference === 'string' && o.manufacturer_preference.trim() !== '')
+  @IsNotBlank({ message: 'Preference reason is required when a preferred make / part is given.' }) @IsString()
+  preference_reason?: string;
   @IsOptional() @IsString() desired_delivery_by?: string;
 }
 
 export class CreateRfqDto {
   @IsOptional() @IsString() notes?: string;
-  @IsArray() @ValidateNested({ each: true }) @Type(() => RfqLineDto) lines!: RfqLineDto[];
+  @IsArray() @ArrayMinSize(1, { message: 'Add at least one RFQ line.' }) @ValidateNested({ each: true }) @Type(() => RfqLineDto)
+  lines!: RfqLineDto[];
 }
 
 export class SupplierInviteDto {
-  @IsString() supplier_name_snapshot!: string;
+  @IsNotBlank() @IsString() supplier_name_snapshot!: string;
   @IsOptional() @IsString() supplier_contact_snapshot?: string;
 }
 
@@ -54,7 +59,8 @@ export class RecordOfferDto {
   @IsOptional() @IsString() delivery_terms?: string;
   @IsOptional() @IsString() warranty_terms?: string;
   @IsOptional() @IsString() comments?: string;
-  @IsArray() @ValidateNested({ each: true }) @Type(() => OfferLineDto) lines!: OfferLineDto[];
+  @IsArray() @ArrayMinSize(1, { message: 'Add at least one offer line.' }) @ValidateNested({ each: true }) @Type(() => OfferLineDto)
+  lines!: OfferLineDto[];
 }
 
 export class MarkOfferValidityDto {
@@ -65,9 +71,9 @@ export class MarkOfferValidityDto {
 export class RepairQuoteLineDto {
   @IsIn(['REPAIR_SERVICE', 'MATERIAL', 'LABOUR', 'INSPECTION', 'TESTING', 'EXTERNAL', 'FREIGHT', 'OTHER'])
   line_type!: string;
-  @IsString() line_description!: string;
+  @IsNotBlank() @IsString() line_description!: string;
   @IsNumber() @IsPositive() quantity!: number;
-  @IsString() uom!: string;
+  @IsNotBlank() @IsString() uom!: string;
   @IsNumber() @Min(0) net_unit_price_pre_tax!: number;
   @IsOptional() @IsBoolean() scope_technically_indivisible?: boolean;
   @IsOptional() @IsBoolean() customer_selectable?: boolean;
@@ -83,12 +89,16 @@ export class CreateQuoteDto {
   @IsOptional() @IsString() valid_until?: string;
   @IsOptional() @IsString() terms_snapshot?: string;
   @IsOptional() @IsNumber() @Min(0) inspection_fee_pre_tax?: number;
-  @IsOptional() @IsString() inspection_fee_agreement_ref?: string;
-  @IsArray() @ValidateNested({ each: true }) @Type(() => RepairQuoteLineDto) lines!: RepairQuoteLineDto[];
+  /** Mandatory when an inspection fee above 0 is charged -- same rule as the DB (br04_customer_quote_revisions CHECK). */
+  @ValidateIf((o) => typeof o.inspection_fee_pre_tax === 'number' && o.inspection_fee_pre_tax > 0)
+  @IsNotBlank({ message: 'Inspection fee agreement reference is required when an inspection fee is charged.' }) @IsString()
+  inspection_fee_agreement_ref?: string;
+  @IsArray() @ArrayMinSize(1, { message: 'Add at least one quote line.' }) @ValidateNested({ each: true }) @Type(() => RepairQuoteLineDto)
+  lines!: RepairQuoteLineDto[];
 }
 
 export class ReviseQuoteDto {
-  @IsString() revision_reason!: string;
+  @IsNotBlank() @IsString() revision_reason!: string;
   @IsOptional() @IsUUID() reference_offer_line_id?: string;
   @IsOptional() @IsUUID() procurement_offer_line_id?: string;
   @IsOptional() @IsNumber() @Min(0) tax_total?: number;
@@ -96,14 +106,19 @@ export class ReviseQuoteDto {
   @IsOptional() @IsString() valid_until?: string;
   @IsOptional() @IsString() terms_snapshot?: string;
   @IsOptional() @IsNumber() @Min(0) inspection_fee_pre_tax?: number;
-  @IsOptional() @IsString() inspection_fee_agreement_ref?: string;
+  @ValidateIf((o) => typeof o.inspection_fee_pre_tax === 'number' && o.inspection_fee_pre_tax > 0)
+  @IsNotBlank({ message: 'Inspection fee agreement reference is required when an inspection fee is charged.' }) @IsString()
+  inspection_fee_agreement_ref?: string;
   // Both must be supplied explicitly by the caller to approve a revision more
   // than 10% below the originally authorised price (see br04_customer_quote_revisions_check4
   // in migration 001 -- UNCONFIRMED against CLAUDE.md section 6, see note there).
   // The API never fills these in on the caller's behalf.
   @IsOptional() @IsUUID() higher_discount_approved_by_id?: string;
-  @IsOptional() @IsString() higher_discount_reason?: string;
-  @IsArray() @ValidateNested({ each: true }) @Type(() => RepairQuoteLineDto) lines!: RepairQuoteLineDto[];
+  @ValidateIf((o) => !!o.higher_discount_approved_by_id)
+  @IsNotBlank({ message: 'Higher discount reason is required when a higher-discount approver is named.' }) @IsString()
+  higher_discount_reason?: string;
+  @IsArray() @ArrayMinSize(1, { message: 'Add at least one quote line.' }) @ValidateNested({ each: true }) @Type(() => RepairQuoteLineDto)
+  lines!: RepairQuoteLineDto[];
 }
 
 export class ReleaseToSalesDto {

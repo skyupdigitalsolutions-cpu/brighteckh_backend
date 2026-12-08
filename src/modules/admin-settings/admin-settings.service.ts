@@ -253,6 +253,10 @@ export class AdminSettingsService {
           `SELECT * FROM br08_gst_rate_config WHERE is_active AND COALESCE(quote_line_type,'*')=COALESCE($1::varchar,'*') FOR UPDATE`,
           [dto.quote_line_type])).rows[0];
         const hsn = dto.hsn_sac !== undefined ? dto.hsn_sac : (before?.hsn_sac ?? null);
+        // Same rule as the DB check (026): only the PRODUCT_SALE row may have no HSN / SAC (item HSN applies).
+        if (hsn == null && dto.quote_line_type !== 'PRODUCT_SALE') {
+          throw new BadRequestException('HSN / SAC code is required (only the product-sale rate may leave it empty).');
+        }
         if (before) await c.query(`UPDATE br08_gst_rate_config SET is_active=false WHERE id=$1`, [before.id]);
         const after = (await c.query(
           `INSERT INTO br08_gst_rate_config(quote_line_type,hsn_sac,cgst_rate,sgst_rate,igst_rate,is_active)

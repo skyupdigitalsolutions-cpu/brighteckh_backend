@@ -2,8 +2,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min,
-  MinLength, ValidateNested,
+  ValidateIf, ValidateNested,
 } from 'class-validator';
+import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 // Values mirror the CHECK constraints of migration 029 (the DB is the authority; these give early 400s + OpenAPI enums).
 export const CASE_TYPES = ['CUSTOMER_RETURN', 'WRONG_SUPPLY', 'DAMAGED_DELIVERY', 'DEFECTIVE', 'DELIVERY_REFUSAL', 'OTHER'];
@@ -18,12 +19,15 @@ export const COMM_KINDS = ['ACKNOWLEDGEMENT', 'RETURN_INSTRUCTIONS', 'REJECTION'
 export const COMM_CHANNELS = ['EMAIL', 'WHATSAPP', 'PHONE', 'WEB', 'OTHER'];
 export const DISPATCH_MODES = ['COURIER', 'CUSTOMER_PICKUP', 'OWN_TRANSPORT', 'OTHER'];
 
+/** A value was sent (non-blank): validate its shape even when the field is optional for this case. */
+const filled = (v: unknown) => v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === '');
+
 const QTY = { example: 1, description: 'Quantity in the sales-order line UoM (> 0)' };
 
 export class ReturnLineInputDto {
   @ApiProperty({ format: 'uuid', description: 'Line of the ORIGINAL BR-11 sales order' }) @IsUUID() sales_order_line_id!: string;
   @ApiProperty(QTY) @IsNumber({ maxDecimalPlaces: 4 }) @Min(0.0001) qty!: number;
-  @ApiProperty({ example: 'Bulged can on arrival' }) @IsString() @MinLength(1) @MaxLength(1000) reason!: string;
+  @ApiProperty({ example: 'Bulged can on arrival' }) @IsNotBlank() @IsString() @MaxLength(1000) reason!: string;
   @ApiPropertyOptional({ description: 'Serial / batch the customer quotes' }) @IsOptional() @IsString() @MaxLength(200) serial?: string;
 }
 
@@ -33,7 +37,7 @@ export class RegisterReturnDto {
   @ApiProperty({ enum: CASE_TYPES }) @IsIn(CASE_TYPES) case_type!: string;
   @ApiProperty({ enum: CHANNELS }) @IsIn(CHANNELS) source_channel!: string;
   @ApiPropertyOptional({ description: 'Request evidence (email / chat export)' }) @IsOptional() @IsString() @MaxLength(1000) source_evidence_uri?: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(4000) complaint_summary!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(4000) complaint_summary!: string;
   @ApiProperty({ type: [ReturnLineInputDto] })
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => ReturnLineInputDto)
   lines!: ReturnLineInputDto[];
@@ -48,7 +52,7 @@ export class ListReturnCasesQueryDto {
 }
 
 export class ReasonDto {
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(2000) reason!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(2000) reason!: string;
 }
 
 export class CaseDecisionDto extends ReasonDto {
@@ -62,7 +66,7 @@ export class ApproveRejectDto extends ReasonDto {
 export class CustodyExceptionDto {
   @ApiProperty({ format: 'uuid', description: 'Company that physically receives the goods (not the selling company)' })
   @IsUUID() receiving_company_id!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(1000) custody_evidence_uri!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(1000) custody_evidence_uri!: string;
 }
 
 export class ReceiptLineInputDto {
@@ -88,33 +92,38 @@ export class RecordReceiptDto {
 
 export class EvidenceDto {
   @ApiProperty({ enum: EVIDENCE_KINDS }) @IsIn(EVIDENCE_KINDS) evidence_kind!: string;
-  @ApiProperty({ example: '/api/uploads/<id>' }) @IsString() @MinLength(1) @MaxLength(1000) file_uri!: string;
+  @ApiProperty({ example: '/api/uploads/<id>' }) @IsNotBlank() @IsString() @MaxLength(1000) file_uri!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(255) file_name?: string;
+  /** Mandatory for RECEIPT_PHOTO -- same rule as the DB (receipt photos belong to a receipt line). */
   @ApiPropertyOptional({ format: 'uuid', description: 'Required for RECEIPT_PHOTO (the receipt line it shows)' })
-  @IsOptional() @IsUUID() receipt_line_id?: string;
+  @ValidateIf((o) => o.evidence_kind === 'RECEIPT_PHOTO' || filled(o.receipt_line_id))
+  @IsNotBlank({ message: 'Receipt line is required for a receipt photo.' }) @IsUUID() receipt_line_id?: string;
 }
 
 export class InspectionDto {
   @ApiProperty({ enum: INSPECTION_OUTCOMES }) @IsIn(INSPECTION_OUTCOMES) outcome!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(4000) observed_fault!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(4000) observed_fault!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000) evidence_uri?: string;
 }
 
 export class DispositionDto {
   @ApiProperty({ enum: DISPOSITIONS }) @IsIn(DISPOSITIONS) disposition!: string;
   @ApiProperty(QTY) @IsNumber({ maxDecimalPlaces: 4 }) @Min(0.0001) qty!: number;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(2000) reason!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(2000) reason!: string;
   @ApiPropertyOptional({ format: 'uuid', description: 'REPLACE: the approved ADVANCE replacement request this unit settles' })
   @IsOptional() @IsUUID() replacement_request_id?: string;
-  @ApiPropertyOptional({ description: 'REJECT: how the goods go back to the customer (DC / courier ref)' })
-  @IsOptional() @IsString() @MaxLength(300) return_to_customer_ref?: string;
+  /** Mandatory for REJECT -- same rule as the DB. */
+  @ApiPropertyOptional({ description: 'REJECT (required): how the goods go back to the customer (DC / courier ref)' })
+  @ValidateIf((o) => o.disposition === 'REJECT' || filled(o.return_to_customer_ref))
+  @IsNotBlank({ message: 'Return-to-customer reference is required to reject the goods back to the customer.' })
+  @IsString() @MaxLength(300) return_to_customer_ref?: string;
 }
 
 export class AdvanceReplacementDto {
   @ApiProperty(QTY) @IsNumber({ maxDecimalPlaces: 4 }) @Min(0.0001) qty!: number;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(2000) explanation!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(1000) customer_consent_uri!: string;
-  @ApiProperty({ description: 'Commercial cover / risk reference (e.g. deposit, PO)' }) @IsString() @MinLength(1) @MaxLength(300) commercial_risk_reference!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(2000) explanation!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(1000) customer_consent_uri!: string;
+  @ApiProperty({ description: 'Commercial cover / risk reference (e.g. deposit, PO)' }) @IsNotBlank() @IsString() @MaxLength(300) commercial_risk_reference!: string;
 }
 
 export class IssueCreditNoteDto {
@@ -130,8 +139,8 @@ export class LinkRepairJobDto {
 export class CommunicationDto {
   @ApiProperty({ enum: COMM_KINDS }) @IsIn(COMM_KINDS) kind!: string;
   @ApiProperty({ enum: COMM_CHANNELS }) @IsIn(COMM_CHANNELS) channel!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(300) recipient!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(4000) summary!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(300) recipient!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(4000) summary!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000) evidence_uri?: string;
 }
 
@@ -140,28 +149,31 @@ export class CreateReplacementOutwardDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID() replacement_request_id!: string;
   @ApiProperty({ enum: DISPATCH_MODES }) @IsIn(DISPATCH_MODES) dispatch_mode!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) dispatch_mode_note?: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(150) recipient_name!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(1000) destination_address!: string;
-  @ApiPropertyOptional({ description: 'Required for COURIER' }) @IsOptional() @IsString() @MaxLength(180) carrier_name?: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(150) recipient_name!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(1000) destination_address!: string;
+  /** Mandatory for COURIER -- same rule as the DB. */
+  @ApiPropertyOptional({ description: 'Required for COURIER' })
+  @ValidateIf((o) => o.dispatch_mode === 'COURIER' || filled(o.carrier_name))
+  @IsNotBlank({ message: 'Carrier name is required for a courier dispatch.' }) @IsString() @MaxLength(180) carrier_name?: string;
 }
 
 export class DispatchReplacementDto {
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(1000) packing_photo_uri!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(1000) custody_handover_evidence_uri!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(1000) packing_photo_uri!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(1000) custody_handover_evidence_uri!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(180) tracking_reference?: string;
 }
 
 export class ReplacementDeliveryDto {
   @ApiProperty({ format: 'date-time' }) @IsISO8601() delivered_at!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(150) received_by_name!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(1000) pod_uri!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(150) received_by_name!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(1000) pod_uri!: string;
 }
 
 // ---------------------------------------------------------------- BR-08 adapter (customer refund)
 export class CustomerRefundDto {
   @ApiProperty({ format: 'uuid', description: 'Must equal the credit-note customer' }) @IsUUID() customer_id!: string;
   @ApiProperty({ example: 147500, description: 'Integer paise; Σ refunds <= credit-note total' }) @IsInt() @Min(1) amount_paise!: number;
-  @ApiProperty({ example: 'NEFT' }) @IsString() @MinLength(1) @MaxLength(30) payment_mode!: string;
-  @ApiProperty({ description: 'Bank / UTR reference of the money actually paid out' }) @IsString() @MinLength(1) @MaxLength(120) payment_reference!: string;
+  @ApiProperty({ example: 'NEFT' }) @IsNotBlank() @IsString() @MaxLength(30) payment_mode!: string;
+  @ApiProperty({ description: 'Bank / UTR reference of the money actually paid out' }) @IsNotBlank() @IsString() @MaxLength(120) payment_reference!: string;
   @ApiProperty({ example: '2026-11-30', format: 'date' }) @IsISO8601({ strict: true }) refunded_on!: string;
 }

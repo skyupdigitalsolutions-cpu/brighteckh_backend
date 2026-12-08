@@ -258,7 +258,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         400, /more than [\d.]+% below the originally authorised price/);
       fails(await api('post', `/quotes/${s.quote}/revise`, P(), {
         revision_reason: '50% off', lines: revLines(100), higher_discount_approved_by_id: f.purchase2,
-      }), 400, /higher_discount_reason/);
+      }), 400, /higher.discount reason/i);
     });
 
     it('the company threshold is read at insert: 6% off is blocked at 5% and allowed at 10% (config restored)', async () => {
@@ -296,7 +296,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
   describe('BR-05 customer authority -> authorisation -> release', () => {
     it('email authorisation is first-class (needs sender + received time, no PO ref)', async () => {
       fails(await api('post', `/jobs/${s.job}/customer-authority`, P(), { authority_type: 'EMAIL_AUTHORISATION' }),
-        400, /customer_email_sender/);
+        400, /Customer email sender is required/);
       const o = ok(await api('post', `/jobs/${s.job}/customer-authority`, P(), {
         authority_type: 'EMAIL_AUTHORISATION', customer_email_sender: 'buyer@example.com',
         customer_email_received_at: new Date().toISOString(),

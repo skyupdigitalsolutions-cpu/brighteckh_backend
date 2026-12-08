@@ -1,4 +1,5 @@
-import { IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Min } from 'class-validator';
+import { IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Min, ValidateIf } from 'class-validator';
+import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 export class RepairQuoteResponseDto {
   @IsUUID() br04_quote_revision_id!: string;
@@ -14,9 +15,17 @@ export class RepairQuoteResponseDto {
 // differs per type (a PO/Job Order needs a reference, email needs sender+timestamp).
 export class CustomerAuthorityDto {
   @IsIn(['CUSTOMER_PO', 'JOB_ORDER', 'EMAIL_AUTHORISATION']) authority_type!: string;
-  @IsOptional() @IsString() customer_order_ref?: string;
-  @IsOptional() @IsString() customer_email_sender?: string;
-  @IsOptional() @IsString() customer_email_received_at?: string;
+  /** PO / Job Order: the customer's reference is mandatory (DB CHECK on br05_customer_orders). */
+  @ValidateIf((o) => o.authority_type !== 'EMAIL_AUTHORISATION')
+  @IsNotBlank({ message: 'Customer order reference is required for a customer PO / job order.' }) @IsString()
+  customer_order_ref?: string;
+  /** Email authorisation: sender + received time are mandatory (DB CHECK on br05_customer_orders). */
+  @ValidateIf((o) => o.authority_type === 'EMAIL_AUTHORISATION')
+  @IsNotBlank({ message: 'Customer email sender is required for an email authorisation.' }) @IsString()
+  customer_email_sender?: string;
+  @ValidateIf((o) => o.authority_type === 'EMAIL_AUTHORISATION')
+  @IsNotBlank({ message: 'Customer email received at is required for an email authorisation.' }) @IsString()
+  customer_email_received_at?: string;
   @IsOptional() @IsNumber() @Min(0) pre_tax_total?: number;
   @IsOptional() @IsNumber() @Min(0) tax_total?: number;
   @IsOptional() @IsString() payment_terms_snapshot?: string;

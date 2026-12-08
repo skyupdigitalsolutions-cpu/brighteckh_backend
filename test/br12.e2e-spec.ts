@@ -510,7 +510,7 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       expect(await dbRejects(c, `SELECT br12_enter(); UPDATE br11_replacement_outwards SET customer_id='${other}' WHERE id='${o.id}'`))
         .toMatch(/immutable|must match/);
       fails(await api('post', `/replacement-outwards/${o.id}/dispatch`, P(), { packing_photo_uri: 's3://it/p.jpg', custody_handover_evidence_uri: ' ' }),
-        400, /custody handover evidence/);
+        400, /custody handover evidence/i);
       // no confirmed stock -> the ledger refuses (whole MAIN stock drained inside a rolled-back transaction)
       expect(await dbRejects(c, `
         SELECT fdn_post_movement('${f.companyId}','${s.item}','NOS',

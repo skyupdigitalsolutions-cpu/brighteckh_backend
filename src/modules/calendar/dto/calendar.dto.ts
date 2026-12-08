@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsNotBlank } from '../../../common/validation/is-not-blank';
 import {
   CalendarHolidaysRow, WorkingCalendarDayRulesRow, WorkingCalendarsRow,
 } from '../../../common/swagger/rows.generated';
@@ -10,7 +11,7 @@ export class AddHolidayDto {
   @ApiProperty({ example: '2026-12-25', description: 'Local calendar date (YYYY-MM-DD)' })
   @Matches(/^\d{4}-\d{2}-\d{2}$/) holiday_date!: string;
   @ApiProperty({ example: 'Christmas' })
-  @IsString() @MinLength(1) @MaxLength(150) description!: string;
+  @IsNotBlank() @IsString() @MinLength(1) @MaxLength(150) description!: string;
 }
 
 export class WorkingTimeQueryDto {

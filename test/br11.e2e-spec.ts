@@ -225,7 +225,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
 
     it('verification: PURCHASE only, needs verified customer evidence; assigns SO-<CODE>-000001', async () => {
       fails(await api('post', `/sales-orders/${s.so.id}/authorisations`, S(), {
-        source_kind: 'EMAIL_AUTHORISATION', received_at: pastIso(), evidence_uri: 's3://it/po.eml' }), 400, /check/i);
+        source_kind: 'EMAIL_AUTHORISATION', received_at: pastIso(), evidence_uri: 's3://it/po.eml' }), 400, /email sender is required/i);
       const ev = ok(await api('post', `/sales-orders/${s.so.id}/authorisations`, S(), {
         source_kind: 'CUSTOMER_PO', source_reference: `PO-${RUN}`, received_at: pastIso(), evidence_uri: `s3://it/po-${RUN}.pdf` }));
       fails(await api('post', `/sales-orders/${s.so.id}/verify`, S(), { authorisation_event_id: ev.id }), 403);
@@ -304,7 +304,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       const body = { quantity: 6, supplier_name: `IT Supplier ${RUN}`, supplier_unit_price: 800, supplier_offer_evidence_uri: 's3://it/offer.pdf',
         comparison_evidence_uri: 's3://it/cmp.xlsx', selected_rank: 1 };
       fails(await api('post', `/sales-order-lines/${s.sol}/sourcing-authorisations`, S(), body), 403);
-      fails(await api('post', `/sales-order-lines/${s.sol}/sourcing-authorisations`, P(), { ...body, selected_rank: 2 }), 400, /check/i);
+      fails(await api('post', `/sales-order-lines/${s.sol}/sourcing-authorisations`, P(), { ...body, selected_rank: 2 }), 400, /MD approver is required/);
       fails(await api('post', `/sales-order-lines/${s.sol}/sourcing-authorisations`, P(), { ...body, quantity: 7 }), 400, /exceeds the accepted/);
       s.sourcing = ok(await api('post', `/sales-order-lines/${s.sol}/sourcing-authorisations`, P(), body));
       fails(await api('get', `/sales-orders/${s.so.id}/sourcing-authorisations`, S()), 403); // supplier cost: never to Sales
