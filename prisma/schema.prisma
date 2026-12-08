@@ -34,15 +34,22 @@ model activity_audit_log {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
 model assemblies {
-  id                      String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  assembly_code           String                    @unique @db.VarChar(32)
-  assembly_name           String                    @db.VarChar(250)
-  status                  String                    @default("PENDING_APPROVAL") @db.VarChar(24)
-  repairable              Boolean                   @default(true)
-  saleable                Boolean                   @default(false)
-  created_at              DateTime                  @default(now()) @db.Timestamptz(6)
-  warranty_months         Int?
-  inward_equipment_groups inward_equipment_groups[]
+  id                                            String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assembly_code                                 String                    @unique @db.VarChar(32)
+  assembly_name                                 String                    @db.VarChar(250)
+  status                                        String                    @default("PENDING_APPROVAL") @db.VarChar(24)
+  repairable                                    Boolean                   @default(true)
+  saleable                                      Boolean                   @default(false)
+  created_at                                    DateTime                  @default(now()) @db.Timestamptz(6)
+  warranty_months                               Int?
+  duplicate_review_note                         String?
+  created_by_id                                 String?                   @db.Uuid
+  decided_by_id                                 String?                   @db.Uuid
+  decided_at                                    DateTime?                 @db.Timestamptz(6)
+  decision_note                                 String?
+  employees_assemblies_created_by_idToemployees employees?                @relation("assemblies_created_by_idToemployees", fields: [created_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees_assemblies_decided_by_idToemployees employees?                @relation("assemblies_decided_by_idToemployees", fields: [decided_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  inward_equipment_groups                       inward_equipment_groups[]
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -3600,6 +3607,8 @@ model company_policy_config {
   cross_company_custody_authority_role String?        @db.VarChar(40)
   canonical_supplier_master_live       Boolean?
   supplier_writeoff_authority_role     String?        @db.VarChar(40)
+  customer_approval_authority_role     String?        @db.VarChar(40)
+  supplier_approval_authority_role     String?        @db.VarChar(40)
   legal_entities                       legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   employees                            employees?     @relation(fields: [updated_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
@@ -3642,34 +3651,46 @@ model custody_movements {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model customers {
-  id                              String                            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id                      String                            @db.Uuid
-  customer_code                   String                            @db.VarChar(40)
-  customer_name                   String                            @db.VarChar(200)
-  primary_email                   String?                           @db.VarChar(254)
-  mobile                          String?                           @db.VarChar(30)
-  status                          String                            @default("PENDING_APPROVAL") @db.VarChar(24)
-  created_at                      DateTime                          @default(now()) @db.Timestamptz(6)
-  gstin                           String?                           @db.VarChar(15)
-  state_code                      String?                           @db.Char(2)
-  billing_address                 String?
-  credit_days                     Int                               @default(30)
-  br05_customer_orders            br05_customer_orders[]
-  br05_payment_followup_schedules br05_payment_followup_schedules[]
-  br08_credit_notes               br08_credit_notes[]
-  br08_customer_refunds           br08_customer_refunds[]
-  br08_dispatch_batches           br08_dispatch_batches[]
-  br08_invoices                   br08_invoices[]
-  br08_payment_receipts           br08_payment_receipts[]
-  br09_support_cases              br09_support_cases[]
-  br10_sales_customer_assignments br10_sales_customer_assignments[]
-  br11_outward_batches            br11_outward_batches[]
-  br11_replacement_outwards       br11_replacement_outwards[]
-  br11_sales_enquiries            br11_sales_enquiries[]
-  br12_return_cases               br12_return_cases[]
-  legal_entities                  legal_entities                    @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  gst_states                      gst_states?                       @relation(fields: [state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
-  inward_receipts                 inward_receipts[]
+  id                                           String                            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                   String                            @db.Uuid
+  customer_code                                String                            @db.VarChar(40)
+  customer_name                                String                            @db.VarChar(200)
+  primary_email                                String?                           @db.VarChar(254)
+  mobile                                       String?                           @db.VarChar(30)
+  status                                       String                            @default("PENDING_APPROVAL") @db.VarChar(24)
+  created_at                                   DateTime                          @default(now()) @db.Timestamptz(6)
+  gstin                                        String?                           @db.VarChar(15)
+  state_code                                   String?                           @db.Char(2)
+  billing_address                              String?
+  credit_days                                  Int                               @default(30)
+  trade_name                                   String?                           @db.VarChar(200)
+  contact_person                               String?                           @db.VarChar(150)
+  whatsapp                                     String?                           @db.VarChar(30)
+  pan                                          String?                           @db.VarChar(10)
+  duplicate_review_note                        String?
+  created_by_id                                String?                           @db.Uuid
+  decided_by_id                                String?                           @db.Uuid
+  decided_at                                   DateTime?                         @db.Timestamptz(6)
+  decision_note                                String?
+  updated_at                                   DateTime                          @default(now()) @db.Timestamptz(6)
+  br05_customer_orders                         br05_customer_orders[]
+  br05_payment_followup_schedules              br05_payment_followup_schedules[]
+  br08_credit_notes                            br08_credit_notes[]
+  br08_customer_refunds                        br08_customer_refunds[]
+  br08_dispatch_batches                        br08_dispatch_batches[]
+  br08_invoices                                br08_invoices[]
+  br08_payment_receipts                        br08_payment_receipts[]
+  br09_support_cases                           br09_support_cases[]
+  br10_sales_customer_assignments              br10_sales_customer_assignments[]
+  br11_outward_batches                         br11_outward_batches[]
+  br11_replacement_outwards                    br11_replacement_outwards[]
+  br11_sales_enquiries                         br11_sales_enquiries[]
+  br12_return_cases                            br12_return_cases[]
+  legal_entities                               legal_entities                    @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees_customers_created_by_idToemployees employees?                        @relation("customers_created_by_idToemployees", fields: [created_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees_customers_decided_by_idToemployees employees?                        @relation("customers_decided_by_idToemployees", fields: [decided_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  gst_states                                   gst_states?                       @relation(fields: [state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
+  inward_receipts                              inward_receipts[]
 
   @@unique([company_id, customer_code])
   @@unique([company_id, id])
@@ -3703,6 +3724,8 @@ model employees {
   is_active                                                                                                     Boolean                               @default(true)
   created_at                                                                                                    DateTime                              @default(now()) @db.Timestamptz(6)
   activity_audit_log                                                                                            activity_audit_log[]
+  assemblies_assemblies_created_by_idToemployees                                                                assemblies[]                          @relation("assemblies_created_by_idToemployees")
+  assemblies_assemblies_decided_by_idToemployees                                                                assemblies[]                          @relation("assemblies_decided_by_idToemployees")
   auth_events                                                                                                   auth_events[]
   auth_refresh_tokens                                                                                           auth_refresh_tokens[]
   br03_custody_acknowledgements                                                                                 br03_custody_acknowledgements[]
@@ -3898,6 +3921,8 @@ model employees {
   custody_movements_custody_movements_from_employee_idToemployees                                               custody_movements[]                   @relation("custody_movements_from_employee_idToemployees")
   custody_movements_custody_movements_recorded_by_idToemployees                                                 custody_movements[]                   @relation("custody_movements_recorded_by_idToemployees")
   custody_movements_custody_movements_to_employee_idToemployees                                                 custody_movements[]                   @relation("custody_movements_to_employee_idToemployees")
+  customers_customers_created_by_idToemployees                                                                  customers[]                           @relation("customers_created_by_idToemployees")
+  customers_customers_decided_by_idToemployees                                                                  customers[]                           @relation("customers_decided_by_idToemployees")
   employee_credentials                                                                                          employee_credentials?
   employee_credentials_employee_credentials_password_reset_by_idToemployees                                     employee_credentials[]                @relation("employee_credentials_password_reset_by_idToemployees")
   legal_entities                                                                                                legal_entities                        @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -3914,6 +3939,8 @@ model employees {
   fdn_item_master_fdn_item_master_released_by_idToemployees                                                     fdn_item_master[]                     @relation("fdn_item_master_released_by_idToemployees")
   fdn_item_master_fdn_item_master_tech_approved_by_idToemployees                                                fdn_item_master[]                     @relation("fdn_item_master_tech_approved_by_idToemployees")
   fdn_suppliers                                                                                                 fdn_suppliers[]
+  fdn_suppliers_fdn_suppliers_created_by_idToemployees                                                          fdn_suppliers[]                       @relation("fdn_suppliers_created_by_idToemployees")
+  fdn_suppliers_fdn_suppliers_decided_by_idToemployees                                                          fdn_suppliers[]                       @relation("fdn_suppliers_decided_by_idToemployees")
   file_uploads                                                                                                  file_uploads[]
   inward_discrepancies                                                                                          inward_discrepancies[]
   inward_documents                                                                                              inward_documents[]
@@ -4236,28 +4263,44 @@ model fdn_manufacturers {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model fdn_suppliers {
-  id                                 String                               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  supplier_code                      String                               @unique @db.VarChar(20)
-  legal_name                         String                               @db.VarChar(200)
-  display_name                       String?                              @db.VarChar(150)
-  supplier_role                      String                               @default("SUPPLIER") @db.VarChar(20)
-  gstin                              String?                              @db.VarChar(15)
-  pan                                String?                              @db.VarChar(10)
-  payment_terms                      String?                              @db.VarChar(60)
-  status                             String                               @default("DRAFT") @db.VarChar(12)
-  approved_by_id                     String?                              @db.Uuid
-  approved_at                        DateTime?                            @db.Timestamptz(6)
-  created_at                         DateTime                             @default(now()) @db.Timestamptz(6)
-  updated_at                         DateTime                             @default(now()) @db.Timestamptz(6)
-  br06_sales_sourcing_authorisations br06_sales_sourcing_authorisations[]
-  br06_supplier_purchase_orders      br06_supplier_purchase_orders[]
-  br06_supplier_returns              br06_supplier_returns[]
-  br08_supplier_ap_postings          br08_supplier_ap_postings[]
-  br08_supplier_invoice_refs         br08_supplier_invoice_refs[]
-  br13_ap_requests                   br13_ap_requests[]
-  br13_cases                         br13_cases[]
-  br13_formal_claims                 br13_formal_claims[]
-  employees                          employees?                           @relation(fields: [approved_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id                                               String                               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  supplier_code                                    String                               @unique @db.VarChar(20)
+  legal_name                                       String                               @db.VarChar(200)
+  display_name                                     String?                              @db.VarChar(150)
+  supplier_role                                    String                               @default("SUPPLIER") @db.VarChar(20)
+  gstin                                            String?                              @db.VarChar(15)
+  pan                                              String?                              @db.VarChar(10)
+  payment_terms                                    String?                              @db.VarChar(60)
+  status                                           String                               @default("DRAFT") @db.VarChar(12)
+  approved_by_id                                   String?                              @db.Uuid
+  approved_at                                      DateTime?                            @db.Timestamptz(6)
+  created_at                                       DateTime                             @default(now()) @db.Timestamptz(6)
+  updated_at                                       DateTime                             @default(now()) @db.Timestamptz(6)
+  contact_person                                   String?                              @db.VarChar(150)
+  mobile                                           String?                              @db.VarChar(30)
+  whatsapp                                         String?                              @db.VarChar(30)
+  email                                            String?                              @db.VarChar(254)
+  address                                          String?
+  state_code                                       String?                              @db.Char(2)
+  material_scope                                   String?                              @db.VarChar(300)
+  lead_time_days                                   Int?
+  duplicate_review_note                            String?
+  created_by_id                                    String?                              @db.Uuid
+  decided_by_id                                    String?                              @db.Uuid
+  decided_at                                       DateTime?                            @db.Timestamptz(6)
+  decision_note                                    String?
+  br06_sales_sourcing_authorisations               br06_sales_sourcing_authorisations[]
+  br06_supplier_purchase_orders                    br06_supplier_purchase_orders[]
+  br06_supplier_returns                            br06_supplier_returns[]
+  br08_supplier_ap_postings                        br08_supplier_ap_postings[]
+  br08_supplier_invoice_refs                       br08_supplier_invoice_refs[]
+  br13_ap_requests                                 br13_ap_requests[]
+  br13_cases                                       br13_cases[]
+  br13_formal_claims                               br13_formal_claims[]
+  employees                                        employees?                           @relation(fields: [approved_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees_fdn_suppliers_created_by_idToemployees employees?                           @relation("fdn_suppliers_created_by_idToemployees", fields: [created_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees_fdn_suppliers_decided_by_idToemployees employees?                           @relation("fdn_suppliers_decided_by_idToemployees", fields: [decided_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  gst_states                                       gst_states?                          @relation(fields: [state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -4286,6 +4329,7 @@ model gst_states {
   br08_invoices_br08_invoices_place_of_supply_state_codeTogst_states br08_invoices[]  @relation("br08_invoices_place_of_supply_state_codeTogst_states")
   br08_invoices_br08_invoices_supplier_state_codeTogst_states        br08_invoices[]  @relation("br08_invoices_supplier_state_codeTogst_states")
   customers                                                          customers[]
+  fdn_suppliers                                                      fdn_suppliers[]
   legal_entities                                                     legal_entities[]
 }
 

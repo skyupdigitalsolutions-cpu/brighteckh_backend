@@ -7,7 +7,8 @@ interface Actor { id: string; role: string; companyId: string }
 /** Fields a server rule reads (BR-04 discount gate; BR-12 returns, migration 029; BR-13 supplier returns, migration 032). */
 const ENFORCED = ['max_discount_percent', 'customer_return_authority_role', 'customer_return_window_days',
   'return_freight_payer', 'cross_company_custody_authority_role', 'supplier_return_authority_role',
-  'supplier_refund_authority_role', 'canonical_supplier_master_live', 'supplier_writeoff_authority_role'] as const;
+  'supplier_refund_authority_role', 'canonical_supplier_master_live', 'supplier_writeoff_authority_role',
+  'customer_approval_authority_role', 'supplier_approval_authority_role'] as const;
 
 /**
  * Company policy config (migration 026): client-confirmed values with no other home.

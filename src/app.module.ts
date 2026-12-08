@@ -5,6 +5,7 @@ import { ConfigModule } from '@nestjs/config';
 import { DatabaseModule } from './common/database/database.module';
 import { HealthController } from './health/health.controller';
 import { MastersModule } from './modules/masters/masters.module';
+import { MasterDataModule } from './modules/master-data/master-data.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { Br02Module } from './modules/br02/br02.module';
 import { Br03Module } from './modules/br03/br03.module';
@@ -32,6 +33,7 @@ import { AdminSettingsModule } from './modules/admin-settings/admin-settings.mod
     DatabaseModule,
     AuthModule, // registers the global JwtAuthGuard (APP_GUARD)
     MastersModule,
+    MasterDataModule,
     InventoryModule,
     Br02Module,
     Br03Module,

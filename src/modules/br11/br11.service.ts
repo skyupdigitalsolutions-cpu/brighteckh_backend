@@ -102,6 +102,11 @@ export class Br11Service {
   async createEnquiry(dto: CreateEnquiryDto, actor: Actor) {
     const id = await this.write(async (c) => {
       await this.owned(c, 'customers', dto.customer_id, actor);
+      // Same rule as a JIN (001 job guard, CLAUDE.md §6): a Pending Approval or Approved customer; never a rejected / inactive one.
+      const st = (await c.query(`SELECT status FROM customers WHERE id=$1`, [dto.customer_id])).rows[0]?.status;
+      if (!['PENDING_APPROVAL', 'APPROVED'].includes(st)) {
+        throw new BadRequestException(`This customer is ${String(st).replace('_', ' ').toLowerCase()}, so it can't be used on an enquiry. Pick another customer.`);
+      }
       const e = (await c.query(
         `INSERT INTO br11_sales_enquiries(company_id,enquiry_number,customer_id,enquiry_channel,enquiry_details,
            source_evidence_uri,sales_owner_id)

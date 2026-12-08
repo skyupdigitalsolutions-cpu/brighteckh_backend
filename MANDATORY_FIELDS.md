@@ -34,7 +34,7 @@ Legend: **Always** = always required. **When …** = required only in that case.
 | Material request | Priority | "Why by then?" when a needed-by date is set | |
 | Material request line | Part, Quantity > 0 | "Why this make / part?" when a preferred make or part number is given | Technical note |
 | Material change request | Why?, the change; review: Decision | | Review comment |
-| Masters item / assembly / BOM line (API only, no UI form) | Code, class, standard name, UOM, use case / core function, stock flag, duplicate review note, BOM qty > 0 | | |
+| Masters item / assembly (Stock › Items / Assemblies › New, PURCHASE) / BOM line (API) | Class (CC / SS / TT), standard name, record type, UOM, use case, stock flag (item); type, core function, BOM status, repairable, saleable (assembly); duplicate review note; BOM qty > 0 | "This is a different item" when a live record has the same name | Code (issued by the server since 036), short description, HSN code (4-8 digits when given) |
 | Stock check | Material request | | |
 | RFQ | ≥ 1 line; per line: shortage source, technical specification | Preference reason when a preferred make is given | Needed-by, notes |
 | Supplier invite | Supplier name | | Contact |
@@ -127,6 +127,11 @@ Legend: **Always** = always required. **When …** = required only in that case.
 | Report grant | Employee, Report, Action, Data-owner company (defaults to yours) | | Note (see decisions) |
 | Grant approval | Approval kind (fixed buttons) | | |
 | BR-09 support case writes (API) | Contact, fault, summaries, findings, decision / goodwill / review / hold / closure / decline reasons, evidence file | | |
+| New customer (Sales: Customers › New, or + New customer inside New enquiry) | Customer name, Duplicate review note | "This is a different customer" when one has the same name · a same-GSTIN customer blocks the save | Trade name, contact person, mobile, WhatsApp, email, billing address, GSTIN (none = cash bill), state, PAN, credit days (default 30) — formats checked when given (see decisions) |
+| New supplier (Purchase: Stock › Suppliers › New) | Legal name, Duplicate review note | "This is a different supplier" on a same-name match · same GSTIN blocks | Display name, contact, mobile, WhatsApp, email, address, GSTIN, state, PAN, material scope, lead time |
+| New equipment model (Purchase: Stock › Equipment models › New) | Name, repairable, saleable, Duplicate review note | Confirmation on a same-name match | |
+| Approve / reject a customer, supplier or equipment model | — | Reason when rejecting / returning | Note when approving |
+| HSN code edit (Finance: Masters › HSN codes; Purchase: Stock › HSN codes) | — | 4 to 8 digits when entered | Clearing it is allowed |
 
 ---
 
@@ -165,6 +170,9 @@ Legend: **Always** = always required. **When …** = required only in that case.
 | 17 | Customer refund | Payment mode | Fixed list instead of free text? |
 | 18 | Role binding / report grant | Justification note (and expiry) | Required? (already open in CLAUDE.md §4g) |
 | 19 | Company profile | GSTIN / state / address | May a company with no GST registration save its profile? (UI requires them; API only blocks invoicing) |
+| 20 | New customer | Mobile / WhatsApp / email, billing address, state | Required at creation? (only name + duplicate note are; an invoice later needs the address on the print, a tax invoice needs GSTIN + state) |
+| 21 | New supplier | GSTIN, contact, address, material scope | Required at creation (BR-01C lists them; nothing downstream needs them today)? |
+| 22 | New item | HSN code | Required before approval (product invoices refuse an item without one)? |
 
 ## Where it lives
 - Backend: `src/common/validation/` (`IsNotBlank`, the 400 message factory, the DB-error translator) + each module's DTO.

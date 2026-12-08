@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Param, Post, Query, ParseUUIDPipe, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, ParseUUIDPipe, UseGuards } from '@nestjs/common';
 import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { MastersService } from './masters.service';
-import { CreateItemDto, CreateAssemblyDto, AddBomLineDto } from './dto/masters.dto';
+import {
+  CreateItemDto, CreateAssemblyDto, AddBomLineDto, ItemDuplicateCheckDto, ItemHsnListQueryDto, UpdateItemDto,
+} from './dto/masters.dto';
 import {
   FdnAssemblyBomRow, FdnAssemblyMasterRow, FdnItemMasterRow,
 } from '../../common/swagger/rows.generated';
@@ -27,9 +29,42 @@ const STATUS_QUERY = {
 export class MastersController {
   constructor(private readonly svc: MastersService) {}
 
+  @ApiOperation({ summary: 'Create an Item Master record (PURCHASE): DRAFT until approved',
+    description: 'item_code omitted = the system issues the next code of the CC/SS/TT class (must be an active code-dictionary row). '
+      + 'Same name as a live item = 409 DUPLICATE_SUSPECTED unless confirm_not_duplicate (BR-01B IM-030). hsn_tax optional, 4-8 digits.' })
   @ApiCreatedResponse({ type: FdnItemMasterRow })
+  @Roles(Role.PURCHASE)
   @Post('items') createItem(@Body() dto: CreateItemDto, @CurrentActor() actor: AuthUser) {
-    return this.svc.createItem(dto, actor.id);
+    return this.svc.createItem(dto, actor.id, actor.companyId);
+  }
+
+  @ApiOperation({ summary: 'Possible duplicates of an item / assembly name (exact, alias, similar)' })
+  @Roles(Role.PURCHASE, Role.MANAGEMENT, Role.FINANCE)
+  @HttpCode(200)
+  @Post('duplicate-check') duplicateCheck(@Body() dto: ItemDuplicateCheckDto) {
+    return this.svc.duplicates((dto.kind ?? 'ITEM') as 'ITEM' | 'ASSEMBLY', dto.name).then((matches) => ({ matches }));
+  }
+
+  @ApiOperation({ summary: 'Active BR-01A code-dictionary classes (CC / SS / TT) for ITEM or ASSEMBLY' })
+  @ApiQuery({ name: 'kind', enum: ['ITEM', 'ASSEMBLY'] })
+  @Roles(Role.PURCHASE, Role.MANAGEMENT, Role.FINANCE)
+  @Get('code-dictionary') codeDictionary(@Query('kind') kind?: string) {
+    return this.svc.codeDictionary(kind === 'ASSEMBLY' ? 'ASSEMBLY' : 'ITEM');
+  }
+
+  @ApiOperation({ summary: 'Items with their HSN codes (Purchase / Finance HSN screen)',
+    description: '`search`, `status`, `missing_hsn=true`, paging. `live_items_missing_hsn` = APPROVED / ACTIVE items without a valid HSN '
+      + '(product invoicing refuses those lines).' })
+  @Roles(Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT)
+  @Get('items-hsn') hsnList(@Query() q: ItemHsnListQueryDto) { return this.svc.hsnList(q); }
+
+  @ApiOperation({ summary: 'Edit an item HSN code and operational fields',
+    description: 'PURCHASE: hsn_tax, short_description, reorder_min_qty, lead_time_days, storage_instructions, inspection_criteria. '
+      + 'FINANCE: hsn_tax only (BR-01B IM-026 owner Finance / Purchase). Code, class, name and UOM never change here. Audited.' })
+  @ApiOkResponse({ type: FdnItemMasterRow })
+  @Roles(Role.PURCHASE, Role.FINANCE)
+  @Patch('items/:id') updateItem(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateItemDto, @CurrentActor() actor: AuthUser) {
+    return this.svc.updateItem(id, dto, { id: actor.id, role: actor.role, companyId: actor.companyId });
   }
   @ApiCreatedResponse({ type: FdnItemMasterRow })
   @Roles(Role.PURCHASE)
@@ -51,9 +86,11 @@ export class MastersController {
   @ApiOkResponse({ type: FdnItemMasterRow })
   @Get('items/:id') getItem(@Param('id', ParseUUIDPipe) id: string) { return this.svc.getItem(id); }
 
+  @ApiOperation({ summary: 'Create an Assembly Master record (PURCHASE): DRAFT until approved; assembly_code omitted = system-issued' })
   @ApiCreatedResponse({ type: FdnAssemblyMasterRow })
+  @Roles(Role.PURCHASE)
   @Post('assemblies') createAssembly(@Body() dto: CreateAssemblyDto, @CurrentActor() actor: AuthUser) {
-    return this.svc.createAssembly(dto, actor.id);
+    return this.svc.createAssembly(dto, actor.id, actor.companyId);
   }
   @ApiCreatedResponse({ type: FdnAssemblyMasterRow })
   @Roles(Role.PURCHASE)

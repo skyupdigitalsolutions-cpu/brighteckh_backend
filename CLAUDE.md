@@ -1053,6 +1053,43 @@ admin-driven. Self-service email reset is OPEN_CLIENT_DECISIONS B-83. Tests: `te
 3. Deactivating an employee still takes effect at the next refresh (the guard checks the session version, not `is_active`).
 4. An admin cannot unlock / deactivate logins from the Users screen (no rule given); `login_active` is shown read-only.
 
+## 4o. Master-data onboarding (customers, suppliers, equipment models, items + HSN) — migration 036, src/modules/master-data (8 Dec 2026)
+
+Why: a new client / supplier / part could only be added by seed or raw API, so nobody could onboard one in the UI (and no item
+had an HSN code, which blocks product invoicing). Sources: BR-01B workbook (IM / AM fields, duplicate review IM-030 / AM-024)
++ BR-01C (customer / supplier fields, D02 / D03 approvers pending). Tests: `test/master-data.e2e-spec.ts` (18); UI
+`e2e/mandatory.spec.ts` (5 new cases) + `e2e/flows/12-master-data.spec.ts`.
+- **036:** customer columns trade_name / contact_person / whatsapp / pan / duplicate_review_note / created_by / decided_* /
+  decision_note; the same on `fdn_suppliers` (+ contact, mobile, email, address, state, material scope, lead time) and on
+  `assemblies` (equipment models). `company_policy_config.customer_approval_authority_role` + `supplier_approval_authority_role`
+  (**UNSEEDED = approval BLOCKED, CLIENT-UNCONFIRMED**, SYSTEM_ADMIN sets them in Settings › Authorisers). Codes:
+  `mdm_next_customer_code` (`CUST-<CODE>-000001`, company counter kind CUST), `mdm_next_global_code` (`SUP-00001`, `EQM-000001`),
+  `fdn_next_master_code` (12-digit CC SS TT + sequence; the class must be an active `fdn_code_dictionary` row).
+- **Customers** (`/customers`): SALES creates / edits (PENDING_APPROVAL or REJECTED only; editing a REJECTED one resubmits);
+  the configured approver approves / rejects (reason). JIN keeps accepting PENDING + APPROVED; BR-11 enquiry now refuses a
+  REJECTED / INACTIVE customer (pending allowed, 11A-03 gates quote issue); invoices need APPROVED (D6, unchanged).
+- **Suppliers** (`/suppliers`, global table): PURCHASE creates / edits (PENDING, or DRAFT = returned); configured approver
+  approves (ACTIVE, approved_by / at) or returns (DRAFT).
+- **Equipment models** (`/equipment-models`, the `assemblies` table a JIN picks): PURCHASE creates + approves / rejects (a model
+  used on an inward group cannot be rejected).
+- **Items / assemblies** (Masters API): `item_code` / `assembly_code` optional (server-issued); `POST /masters/items|assemblies`
+  are now `@Roles(PURCHASE)`; `hsn_tax` on create; `PATCH /masters/items/:id` (PURCHASE all operational fields, FINANCE
+  `hsn_tax` only); `GET /masters/items-hsn` (+ `live_items_missing_hsn`), `GET /masters/code-dictionary`, `POST /masters/duplicate-check`.
+- **Duplicate review** (all four): `duplicate_review_note` mandatory; same GSTIN = 409 `DUPLICATE` (blocking); same normalised name
+  = 409 `DUPLICATE_SUSPECTED` unless `confirm_not_duplicate: true`; similar name / same phone / email / alias = advisory
+  (`POST …/duplicate-check` returns them while the user types). Audit `MDM_*` / `FDN_ITEM_*` rows on every write.
+- `GET /master-data/config` (any role): approver roles + `can_create_*` / `can_approve_*` / `can_edit_hsn` for the caller.
+- UI: Sales `/s/customers` + "+ New customer" inside New enquiry; Purchase Stock › Equipment models / HSN codes / Suppliers /
+  Customers + New item / New assembly / Approve; Finance `/f/masters` (HSN codes, customers, suppliers); Management
+  `/mg/masters/customers|suppliers`; Admin `/a/masters`.
+
+**OPEN DECISIONS (master data, flagged; OPEN_CLIENT_DECISIONS.md B-86..B-97):** customer / supplier approver unset; no
+maker-checker; item / assembly / equipment approver = PURCHASE (BR-01B proposes technical + steward); code formats + item code
+issued at draft save; same GSTIN hard-blocked (branches); approved customers / suppliers cannot be edited; Purchase cannot create
+customers (walk-in repair); BR-01C party type / vertical / credit limit / multi-contact / supplier quality not modelled; HSN editable
+by Finance + Purchase at any status; enquiry API accepts a pending customer (UI picker approved-only); BR-01A dictionary not loaded
+(4 item classes, 1 assembly class).
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

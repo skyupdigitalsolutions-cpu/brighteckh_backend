@@ -15,7 +15,7 @@ Contents:
 
 1. Configuration check: live staging versus your confirmed answers
 2. Section A: already confirmed and loaded
-3. Section B: still open, by module (**85 decisions**)
+3. Section B: still open, by module (**97 decisions**)
 4. Information we need from you (data, not decisions)
 
 ---
@@ -85,7 +85,7 @@ These are your answers. They are in force, and a System Admin can change each on
 
 ---
 
-## 3. Section B: still open (85 decisions)
+## 3. Section B: still open (97 decisions)
 
 ### Repair quotes and pricing
 
@@ -214,6 +214,23 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-81 | Supplier write-off / partial settlement approver and limits | AUTH-02 | Supplier returns → partial settlement | **BLOCKED**: partial settlements are refused; there are no value limits on supplier returns | Who approves write-offs / partial settlements, and up to what value? |
 | B-82 | Supplier return details | — | Supplier returns | **DEFAULT**: Purchase records acknowledgements and disputes; an engineer opinion is needed only for warranty-defect lines; an alternate product must be the same item; a rejected claim just closes; the supplier's paid amount cannot be amended | Confirm each, or say who else should act and what happens after a rejected claim |
 
+### Master data: customers, suppliers, items (added 8 December 2026)
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-86 | Who approves a new customer | BR-01 D02 | Customers (Sales adds; Settings › Authorisers › New customer approval) | **BLOCKED**: no approver is set, so new customers stay Pending approval. A pending customer can be used on a repair inward; product quotes, sales orders and invoices need it approved | Which role approves new customers (e.g. Management or Finance)? |
+| B-87 | Who approves a new supplier | BR-01 D03 | Suppliers (Purchase adds; Settings › Authorisers › New supplier approval) | **BLOCKED**: no approver is set, so new suppliers stay Pending | Which role approves new suppliers? |
+| B-88 | Same person creates and approves | — | Customers, suppliers, items | **NOT ENFORCED**: if the creator's role is also the approver role, they can approve their own record (items: Purchase creates and approves) | Must a different person approve (maker-checker)? |
+| B-89 | Who approves items, assemblies and equipment models | BR-01B | Stock › Items / Assemblies / Equipment models | **DEFAULT**: Purchase approves (one step). BR-01B proposes a technical review plus a data-steward approval | Confirm Purchase, or name the two approvers |
+| B-90 | Code formats | — | All masters | **DEFAULT**: customers `CUST-BLR-000001` (per company), suppliers `SUP-00001`, equipment models `EQM-000001`, items / assemblies the 12-digit class code issued when the draft is saved | Confirm the formats, and whether an item code is issued at save or only at approval |
+| B-91 | Two customers with the same GSTIN | — | New customer / supplier | **DEFAULT**: refused (use the existing record). Branches that share one GSTIN cannot be separate customers | Allow branches with one GSTIN? |
+| B-92 | Changing an approved customer or supplier | — | Customers, suppliers | **NOT BUILT**: only pending or rejected records can be edited; a new address / phone / GSTIN on an approved customer has no screen | Who may change an approved record, and does the change need re-approval? |
+| B-93 | Who adds customers | — | Customers; Inward | **DEFAULT**: Sales only (+ New customer in New enquiry). Purchase cannot add a walk-in repair customer at inward; it asks Sales | Should Purchase also add customers (at inward)? |
+| B-94 | Customer and supplier fields not built | BR-01C | Customers, suppliers | **NOT BUILT**: party type, business vertical, credit limit, several contacts / addresses per customer, supplier quality status and approved categories | Which of these do you need, and are any mandatory? |
+| B-95 | Who maintains HSN codes | — | Masters › HSN codes (Finance), Stock › HSN codes (Purchase) | **DEFAULT**: Finance and Purchase can enter or correct the HSN code of any item, at any status | Confirm, or keep it to Finance only |
+| B-96 | Pending customer on a product enquiry | 11A-03 | New enquiry | **DEFAULT**: the screen offers approved customers only; the server also accepts a pending customer on an enquiry (as on a repair inward). Quote issue, orders and invoices refuse a pending customer | Confirm, or refuse pending customers on enquiries too |
+| B-97 | Code dictionary (item / assembly classes) | BR-01A | New item / New assembly | **BLOCKED for new classes**: only 4 item classes and 1 assembly class are loaded, so new parts can only use those | Send the approved BR-01A code dictionary to load |
+
 ### Sign-in and passwords
 
 | # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
@@ -231,11 +248,11 @@ These are not policy choices. The system is waiting for the values.
 1. **BLR company details for invoices**: the real GSTIN, registered address and bank details (account name, bank, account number, IFSC, branch). Staging currently holds test placeholders.
 2. **CHN company details**: registered address and bank details. CHN invoicing is blocked until they are entered.
 3. **A System Admin user for CHN**: needed to load CHN's confirmed product-sales settings (invoice at dispatch, no payment before closure, no blanket advance).
-4. **HSN codes for every item sold**: 0 of 486 items have one, so product invoices are refused.
+4. **HSN codes for every item sold**: none of the items has one, so product invoices are refused. Finance can now enter them on Masters › HSN codes (Purchase on Stock › HSN codes).
 5. **Warranty period per equipment model**: none set, so all 350 models use the 3-month default.
 6. **Holiday list** for each company: none loaded.
 7. **RMA turnaround target** (working days): configurable, no value yet.
 
 ---
 
-**Totals: 85 open decisions (section 3) and 7 items of information to supply (section 4).**
+**Totals: 97 open decisions (section 3) and 7 items of information to supply (section 4).**

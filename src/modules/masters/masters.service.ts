@@ -1,6 +1,19 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException,
+} from '@nestjs/common';
+import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
-import { CreateItemDto, CreateAssemblyDto, AddBomLineDto } from './dto/masters.dto';
+/** A pool or a transaction client: anything with query(). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Queryable = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }> };
+import {
+  CreateItemDto, CreateAssemblyDto, AddBomLineDto, ITEM_EDITABLE, ItemHsnListQueryDto, UpdateItemDto,
+} from './dto/masters.dto';
+import { likeTerm, paging } from '../purchase-desk/purchase-desk.service';
+
+interface Actor { id: string; role: string; companyId: string }
+const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+type Match = { id: string; code: string; name: string; status: string; reasons: string[]; blocking: boolean };
 
 /**
  * Item + Assembly Master (BR-01B field spec). Purchase/Data-Steward owned.
@@ -11,26 +24,128 @@ import { CreateItemDto, CreateAssemblyDto, AddBomLineDto } from './dto/masters.d
 export class MastersService {
   constructor(private readonly pg: PgService) {}
 
-  async createItem(dto: CreateItemDto, actorId: string) {
+  /**
+   * Duplicate / equivalence review (BR-01B IM-030 / AM-024): exact name (letters + digits, any case), alias (IM-029) and
+   * similar-name matches. Retired rows (INACTIVE / SUPERSEDED) are shown but never count as SAME_NAME.
+   */
+  async duplicates(kind: 'ITEM' | 'ASSEMBLY', name: string, c: Queryable = this.pg): Promise<Match[]> {
+    const k = key(name);
+    const like = name.trim().length >= 3 ? likeTerm(name) : null;
+    const t = kind === 'ITEM'
+      ? { table: 'fdn_item_master', code: 'item_code', extra: `OR id IN (SELECT item_id FROM fdn_item_aliases WHERE lower(alias) = lower($3))` }
+      : { table: 'fdn_assembly_master', code: 'assembly_code', extra: '' };
+    const r = await c.query(
+      `SELECT id, ${t.code} AS code, standard_name AS name, status,
+              regexp_replace(lower(standard_name), '[^a-z0-9]', '', 'g') AS k
+         FROM ${t.table}
+        WHERE regexp_replace(lower(standard_name), '[^a-z0-9]', '', 'g') = $1
+           OR ($2::text IS NOT NULL AND (standard_name ILIKE $2 ${kind === 'ITEM' ? 'OR short_description ILIKE $2' : ''}))
+           ${t.extra}
+        ORDER BY standard_name LIMIT 20`, kind === 'ITEM' ? [k, like, name.trim()] : [k, like]);
+    return r.rows.map((x) => {
+      const live = !['INACTIVE', 'SUPERSEDED'].includes(x.status);
+      const reasons = [x.k === k ? (live ? 'SAME_NAME' : 'SAME_NAME_RETIRED') : 'SIMILAR_NAME'];
+      return { id: x.id, code: x.code, name: x.name, status: x.status, reasons, blocking: false };
+    });
+  }
+
+  private refuseDuplicate(kind: string, matches: Match[], confirmed?: boolean) {
+    const same = matches.filter((m) => m.reasons.includes('SAME_NAME'));
+    if (!same.length || confirmed) return;
+    throw new ConflictException({
+      statusCode: 409, error: 'DUPLICATE_SUSPECTED', duplicates: matches,
+      message: `An ${kind} with the same name already exists (${same.map((m) => m.code).join(', ')}). Reuse it, or confirm this is a `
+        + `technically different ${kind} (say why in the duplicate review note) and save again.`,
+    });
+  }
+
+  private async run<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
     try {
-      const r = await this.pg.query(
+      return await this.pg.tx(fn);
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      if ((e as { code?: string }).code === '23505') throw new ConflictException('That code is already used. Leave the code empty and the system issues the next one.');
+      throw new BadRequestException((e as Error).message);
+    }
+  }
+
+  async createItem(dto: CreateItemDto, actorId: string, companyId?: string) {
+    return this.run(async (c) => {
+      await c.query(`SELECT pg_advisory_xact_lock(hashtext('fdn_item_create'))`);
+      this.refuseDuplicate('item', await this.duplicates('ITEM', dto.standard_name, c), dto.confirm_not_duplicate);
+      const code = dto.item_code
+        ?? (await c.query(`SELECT fdn_next_master_code('ITEM',$1,$2,$3) AS v`, [dto.cc, dto.ss, dto.tt])).rows[0].v;
+      const r = await c.query(
         `INSERT INTO fdn_item_master
           (item_code,record_type,standard_name,short_description,cc,ss,tt,detailed_spec,
            base_uom,use_case,package_footprint,electrical_ratings,material_grade,stock_flag,
-           batch_tracking,serial_tracking,duplicate_review_note,created_by_id,status)
+           batch_tracking,serial_tracking,duplicate_review_note,created_by_id,status,hsn_tax)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
-                 COALESCE($15,false),COALESCE($16,false),$17,$18,'DRAFT')
+                 COALESCE($15,false),COALESCE($16,false),$17,$18,'DRAFT',$19)
          RETURNING *`,
-        [dto.item_code, dto.record_type, dto.standard_name, dto.short_description ?? null,
+        [code, dto.record_type, dto.standard_name, dto.short_description ?? null,
          dto.cc, dto.ss, dto.tt, dto.detailed_spec ?? {}, dto.base_uom, dto.use_case,
          dto.package_footprint ?? null, dto.electrical_ratings ?? null, dto.material_grade ?? null,
          dto.stock_flag, dto.batch_tracking ?? null, dto.serial_tracking ?? null,
-         dto.duplicate_review_note, actorId],
+         dto.duplicate_review_note, actorId, dto.hsn_tax ?? null],
       );
+      if (companyId) await this.audit(c, companyId, actorId, 'fdn_item_master', r.rows[0].id, 'FDN_ITEM_CREATED', null, r.rows[0]);
       return r.rows[0];
-    } catch (e) {
-      throw new BadRequestException((e as Error).message);
+    });
+  }
+
+  private audit(c: PoolClient, companyId: string, actorId: string, table: string, id: string, action: string, before: unknown, after: unknown) {
+    return c.query(
+      `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`, [companyId, actorId, table, id, action, before ?? null, after ?? null]);
+  }
+
+  /** IM-026 HSN + operational fields (IM-004/019/023/024/025). PURCHASE: all of them; FINANCE: HSN only. Audit FDN_ITEM_UPDATED. */
+  async updateItem(id: string, dto: UpdateItemDto, actor: Actor) {
+    const d = dto as Record<string, unknown>;
+    const fields = ITEM_EDITABLE.filter((f) => d[f] !== undefined);
+    if (!fields.length) throw new BadRequestException('Nothing to change: send at least one field.');
+    if (actor.role === 'FINANCE' && fields.some((f) => f !== 'hsn_tax')) {
+      throw new ForbiddenException('Finance can change the HSN code only; ask Purchase for the other item fields.');
     }
+    return this.run(async (c) => {
+      const before = (await c.query(`SELECT * FROM fdn_item_master WHERE id=$1 FOR UPDATE`, [id])).rows[0];
+      if (!before) throw new NotFoundException('Item not found.');
+      const sets = fields.map((f, i) => `${f}=$${i + 2}`).join(', ');
+      const vals = fields.map((f) => (typeof d[f] === 'string' ? (d[f] as string).trim() || null : d[f]));
+      const after = (await c.query(`UPDATE fdn_item_master SET ${sets} WHERE id=$1 RETURNING *`, [id, ...vals])).rows[0];
+      const changed = Object.fromEntries(fields.map((f) => [f, { from: before[f], to: after[f] }]));
+      await this.audit(c, actor.companyId, actor.id, 'fdn_item_master', id, 'FDN_ITEM_UPDATED', { item_code: before.item_code },
+        { item_code: after.item_code, changed });
+      return after;
+    });
+  }
+
+  /** Items for the HSN screen (Purchase / Finance / Management): code, name, status, UOM, HSN + whether it is invoice-ready. */
+  async hsnList(q: ItemHsnListQueryDto) {
+    const { page, pageSize, offset } = paging(q);
+    const like = likeTerm(q.search);
+    const where = `($1::text IS NULL OR i.item_code ILIKE $1 OR i.standard_name ILIKE $1 OR i.short_description ILIKE $1 OR i.hsn_tax ILIKE $1)
+      AND ($2::text IS NULL OR i.status = $2)
+      AND (NOT $3 OR i.hsn_tax IS NULL OR i.hsn_tax !~ '^[0-9]{4,8}$')`;
+    const p = [like, q.status ?? null, !!q.missing_hsn];
+    const [rows, total, missing] = await Promise.all([
+      this.pg.query(
+        `SELECT i.id, i.item_code, i.standard_name, i.short_description, i.record_type, i.base_uom, i.status, i.hsn_tax,
+                (i.hsn_tax ~ '^[0-9]{4,8}$') IS TRUE AS hsn_valid, i.updated_at
+           FROM fdn_item_master i WHERE ${where}
+          ORDER BY (i.status IN ('APPROVED','ACTIVE')) DESC, i.item_code LIMIT $4 OFFSET $5`, [...p, pageSize, offset]),
+      this.pg.query(`SELECT count(*)::int AS n FROM fdn_item_master i WHERE ${where}`, p),
+      this.pg.query(`SELECT count(*)::int AS n FROM fdn_item_master i
+                      WHERE i.status IN ('APPROVED','ACTIVE') AND (i.hsn_tax IS NULL OR i.hsn_tax !~ '^[0-9]{4,8}$')`),
+    ]);
+    return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize, live_items_missing_hsn: missing.rows[0].n };
+  }
+
+  /** Active BR-01A classes for the create pickers. */
+  codeDictionary(kind: string) {
+    return this.pg.query(
+      `SELECT kind, cc, ss, tt, label FROM fdn_code_dictionary WHERE kind=$1 AND is_active ORDER BY cc, ss, tt`, [kind]).then((r) => r.rows);
   }
 
   /** Approve = technical approval + steward release + ACTIVE (split later if needed). */
@@ -76,22 +191,25 @@ export class MastersService {
     });
   }
 
-  async createAssembly(dto: CreateAssemblyDto, actorId: string) {
-    try {
-      const r = await this.pg.query(
+  async createAssembly(dto: CreateAssemblyDto, actorId: string, companyId?: string) {
+    return this.run(async (c) => {
+      await c.query(`SELECT pg_advisory_xact_lock(hashtext('fdn_assembly_create'))`);
+      this.refuseDuplicate('assembly', await this.duplicates('ASSEMBLY', dto.standard_name, c), dto.confirm_not_duplicate);
+      const code = dto.assembly_code
+        ?? (await c.query(`SELECT fdn_next_master_code('ASSEMBLY',$1,$2,$3) AS v`, [dto.cc, dto.ss, dto.tt])).rows[0].v;
+      const r = await c.query(
         `INSERT INTO fdn_assembly_master
           (assembly_code,standard_name,cc,ss,tt,assembly_type,core_function,specifications,
            bom_status,repairable,saleable,duplicate_review_note,created_by_id,status)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'DRAFT')
          RETURNING *`,
-        [dto.assembly_code, dto.standard_name, dto.cc, dto.ss, dto.tt, dto.assembly_type,
+        [code, dto.standard_name, dto.cc, dto.ss, dto.tt, dto.assembly_type,
          dto.core_function, dto.specifications ?? {}, dto.bom_status, dto.repairable, dto.saleable,
          dto.duplicate_review_note, actorId],
       );
+      if (companyId) await this.audit(c, companyId, actorId, 'fdn_assembly_master', r.rows[0].id, 'FDN_ASSEMBLY_CREATED', null, r.rows[0]);
       return r.rows[0];
-    } catch (e) {
-      throw new BadRequestException((e as Error).message);
-    }
+    });
   }
 
   async approveAssembly(id: string, actorId: string) {

@@ -1,12 +1,20 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
 import {
-  IsString, IsOptional, IsIn, Length, Matches, IsBoolean, IsNumber, IsUUID, IsObject, IsPositive,
+  IsString, IsOptional, IsIn, Length, Matches, IsBoolean, IsNumber, IsUUID, IsObject, IsPositive, IsInt, Min, Max, MaxLength, ValidateIf,
 } from 'class-validator';
+import { PageQueryDto } from '../../purchase-desk/dto/purchase-desk.dto';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 const CLASS2 = /^[0-9]{2}$/;
 
+/** HSN (goods) / SAC: 4-8 digits, the same rule product invoicing checks (br08_build_sales_invoice). */
+export const HSN_RE = /^[0-9]{4,8}$/;
+const optText = () => Transform(({ value }) => (typeof value === 'string' ? (value.trim() || undefined) : value));
+
 export class CreateItemDto {
-  @Matches(/^[0-9]{12}$/, { message: 'item_code must be 12 digits' }) item_code!: string;
+  /** Omitted = the system issues the next code of the class (BR-01B IM-001: "never entered manually"). */
+  @IsOptional() @Matches(/^[0-9]{12}$/, { message: 'item_code must be 12 digits' }) item_code?: string;
   @IsIn(['ITEM', 'COMPONENT', 'CONSUMABLE']) record_type!: string;
   @IsNotBlank() @IsString() @Length(1, 300) standard_name!: string;
   @IsOptional() @IsString() short_description?: string;
@@ -23,10 +31,14 @@ export class CreateItemDto {
   @IsOptional() @IsBoolean() batch_tracking?: boolean;
   @IsOptional() @IsBoolean() serial_tracking?: boolean;
   @IsNotBlank() @IsString() duplicate_review_note!: string; // IM-030 mandatory
+  @IsOptional() @optText() @Matches(HSN_RE, { message: 'HSN code must be 4 to 8 digits.' }) hsn_tax?: string; // IM-026
+  /** true = the user saw the same-name matches and confirms this is a distinct item (BR-01B exception "similar ratings, incompatible design"). */
+  @IsOptional() @IsBoolean() confirm_not_duplicate?: boolean;
 }
 
 export class CreateAssemblyDto {
-  @Matches(/^[0-9]{12}$/) assembly_code!: string;
+  /** Omitted = the system issues the next code of the class (AM-001). */
+  @IsOptional() @Matches(/^[0-9]{12}$/) assembly_code?: string;
   @IsNotBlank() @IsString() @Length(1, 300) standard_name!: string;
   @Matches(CLASS2) cc!: string;
   @Matches(CLASS2) ss!: string;
@@ -38,6 +50,7 @@ export class CreateAssemblyDto {
   @IsBoolean() repairable!: boolean;   // AM-017 independent
   @IsBoolean() saleable!: boolean;     // AM-018 independent
   @IsNotBlank() @IsString() duplicate_review_note!: string; // AM-024 mandatory
+  @IsOptional() @IsBoolean() confirm_not_duplicate?: boolean;
 }
 
 export class AddBomLineDto {
@@ -45,4 +58,28 @@ export class AddBomLineDto {
   @IsNumber() @IsPositive({ message: 'Quantity per assembly must be more than 0.' }) qty_per!: number;
   @IsNotBlank() @IsString() uom!: string;
   @IsOptional() @IsNumber() bom_revision?: number;
+}
+
+/** Operational Item Master fields that can change after creation (code, class, name, UOM never change here). FINANCE: hsn_tax only. */
+export class UpdateItemDto {
+  @ApiPropertyOptional({ nullable: true, example: '85322200', description: 'IM-026 HSN code, 4-8 digits; null = clear' })
+  @IsOptional() @ValidateIf((_, v) => v !== null) @optText() @Matches(HSN_RE, { message: 'HSN code must be 4 to 8 digits.' }) hsn_tax?: string | null;
+  @ApiPropertyOptional({ nullable: true, maxLength: 120 }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(120) short_description?: string | null;
+  @ApiPropertyOptional({ nullable: true, minimum: 0 }) @IsOptional() @ValidateIf((_, v) => v !== null) @Type(() => Number) @IsNumber() @Min(0) reorder_min_qty?: number | null;
+  @ApiPropertyOptional({ nullable: true, minimum: 0, maximum: 3650 }) @IsOptional() @ValidateIf((_, v) => v !== null) @Type(() => Number) @IsInt() @Min(0) @Max(3650) lead_time_days?: number | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(2000) storage_instructions?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(2000) inspection_criteria?: string | null;
+}
+export const ITEM_EDITABLE = ['hsn_tax', 'short_description', 'reorder_min_qty', 'lead_time_days', 'storage_instructions', 'inspection_criteria'] as const;
+
+export class ItemDuplicateCheckDto {
+  @ApiProperty() @IsNotBlank({ message: 'Name is required.' }) @IsString() @MaxLength(300) name!: string;
+  @ApiPropertyOptional({ enum: ['ITEM', 'ASSEMBLY'], default: 'ITEM' }) @IsOptional() @IsIn(['ITEM', 'ASSEMBLY']) kind?: string;
+}
+
+export class ItemHsnListQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ description: 'true = only items with no valid HSN code' })
+  @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() missing_hsn?: boolean;
+  @ApiPropertyOptional({ description: 'Item Master status (one value); omitted = all' })
+  @IsOptional() @IsIn(['DRAFT', 'UNDER_REVIEW', 'APPROVED', 'ACTIVE', 'ON_HOLD', 'INACTIVE', 'SUPERSEDED']) status?: string;
 }

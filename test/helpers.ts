@@ -224,13 +224,13 @@ export async function employeeIn(c: Client, companyId: string, code: 'SAL' | 'PU
 /** Create an item through the Masters API (optionally approve it). Fresh item => balances start at 0. */
 export async function createItem(actorId: string, approve: boolean, label: string): Promise<string> {
   for (let attempt = 0; attempt < 5; attempt++) {
-    const code = '020202' + String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
+    // No item_code: the server issues the next code of class 02/02/02 (migration 036). Fixtures may share a label.
     const res = await api('post', '/masters/items', actorId, {
-      item_code: code, record_type: 'COMPONENT', standard_name: `IT ${label} ${RUN}`,
+      record_type: 'COMPONENT', standard_name: `IT ${label} ${RUN}`, confirm_not_duplicate: true,
       cc: '02', ss: '02', tt: '02', base_uom: 'NOS', use_case: 'integrity test',
       stock_flag: 'STOCK', duplicate_review_note: `integrity run ${RUN}`,
     });
-    if (res.status === 400 && /duplicate|unique/i.test(JSON.stringify(res.body))) continue;
+    if ((res.status === 400 || res.status === 409) && /duplicate|unique|already used/i.test(JSON.stringify(res.body))) continue;
     const item = ok(res);
     if (approve) ok(await api('post', `/masters/items/${item.id}/approve`, actorId));
     return item.id;

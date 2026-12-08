@@ -2,7 +2,7 @@
  * Plain-English name of a request field for messages users see: receipt_channel -> "Receipt channel",
  * customer_id -> "Customer", pod_uri -> "POD document", lines.0.quantity -> "Line 1: Quantity".
  */
-const ACRONYMS = new Set(['pod', 'grn', 'po', 'dc', 'awb', 'gst', 'gstin', 'hsn', 'sac', 'uom', 'jin', 'rma', 'ap', 'md', 'ifsc', 'sla', 'id', 'cn', 'so', 'lr']);
+const ACRONYMS = new Set(['pod', 'grn', 'po', 'dc', 'awb', 'gst', 'gstin', 'hsn', 'sac', 'uom', 'jin', 'rma', 'ap', 'md', 'ifsc', 'sla', 'id', 'cn', 'so', 'lr', 'pan']);
 
 export function fieldLabel(name: string): string {
   let n = name.replace(/_id$/, '').replace(/_ids$/, 's').replace(/_paise$/, '').replace(/document_uri$/, 'document').replace(/_uri$/, '_document'); // document_uri -> "Document"
