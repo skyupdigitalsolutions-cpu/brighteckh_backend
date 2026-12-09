@@ -117,12 +117,17 @@ describe('Admin settings (027)', () => {
     const s = ok(await api('put', `/admin/settings/companies/${zzb}/authorisers`, f.admin, {
       support: [{ decision_kind: 'CLAIM_DECISION', approver_role_code: 'MANAGEMENT' }],
       mis: [{ authority_kind: 'FINANCIAL_GRANT', approver_role_code: 'FINANCE' }],
-      roles: { supplier_return_authority_role: 'PURCHASE', kpi_signoff_authority_role: 'MANAGEMENT' },
+      roles: { supplier_return_authority_role: 'PURCHASE', kpi_signoff_authority_role: 'MANAGEMENT', customer_approval_authority_role: 'MANAGEMENT' },
     }));
     expect(s.support_config.authorities.find((x: any) => x.decision_kind === 'CLAIM_DECISION').approver_role_code).toBe('MANAGEMENT');
     expect(s.mis_authorities.find((x: any) => x.authority_kind === 'FINANCIAL_GRANT').approver_role_code).toBe('FINANCE');
     expect(s.company_config.policy).toMatchObject({ supplier_return_authority_role: 'PURCHASE', kpi_signoff_authority_role: 'MANAGEMENT' });
     expect(s.company_config.enforced).toContain('supplier_return_authority_role'); // BR-13 (032) reads it
+    // New customer approver (036) saves through the same endpoint; clearing it (null) works too
+    expect(s.company_config.policy.customer_approval_authority_role).toBe('MANAGEMENT');
+    expect(s.company_config.enforced).toContain('customer_approval_authority_role');
+    const cleared = ok(await api('put', `/admin/settings/companies/${zzb}/authorisers`, f.admin, { roles: { customer_approval_authority_role: null } }));
+    expect(cleared.company_config.policy.customer_approval_authority_role).toBeNull();
     expect(s.company_config.stored_only).toContain('kpi_signoff_authority_role');
     expect(s.last_saved.AUTHORISERS).toMatchObject({ by_id: f.admin });
   });

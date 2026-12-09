@@ -1154,6 +1154,10 @@ currently not validated for any particular role/authority).
   them). The frontend cleans server text for display only (`src/lib/serverText.ts` in the UI repo: drops the `BR08:` prefix,
   `CLIENT-UNCONFIRMED` -> "Not set up yet", `--` -> `:`, reference codes in parentheses); keep writing messages that read well
   after that, and never rely on the UI to hide a table name.
+  Since 8 Dec 2026 the UI also replaces any TECHNICAL text (framework 404 "Cannot GET /api/…", "x.property … should not exist",
+  URLs / API paths, stack frames, raw DB errors, every 5xx message) with a plain sentence by status (`src/api/http.ts`
+  `isTechnicalText` / `plainFailure`), and its crawler fails on such text (`e2e/raw-text.ts`). So a 5xx message is never
+  shown: anything a user must read goes in a 4xx.
 - **Mandatory fields (8 Dec 2026, no migration; catalogue + open questions in `MANDATORY_FIELDS.md`).** Every required
   string uses `@IsNotBlank()` (`src/common/validation/is-not-blank.ts`) before `@IsString()` — `@IsString()` alone accepts "" and
   "   ". A DB CHECK that requires a field conditionally is mirrored in the DTO with `@ValidateIf(...)` + `@IsNotBlank({ message })`
