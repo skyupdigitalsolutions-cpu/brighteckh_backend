@@ -3,7 +3,7 @@ import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import {
   AddUnitPhotoDto, AssignEngineerDto, CreateEquipmentGroupDto, CreateInwardReceiptDto,
-  ExpandEquipmentGroupDto, LinkRepeatJobDto,
+  ExpandEquipmentGroupDto, JobStatusReasonDto, LinkRepeatJobDto,
 } from './dto/br02.dto';
 
 interface Actor { id: string; role: string; companyId: string }
@@ -327,6 +327,90 @@ export class Br02Service {
       if (e instanceof NotFoundException || e instanceof ForbiddenException || e instanceof BadRequestException) throw e;
       this.mapErr(e);
     }
+  }
+
+  // ---------------------------------------------------------------- hold / resume / cancel (041)
+
+  private async statusTx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+    try { return await this.pg.tx(fn); } catch (e) {
+      if (e instanceof NotFoundException || e instanceof ForbiddenException || e instanceof BadRequestException) throw e;
+      this.mapErr(e);
+    }
+  }
+
+  private async lockJob(client: PoolClient, jobId: string, actor: Actor) {
+    const r = await client.query(`SELECT * FROM service_jobs WHERE id=$1 FOR UPDATE`, [jobId]);
+    if (!r.rows[0]) throw new NotFoundException('Job not found.');
+    if (r.rows[0].company_id !== actor.companyId) throw new ForbiddenException('This job belongs to another company.');
+    return r.rows[0];
+  }
+
+  private async statusChange(
+    client: PoolClient, actor: Actor, before: Record<string, any>, to: string, reason: string, action: string, extra = '',
+  ) {
+    const after = (await client.query(
+      `UPDATE service_jobs SET status=$2${extra} WHERE id=$1 RETURNING *`,
+      to === 'CANCELLED' ? [before.id, to, reason] : [before.id, to])).rows[0];
+    await client.query(
+      `INSERT INTO job_status_history(job_id,old_status,new_status,changed_by_id,reason) VALUES ($1,$2,$3,$4,$5)`,
+      [before.id, before.status, to, actor.id, reason]);
+    await this.audit(client, actor.companyId, actor.id, 'service_jobs', before.id, action,
+      { status: before.status }, { status: to, reason });
+    return after;
+  }
+
+  /** Purchase puts an open job on hold (reason required). Nothing moves the job until it is resumed. */
+  async holdJob(jobId: string, dto: JobStatusReasonDto, actor: Actor) {
+    return this.statusTx(async (client) => {
+      const job = await this.lockJob(client, jobId, actor);
+      if (['ON_HOLD', 'CANCELLED', 'CLOSED'].includes(job.status)) {
+        throw new BadRequestException(`This job is ${job.status === 'ON_HOLD' ? 'already on hold' : job.status.toLowerCase()}: it can't be put on hold.`);
+      }
+      await client.query(
+        `INSERT INTO job_hold_events(job_id,hold_reason,hold_note,pause_sla) VALUES ($1,'PURCHASE_HOLD',$2,false)`,
+        [jobId, dto.reason.trim()]);
+      return this.statusChange(client, actor, job, 'ON_HOLD', dto.reason.trim(), 'BR02_JOB_ON_HOLD');
+    });
+  }
+
+  /** Back to the status the job was held from (the latest ON_HOLD history row). */
+  async resumeJob(jobId: string, actor: Actor) {
+    return this.statusTx(async (client) => {
+      const job = await this.lockJob(client, jobId, actor);
+      if (job.status !== 'ON_HOLD') throw new BadRequestException('Only a job on hold can be resumed.');
+      const from = (await client.query(
+        `SELECT old_status FROM job_status_history WHERE job_id=$1 AND new_status='ON_HOLD'
+          ORDER BY changed_at DESC, id DESC LIMIT 1`, [jobId])).rows[0]?.old_status ?? 'JOB_CREATED';
+      await client.query(
+        `UPDATE job_hold_events SET ended_at=now() WHERE job_id=$1 AND ended_at IS NULL`, [jobId]);
+      await client.query(`SELECT set_config('jms.job_resume', 'on', true)`);
+      const after = await this.statusChange(client, actor, job, from, 'Resumed', 'BR02_JOB_RESUMED');
+      await client.query(`SELECT set_config('jms.job_resume', 'off', true)`);
+      return after;
+    });
+  }
+
+  /** Cancel a job that has nothing in flight (br02_job_cancel_blocker says what must happen first). Terminal. */
+  async cancelJob(jobId: string, dto: JobStatusReasonDto, actor: Actor) {
+    return this.statusTx(async (client) => {
+      const job = await this.lockJob(client, jobId, actor);
+      const blocker = (await client.query(`SELECT br02_job_cancel_blocker($1) AS b`, [jobId])).rows[0].b;
+      if (blocker) throw new BadRequestException(blocker);
+      await client.query(
+        `UPDATE job_hold_events SET ended_at=now() WHERE job_id=$1 AND ended_at IS NULL`, [jobId]);
+      return this.statusChange(client, actor, job, 'CANCELLED', dto.reason.trim(), 'BR02_JOB_CANCELLED',
+        ', cancelled_at=now(), cancel_reason=$3');
+    });
+  }
+
+  /** Job status history (newest first) with who changed it. */
+  async jobStatusHistory(jobId: string, actor: Actor) {
+    const j = await this.pg.query(`SELECT company_id FROM service_jobs WHERE id=$1`, [jobId]);
+    if (!j.rows[0]) throw new NotFoundException('Job not found.');
+    if (j.rows[0].company_id !== actor.companyId) throw new ForbiddenException('This job belongs to another company.');
+    return (await this.pg.query(
+      `SELECT h.*, e.full_name AS changed_by_name FROM job_status_history h LEFT JOIN employees e ON e.id = h.changed_by_id
+        WHERE h.job_id=$1 ORDER BY h.changed_at DESC, h.id DESC`, [jobId])).rows;
   }
 
   // ---------------------------------------------------------------- warranty repeat returns

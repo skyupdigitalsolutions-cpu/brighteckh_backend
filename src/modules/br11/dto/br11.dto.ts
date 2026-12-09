@@ -295,3 +295,9 @@ export class DecideChangeRequestDto {
 export class CloseOrderDto {
   @ApiProperty() @IsNotBlank() @IsString() closure_reason!: string;
 }
+
+/** POST /sales-order-lines/:id/short-close (migration 039): closes the undelivered remainder of a line. */
+export class ShortCloseLineDto {
+  @ApiProperty({ description: 'Why the rest will not be delivered (e.g. lost in transit, customer accepted the shortfall).' })
+  @IsNotBlank() @IsString() reason!: string;
+}

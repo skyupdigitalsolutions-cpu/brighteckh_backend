@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { Fixtures, RUN, api, db, fails, ok, setupFixtures } from './helpers';
+import { Fixtures, RUN, api, db, dbRejects, fails, ok, setupFixtures, uniqueMobile } from './helpers';
 
 /**
  * Master data onboarding (migrations 036 + 037, CLAUDE.md §4o): customers (Sales creates, configured approver decides), suppliers
@@ -85,8 +85,8 @@ describe('Master data onboarding (036)', () => {
 
     it('create: PENDING_APPROVAL, CUST-<CODE>-n code, state from the GSTIN, creator name, audit row', async () => {
       cust = ok(await api('post', '/customers', f.sales, {
-        ...base(), trade_name: 'Acme', contact_person: 'R. Kumar', mobile: '+91 98450 1' + digits4.slice(0, 4),
-        whatsapp: '98450 12345', primary_email: `acme.${RUN.toLowerCase()}@example.com`, billing_address: 'Peenya, Bengaluru',
+        ...base(), trade_name: 'Acme', contact_person: 'R. Kumar', mobile: `+91 ${uniqueMobile('mob')}`,
+        whatsapp: uniqueMobile('wa'), primary_email: `acme.${RUN.toLowerCase()}@example.com`, billing_address: 'Peenya, Bengaluru',
         gstin: gst('29', 'C').toLowerCase(), pan: `${letters}${digits4}A`.slice(0, 10), credit_days: 45,
       }));
       expect(cust).toMatchObject({ status: 'PENDING_APPROVAL', state_code: '29', gstin: gst('29', 'C'), credit_days: 45,
@@ -103,7 +103,7 @@ describe('Master data onboarding (036)', () => {
 
     it('duplicate review: same GSTIN is refused; same name needs confirmation; phone / email are flagged', async () => {
       const chk = ok(await api('post', '/customers/duplicate-check', f.sales, {
-        customer_name: `it acme-drives ${RUN.toLowerCase()}`, gstin: gst('29', 'C'), whatsapp: '+919845012345' }));
+        customer_name: `it acme-drives ${RUN.toLowerCase()}`, gstin: gst('29', 'C'), whatsapp: `+91${uniqueMobile('wa')}` }));
       const m = chk.matches.find((x: any) => x.id === cust.id);
       expect(m.reasons).toEqual(expect.arrayContaining(['SAME_GSTIN', 'SAME_NAME', 'SAME_MOBILE']));
       expect(m.blocking).toBe(true);
@@ -115,6 +115,47 @@ describe('Master data onboarding (036)', () => {
       expect(dupName.body).toMatchObject({ error: 'DUPLICATE_SUSPECTED', duplicates: expect.arrayContaining([expect.objectContaining({ id: cust.id })]) });
       const branch = ok(await api('post', '/customers', f.sales, { ...base(), customer_name: `IT ACME DRIVES ${RUN}.`, confirm_not_duplicate: true }));
       expect(branch.status).toBe('PENDING_APPROVAL');
+    });
+
+    it('040: the same phone number (mobile or WhatsApp, any format) is a hard block naming the existing customer', async () => {
+      // mobile of the new customer = WhatsApp of the existing one, written differently
+      const wa = uniqueMobile('wa');
+      const dup = await api('post', '/customers', f.sales, {
+        ...base(), customer_name: name('Phone Twin'), mobile: `0${wa.slice(0, 5)} ${wa.slice(5)}`, confirm_not_duplicate: true });
+      fails(dup, 409, /phone number is already registered to customer CUST-BLR-\d{6}/);
+      expect(dup.body).toMatchObject({ error: 'DUPLICATE', duplicates: [expect.objectContaining({ id: cust.id, blocking: true })] });
+      // duplicate-check shows it as blocking while the user types (the UI offers "Use this customer")
+      const chk = ok(await api('post', '/customers/duplicate-check', f.sales, { customer_name: name('Phone Twin'), mobile: wa }));
+      expect(chk.matches[0]).toMatchObject({ id: cust.id, blocking: true, reasons: expect.arrayContaining(['SAME_MOBILE']) });
+      // a different number is fine
+      const other = ok(await api('post', '/customers', f.sales, {
+        ...base(), customer_name: name('Phone Other'), mobile: uniqueMobile('other') }));
+      // editing it onto the existing customer's number is refused too
+      fails(await api('patch', `/customers/${other.id}`, f.sales, { whatsapp: `+91 ${uniqueMobile('mob')}` }), 409,
+        /phone number is already registered to customer/);
+    });
+
+    it('040: the database refuses a duplicate GSTIN / phone from any writer (not only the API)', async () => {
+      const msgGst = await dbRejects(c,
+        `INSERT INTO customers(company_id,customer_code,customer_name,status,gstin) VALUES ($1,$2,$3,'PENDING_APPROVAL',$4)`,
+        [f.companyId, `IT-DUP-${RUN}-G`, `IT Dup ${RUN} G`, gst('29', 'C').toLowerCase()]);
+      expect(msgGst).toMatch(/This GSTIN is already registered to customer/);
+      const msgPhone = await dbRejects(c,
+        `INSERT INTO customers(company_id,customer_code,customer_name,status,whatsapp) VALUES ($1,$2,$3,'PENDING_APPROVAL',$4)`,
+        [f.companyId, `IT-DUP-${RUN}-P`, `IT Dup ${RUN} P`, `+91-${uniqueMobile('mob')}`]);
+      expect(msgPhone).toMatch(/This phone number is already registered to customer/);
+      // an update that leaves GSTIN / phones unchanged is never re-checked (legacy duplicate rows stay editable)
+      await c.query(`UPDATE customers SET billing_address = billing_address WHERE id=$1`, [f.customerId]);
+    });
+
+    it('040: the customer approver column defaults to PURCHASE', async () => {
+      const d = (await c.query(
+        `SELECT column_default FROM information_schema.columns
+          WHERE table_name='company_policy_config' AND column_name='customer_approval_authority_role'`)).rows[0];
+      expect(d.column_default).toMatch(/PURCHASE/);
+      // 040 recorded the default it applied (one audit row per company that had no approver)
+      const n = (await c.query(`SELECT count(*)::int AS n FROM activity_audit_log WHERE action='MDM_CUSTOMER_APPROVER_DEFAULT_040'`)).rows[0].n;
+      expect(n).toBeGreaterThan(0);
     });
 
     it('approval is blocked until a System Admin chooses the approver', async () => {

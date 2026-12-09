@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import {
-  api, bridge, createItem, db, employeeIn, Fixtures, fails, ok, otherCompany, RUN, setupFixtures,
+  uniqueGstin, api, bridge, createItem, db, employeeIn, Fixtures, fails, ok, otherCompany, RUN, setupFixtures,
 } from './helpers';
 
 /**
@@ -85,8 +85,8 @@ describe('Purchase MR inbox (GET /purchase/material-requests)', () => {
     foreignPurchase = await employeeIn(c, await otherCompany(c), 'PUR', 'PURCHASE', 'MRX');
     customerB = (await c.query(
       `INSERT INTO customers(company_id,customer_code,customer_name,status,gstin,state_code,billing_address,credit_days)
-       VALUES ($1,$2,$3,'APPROVED','29AAACI1234A1Z5','29','IT billing address, Bengaluru',30) RETURNING id`,
-      [f.companyId, `IT-CUST-${RUN}B`, `IT Customer ${RUN}B`],
+       VALUES ($1,$2,$3,'APPROVED',$4,'29','IT billing address, Bengaluru',30) RETURNING id`,
+      [f.companyId, `IT-CUST-${RUN}B`, `IT Customer ${RUN}B`, uniqueGstin('29', 'mr-inbox-b')],
     )).rows[0].id;
     s.item = await createItem(P(), true, 'mr-inbox-part');
     s.bridgeOk = await bridge(c, s.item, 'APPROVED');

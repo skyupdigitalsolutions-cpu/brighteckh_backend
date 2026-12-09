@@ -16,8 +16,12 @@ export class CaseRepeatJob extends Br09CaseRepeatJobsRow {
 }
 
 export class CaseDetail extends Br09SupportCasesRow {
-  @ApiProperty({ type: 'object', nullable: true, additionalProperties: true, description: 'id, job_number, status, closed_at' })
+  @ApiProperty({ type: 'string', nullable: true }) customer_name!: string | null;
+  @ApiProperty({ type: 'string', nullable: true }) customer_code!: string | null;
+  @ApiProperty({ type: 'object', nullable: true, additionalProperties: true, description: 'id, job_number, status, closed_at, assembly_name, serial_number, challan_number, dispatch_date' })
   original_job!: Record<string, unknown> | null;
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'string' }, description: 'Employee id -> full name for every actor id on the case (own company only)' })
+  employee_names!: Record<string, string>;
   @ApiProperty({ type: 'object', nullable: true, additionalProperties: true, description: 'id, invoice_number, invoice_status, total_paise' })
   original_invoice!: Record<string, unknown> | null;
   @ApiProperty({ type: 'string', nullable: true, description: 'Why the case cannot be closed yet (null = closable or closed)' })

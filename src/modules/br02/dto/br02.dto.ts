@@ -53,6 +53,11 @@ export class LinkRepeatJobDto {
   @IsNotBlank() @IsString() return_reason!: string;
 }
 
+/** POST /jobs/:id/hold and /jobs/:id/cancel (041): Purchase gives a reason, kept on the job's status history. */
+export class JobStatusReasonDto {
+  @IsNotBlank() @IsString() reason!: string;
+}
+
 export const JOB_STATUSES = ['JOB_CREATED', 'AWAITING_ASSIGNMENT', 'ASSIGNED', 'ACCEPTED', 'INSPECTION', 'ON_HOLD', 'CANCELLED', 'CLOSED'];
 
 /** GET /my-jobs (G1) */

@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import {
-  api, balances, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, idem, ok, otherCompany, RUN, setupFixtures,
+  uniqueGstin, api, balances, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, idem, ok, otherCompany, RUN, setupFixtures,
 } from './helpers';
 
 /**
@@ -53,8 +53,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
     s.bridge = await bridge(c, s.item, 'APPROVED');
     s.pendingCustomer = (await c.query(
       `INSERT INTO customers(company_id,customer_code,customer_name,status,gstin,state_code,billing_address)
-       VALUES ($1,$2,$3,'PENDING_APPROVAL','29AAACI1234A1Z5','29','IT pending address') RETURNING id`,
-      [f.companyId, `IT-CUST-${RUN}P`, `IT Customer ${RUN}P`])).rows[0].id;
+       VALUES ($1,$2,$3,'PENDING_APPROVAL',$4,'29','IT pending address') RETURNING id`,
+      [f.companyId, `IT-CUST-${RUN}P`, `IT Customer ${RUN}P`, uniqueGstin('29', 'br11-pending')])).rows[0].id;
     s.companyB = await otherCompany(c);
     s.bPurchase = await employeeIn(c, s.companyB, 'PUR', 'PURCHASE', 'B');
 
@@ -453,14 +453,28 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
 
     it('C04: POD is line-specific, <= shipped; order becomes PART_DELIVERED (derived, not set)', async () => {
       const pod = { delivery_status: 'DELIVERED', received_by_name: 'IT Stores', delivered_at: await podIso(s.out1.id), pod_uri: `s3://it/pod1-${RUN}.pdf` };
-      fails(await api('post', `/sales-outward-lines/${s.oline1}/delivery`, P(), { ...pod, delivered_qty: 5 }), 400, /exceeds the shipped/);
+      fails(await api('post', `/sales-outward-lines/${s.oline1}/delivery`, P(), { ...pod, delivered_qty: 5 }), 400, /more than the [\d.]+ still undelivered/);
       fails(await api('post', `/sales-outward-lines/${s.oline1}/delivery`, P(), { delivery_status: 'DELIVERED', delivered_qty: 4 }), 400);
-      ok(await api('post', `/sales-outward-lines/${s.oline1}/delivery`, P(), { ...pod, delivered_qty: 4 }));
-      const so = ok(await api('get', `/sales-orders/${s.so.id}`, S()));
+      // 039: short delivery -- 3 of the 4 shipped arrive first; the balance follows on a later POD of the same line
+      ok(await api('post', `/sales-outward-lines/${s.oline1}/delivery`, P(), { ...pod, delivered_qty: 3 }));
+      let so = ok(await api('get', `/sales-orders/${s.so.id}`, S()));
+      expect(so.status).toBe('PART_DELIVERED');
+      expect(Number(so.lines[0].delivered_qty)).toBe(3);
+      expect(Number(so.lines[0].outstanding_delivery_qty)).toBe(3);
+      expect((await c.query(`SELECT status FROM br11_outward_lines WHERE id=$1`, [s.oline1])).rows[0].status).toBe('DISPATCHED');
+      // 042: the order's Sales owner is told it was short-delivered (deep link to the order)
+      const alert = (await c.query(`SELECT link FROM user_notifications WHERE employee_id=$1 AND notif_type='ORDER_SHORT_DELIVERED' AND entity_id=$2`,
+        [S(), s.so.id])).rows;
+      expect(alert[0]?.link).toBe(`/s/orders/${s.so.id}`);
+      fails(await api('post', `/sales-outward-lines/${s.oline1}/delivery`, P(), { ...pod, delivered_qty: 2 }), 400, /more than the [\d.]+ still undelivered/);
+      ok(await api('post', `/sales-outward-lines/${s.oline1}/delivery`, P(), { ...pod, delivered_qty: 1, pod_uri: `s3://it/pod1b-${RUN}.pdf` }));
+      fails(await api('post', `/sales-outward-lines/${s.oline1}/delivery`, P(), { ...pod, delivered_qty: 1 }), 400, /already recorded as delivered/);
+      so = ok(await api('get', `/sales-orders/${s.so.id}`, S()));
       expect(so.status).toBe('PART_DELIVERED');
       expect(so.lines[0]).toMatchObject({ line_status: 'PART_DELIVERED' });
       expect(Number(so.lines[0].delivered_qty)).toBe(4);
       expect(Number(so.lines[0].outstanding_delivery_qty)).toBe(2);
+      expect((await c.query(`SELECT status FROM br11_outward_lines WHERE id=$1`, [s.oline1])).rows[0].status).toBe('DELIVERED');
     });
   });
 
@@ -759,6 +773,20 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       const o1 = ok(await api('get', `/sales-outwards/${s.out1.id}`, F()));
       expect(JSON.stringify(o1.tracking_events)).toContain(`In transit hub ${RUN}`);
       fails(await api('get', `/sales-outwards/${s.out1.id}`, s.bPurchase), 403); // BR-11 owned(): other company = 403
+
+      // 039: Purchase short-closes the undelivered line (reason required; Sales 403); nothing more can be reserved or shipped for it
+      fails(await api('post', `/sales-order-lines/${line3}/short-close`, S(), { reason: 'customer accepts less' }), 403);
+      fails(await api('post', `/sales-order-lines/${line3}/short-close`, P(), { reason: '  ' }), 400, /Reason is required/);
+      const sc = ok(await api('post', `/sales-order-lines/${line3}/short-close`, P(), { reason: 'customer accepts less' }));
+      const l3 = sc.lines.find((l: any) => l.sales_order_line_id === line3);
+      expect(Number(l3.short_closed_qty)).toBe(1);
+      expect(Number(l3.outstanding_delivery_qty)).toBe(0);
+      expect((await c.query(`SELECT count(*)::int AS n FROM activity_audit_log WHERE entity_id=$1 AND action='BR11_LINE_SHORT_CLOSED'`, [line3])).rows[0].n).toBe(1);
+      fails(await api('post', `/sales-order-lines/${line3}/short-close`, P(), { reason: 'again' }), 400);
+      // the order's only line is short-closed, so the order is fully delivered (effective qty 0) and takes no more stock
+      expect(sc.status).toBe('DELIVERED');
+      fails(await api('post', `/sales-order-lines/${line3}/reservations`, P(), { qty: 1 }, { 'Idempotency-Key': idem() }), 400, /short-closed|order is DELIVERED/);
+      expect(await dbRejects(c, `DELETE FROM br11_line_short_closures WHERE sales_order_line_id=$1`, [line3])).toBeTruthy();
     });
   });
 

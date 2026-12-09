@@ -3159,6 +3159,7 @@ model br11_sales_order_lines {
   br06_sales_sourcing_authorisations  br06_sales_sourcing_authorisations[]
   br08_invoice_sales_lines            br08_invoice_sales_lines[]
   br11_inventory_reservation_requests br11_inventory_reservation_requests[]
+  br11_line_short_closures            br11_line_short_closures?
   br11_outward_lines                  br11_outward_lines[]
   br11_replacement_outwards           br11_replacement_outwards[]
   br11_sales_change_requests          br11_sales_change_requests[]
@@ -3607,7 +3608,15 @@ model company_policy_config {
   cross_company_custody_authority_role String?        @db.VarChar(40)
   canonical_supplier_master_live       Boolean?
   supplier_writeoff_authority_role     String?        @db.VarChar(40)
-  customer_approval_authority_role     String?        @db.VarChar(40)
+  customer_approval_authority_role     String?        @default("PURCHASE") @db.VarChar(40)
+  notifications_enabled                Boolean        @default(false)
+  po_followup_days                     Int            @default(3)
+  grn_followup_days                    Int            @default(5)
+  payment_reminder_days                Int            @default(3)
+  notification_email_from              String?
+  notification_email_from_name         String?
+  notification_whatsapp_sender         String?
+  notification_sms_sender_id           String?
   legal_entities                       legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   employees                            employees?     @relation(fields: [updated_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }
@@ -3649,6 +3658,7 @@ model custody_movements {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
 model customers {
   id                                           String                            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   company_id                                   String                            @db.Uuid
@@ -3859,6 +3869,7 @@ model employees {
   br11_customer_quote_responses                                                                                 br11_customer_quote_responses[]
   br11_delivery_evidence                                                                                        br11_delivery_evidence[]
   br11_inventory_reservation_requests                                                                           br11_inventory_reservation_requests[]
+  br11_line_short_closures                                                                                      br11_line_short_closures[]
   br11_order_authorisation_events_br11_order_authorisation_events_company_id_recorded_by_idToemployees          br11_order_authorisation_events[]     @relation("br11_order_authorisation_events_company_id_recorded_by_idToemployees")
   br11_order_authorisation_events_br11_order_authorisation_events_company_id_verified_by_idToemployees          br11_order_authorisation_events[]     @relation("br11_order_authorisation_events_company_id_verified_by_idToemployees")
   br11_order_payment_conditions_br11_order_payment_conditions_company_id_finance_confirmed_by_idToemployees     br11_order_payment_conditions[]       @relation("br11_order_payment_conditions_company_id_finance_confirmed_by_idToemployees")
@@ -3953,6 +3964,8 @@ model employees {
   job_assignments_job_assignments_company_id_engineer_idToemployees                                             job_assignments[]                     @relation("job_assignments_company_id_engineer_idToemployees")
   job_hold_events                                                                                               job_hold_events[]
   job_status_history                                                                                            job_status_history[]
+  notification_templates                                                                                        notification_templates[]
+  user_notifications                                                                                            user_notifications[]
 
   @@unique([company_id, employee_code])
   @@unique([company_id, id])
@@ -4670,9 +4683,12 @@ model legal_entities {
   inward_receipts                                                         inward_receipts[]
   job_assignments                                                         job_assignments[]
   gst_states                                                              gst_states?                           @relation(fields: [state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
+  notification_outbox                                                     notification_outbox[]
+  notification_templates                                                  notification_templates[]
   service_jobs                                                            service_jobs[]
   sla_instances                                                           sla_instances[]
   sla_policy_rules                                                        sla_policy_rules[]
+  user_notifications                                                      user_notifications[]
   working_calendars                                                       working_calendars[]
 }
 
@@ -5248,4 +5264,82 @@ model br13_supplier_acknowledgements {
   legal_entities     legal_entities     @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   br13_outward_lines br13_outward_lines @relation(fields: [outward_line_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   employees          employees          @relation(fields: [recorded_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model br11_line_short_closures {
+  id                     String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id             String                 @db.Uuid
+  sales_order_line_id    String                 @unique @db.Uuid
+  short_closed_qty       Decimal                @db.Decimal(16, 4)
+  reason                 String
+  closed_by_id           String                 @db.Uuid
+  closed_at              DateTime               @default(now()) @db.Timestamptz(6)
+  employees              employees              @relation(fields: [company_id, closed_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br11_sales_order_lines br11_sales_order_lines @relation(fields: [company_id, sales_order_line_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, sales_order_line_id], map: "br11_line_short_closures_company_line_uniq")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model notification_outbox {
+  id                  String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id          String         @db.Uuid
+  event_code          String         @db.VarChar(40)
+  recipient_kind      String         @db.VarChar(10)
+  recipient_id        String?        @db.Uuid
+  recipient_name      String?
+  entity_table        String?        @db.VarChar(60)
+  entity_id           String?        @db.Uuid
+  payload             Json           @default("{}")
+  status              String         @db.VarChar(12)
+  status_reason       String?
+  channel             String?        @db.VarChar(10)
+  recipient_address   String?
+  attempts            Int            @default(0)
+  provider_message_id String?
+  dedupe_key          String
+  created_at          DateTime       @default(now()) @db.Timestamptz(6)
+  processed_at        DateTime?      @db.Timestamptz(6)
+  legal_entities      legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, dedupe_key])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model notification_templates {
+  id                     String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id             String?         @db.Uuid
+  event_code             String          @db.VarChar(40)
+  channel                String          @db.VarChar(10)
+  subject                String?
+  body                   String
+  provider_template_name String?
+  approved               Boolean         @default(false)
+  updated_by_id          String?         @db.Uuid
+  updated_at             DateTime        @default(now()) @db.Timestamptz(6)
+  legal_entities         legal_entities? @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees              employees?      @relation(fields: [updated_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model user_notifications {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id     String         @db.Uuid
+  employee_id    String         @db.Uuid
+  notif_type     String         @db.VarChar(40)
+  title          String
+  body           String?
+  entity_table   String?        @db.VarChar(60)
+  entity_id      String?        @db.Uuid
+  link           String?
+  dedupe_key     String
+  created_at     DateTime       @default(now()) @db.Timestamptz(6)
+  read_at        DateTime?      @db.Timestamptz(6)
+  legal_entities legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees      employees      @relation(fields: [employee_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([employee_id, dedupe_key])
+  @@index([employee_id, created_at(sort: Desc)], map: "idx_user_notifications_inbox")
 }

@@ -12,7 +12,7 @@ import { Role } from '../../common/auth/roles.enum';
 import { CurrentActor } from '../../common/auth/current-actor.decorator';
 import { Br11Service } from './br11.service';
 import {
-  ChangeRequestDto, CloseOrderDto, ConfirmAdvanceDto, CreateEnquiryDto, CreateOutwardDto, CreateRevisionDto,
+  ChangeRequestDto, CloseOrderDto, ShortCloseLineDto, ConfirmAdvanceDto, CreateEnquiryDto, CreateOutwardDto, CreateRevisionDto,
   CreateSalesOrderDto, CreateSalesQuoteDto, DecideChangeRequestDto, DeliveryEvidenceDto, DispatchOutwardDto,
   ListQueryDto, OrderAuthorisationDto, PackingEvidenceDto, PaymentTermsDto, PickDto, QuoteDispatchDto, QuoteLineDto,
   QuoteResponseDto, ReasonDto, ReserveDto, SalesPolicyDto, TrackingEventDto, VerifyOrderDto,
@@ -67,10 +67,12 @@ export class Br11Controller {
   createEnquiry(@Body() dto: CreateEnquiryDto, @CurrentActor() a: Actor) { return this.svc.createEnquiry(dto, a); }
 
   @Get('sales-enquiries')
+  @Roles(Role.SALES, Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT)
   @ApiOkResponse({ type: [Br11SalesEnquiriesRow] })
   listEnquiries(@Query() q: ListQueryDto, @CurrentActor() a: Actor) { return this.svc.listEnquiries(q, a); }
 
   @Get('sales-enquiries/:id')
+  @Roles(Role.SALES, Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT)
   @ApiOkResponse({ type: EnquiryDetail })
   getEnquiry(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() a: Actor) { return this.svc.getEnquiry(id, a); }
 
@@ -90,6 +92,7 @@ export class Br11Controller {
   createQuote(@Body() dto: CreateSalesQuoteDto, @CurrentActor() a: Actor) { return this.svc.createQuote(dto, a); }
 
   @Get('sales-quotes/:id')
+  @Roles(Role.SALES, Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT)
   @ApiOperation({ summary: 'Quote with every revision, lines (+ indicative ledger availability), sends and customer responses' })
   @ApiOkResponse({ type: SalesQuoteDetail })
   getQuote(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() a: Actor) { return this.svc.getQuote(id, a); }
@@ -145,10 +148,12 @@ export class Br11Controller {
   createOrder(@Body() dto: CreateSalesOrderDto, @CurrentActor() a: Actor) { return this.svc.createOrder(dto, a); }
 
   @Get('sales-orders')
+  @Roles(Role.SALES, Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT)
   @ApiOkResponse({ type: [Br11SalesOrdersRow] })
   listOrders(@Query() q: ListQueryDto, @CurrentActor() a: Actor) { return this.svc.listOrders(q, a); }
 
   @Get('sales-orders/:id')
+  @Roles(Role.SALES, Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT)
   @ApiOkResponse({ type: SalesOrderDetail })
   getOrder(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() a: Actor) { return this.svc.getOrder(id, a); }
 
@@ -216,6 +221,7 @@ export class Br11Controller {
   createOutward(@Body() dto: CreateOutwardDto, @CurrentActor() a: Actor) { return this.svc.createOutward(dto, a); }
 
   @Get('sales-outwards/:id')
+  @Roles(Role.SALES, Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT)
   @ApiOkResponse({ type: OutwardDetail })
   getOutward(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() a: Actor) { return this.svc.getOutward(id, a); }
 
@@ -276,6 +282,15 @@ export class Br11Controller {
   @ApiCreatedResponse({ type: ChangeDecisionResult })
   decideChange(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DecideChangeRequestDto, @CurrentActor() a: Actor) {
     return this.svc.decideChange(id, dto, a);
+  }
+
+  @Post('sales-order-lines/:id/short-close')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: 'Close the undelivered remainder of an order line (039): no more reservations / outwards / PODs for it; '
+    + 'closure then reconciles against accepted - short-closed. Refused while stock is reserved or a DRAFT outward holds the line.' })
+  @ApiCreatedResponse({ type: SalesOrderDetail })
+  shortClose(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ShortCloseLineDto, @CurrentActor() a: Actor) {
+    return this.svc.shortCloseLine(id, dto, a);
   }
 
   @Post('sales-orders/:id/close')

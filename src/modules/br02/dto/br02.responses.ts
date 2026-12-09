@@ -57,3 +57,15 @@ export class MyJobRow extends ServiceJobsRow {
   @ApiProperty() assembly_code!: string;
   @ApiProperty() assembly_name!: string;
 }
+
+/** GET /jobs/:id/status-history (041). */
+export class JobStatusHistoryEntry {
+  @ApiProperty() id!: string;
+  @ApiProperty() job_id!: string;
+  @ApiProperty({ nullable: true, type: String }) old_status!: string | null;
+  @ApiProperty() new_status!: string;
+  @ApiProperty({ nullable: true, type: String }) changed_by_id!: string | null;
+  @ApiProperty({ nullable: true, type: String }) changed_by_name!: string | null;
+  @ApiProperty() changed_at!: Date;
+  @ApiProperty({ nullable: true, type: String }) reason!: string | null;
+}

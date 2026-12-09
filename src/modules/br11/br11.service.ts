@@ -3,7 +3,7 @@ import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import { InventoryService } from '../inventory/inventory.service';
 import {
-  ChangeRequestDto, CloseOrderDto, ConfirmAdvanceDto, CreateEnquiryDto, CreateOutwardDto, CreateRevisionDto,
+  ChangeRequestDto, CloseOrderDto, ShortCloseLineDto, ConfirmAdvanceDto, CreateEnquiryDto, CreateOutwardDto, CreateRevisionDto,
   CreateSalesOrderDto, CreateSalesQuoteDto, DecideChangeRequestDto, DeliveryEvidenceDto, DispatchOutwardDto,
   ListQueryDto, OrderAuthorisationDto, PackingEvidenceDto, PaymentTermsDto, PickDto, QuoteDispatchDto, QuoteLineDto,
   QuoteResponseDto, ReasonDto, ReserveDto, SalesPolicyDto, TrackingEventDto, VerifyOrderDto,
@@ -659,6 +659,20 @@ export class Br11Service {
       return after;
     });
     return { change_request: r, order: await this.getOrder(r.sales_order_id, actor) };
+  }
+
+  /** 039: Purchase closes the undelivered remainder of an order line (the DB computes the quantity and every gate). */
+  async shortCloseLine(lineId: string, dto: ShortCloseLineDto, actor: Actor) {
+    const orderId = await this.write(async (c) => {
+      const line = await this.owned(c, 'br11_sales_order_lines', lineId, actor, true);
+      const r = (await c.query(
+        `INSERT INTO br11_line_short_closures(company_id,sales_order_line_id,short_closed_qty,reason,closed_by_id)
+         VALUES ($1,$2,1,$3,$4) RETURNING *`,
+        [actor.companyId, lineId, dto.reason, actor.id])).rows[0];
+      await this.audit(c, actor, 'br11_sales_order_lines', lineId, 'BR11_LINE_SHORT_CLOSED', line, { short_closure: r });
+      return line.sales_order_id as string;
+    });
+    return this.getOrder(orderId, actor);
   }
 
   async closeOrder(orderId: string, dto: CloseOrderDto, actor: Actor) {

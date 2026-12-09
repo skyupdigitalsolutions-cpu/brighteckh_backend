@@ -97,6 +97,7 @@ export class MastersController {
   @Post('assemblies/:id/approve') approveAssembly(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: AuthUser) {
     return this.svc.approveAssembly(id, actor.id);
   }
+  @Roles(Role.PURCHASE)
   @ApiCreatedResponse({ type: FdnAssemblyBomRow })
   @Post('assemblies/:id/bom') addBom(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AddBomLineDto) {
     return this.svc.addBomLine(id, dto);

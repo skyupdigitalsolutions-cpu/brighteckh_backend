@@ -26,7 +26,10 @@ interface Actor { id: string; role: string; companyId: string }
  *   FINANCE      -> tax invoice (REPAIR and PRODUCT_SALES), payment receipt/allocation, credit note (raise + approve)
  *   SALES        -> no-charge waiver / job closure
  *   SYSTEM_ADMIN -> company invoicing profile (GSTIN, address, bank, prefix)
- * Reads are open to any authenticated user of the same company.
+ * Reads are company-scoped and role-locked (security fix, 9 Dec 2026): invoices / print = FINANCE, MANAGEMENT, SALES;
+ * credit notes / receipts = FINANCE, MANAGEMENT; delivery challans = PURCHASE, FINANCE, MANAGEMENT, SALES; dispatch
+ * batches = PURCHASE, FINANCE, MANAGEMENT; job billing = SALES, FINANCE, MANAGEMENT. The entity profile stays any role.
+ * Desk lists (ready jobs, batch register, invoice queue, invoice register): br08-desk.controller.ts.
  */
 @ApiTags('BR-08 Dispatch, Invoicing & Payment')
 @ApiAuth()
@@ -80,12 +83,14 @@ export class Br08Controller {
   }
 
   @Get('dispatch-batches/:id')
+  @Roles(Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT)
   @ApiOkResponse({ type: DispatchBatchDetail })
   getBatch(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
     return this.svc.getBatch(id, actor);
   }
 
   @Get('delivery-challans/:id')
+  @Roles(Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT, Role.SALES)
   @ApiOperation({ summary: 'Delivery Challan print payload (consignor/consignee/carrier/lines snapshots)' })
   @ApiOkResponse({ type: Br08DeliveryChallansRow })
   getChallan(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
@@ -128,18 +133,21 @@ export class Br08Controller {
   }
 
   @Get('invoices')
+  @Roles(Role.FINANCE, Role.MANAGEMENT, Role.SALES)
   @ApiOkResponse({ type: [Br08InvoicesRow] })
   list(@Query() q: ListInvoicesQueryDto, @CurrentActor() actor: Actor) {
     return this.svc.listInvoices(q, actor);
   }
 
   @Get('invoices/:id')
+  @Roles(Role.FINANCE, Role.MANAGEMENT, Role.SALES)
   @ApiOkResponse({ type: InvoiceDetail })
   getInvoice(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
     return this.svc.getInvoice(id, actor);
   }
 
   @Get('invoices/:id/print')
+  @Roles(Role.FINANCE, Role.MANAGEMENT, Role.SALES)
   @ApiOperation({ summary: 'Print payload: render `document` three times -- ORIGINAL / DUPLICATE / TRIPLICATE' })
   @ApiOkResponse({ type: InvoicePrint })
   print(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
@@ -155,6 +163,7 @@ export class Br08Controller {
   }
 
   @Get('credit-notes/:id')
+  @Roles(Role.FINANCE, Role.MANAGEMENT)
   @ApiOkResponse({ type: CreditNoteDetail })
   getCreditNote(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
     return this.svc.getCreditNote(id, actor);
@@ -191,6 +200,7 @@ export class Br08Controller {
   }
 
   @Get('payments/:id')
+  @Roles(Role.FINANCE, Role.MANAGEMENT)
   @ApiOkResponse({ type: ReceiptDetail })
   getReceipt(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
     return this.svc.getReceipt(id, actor);
@@ -207,6 +217,7 @@ export class Br08Controller {
   }
 
   @Get('jobs/:id/billing')
+  @Roles(Role.SALES, Role.FINANCE, Role.MANAGEMENT)
   @ApiOperation({ summary: 'Job dispatch / challan / POD / invoice / balance / waiver state' })
   @ApiOkResponse({ type: Br08VJobBillingRow })
   billing(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {

@@ -27,6 +27,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
 import { PurchaseDeskModule } from './modules/purchase-desk/purchase-desk.module';
 import { AdminSettingsModule } from './modules/admin-settings/admin-settings.module';
 
+import { NotificationsModule } from './modules/notifications/notifications.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -53,6 +54,7 @@ import { AdminSettingsModule } from './modules/admin-settings/admin-settings.mod
     UploadsModule,
     PurchaseDeskModule,
     AdminSettingsModule,
+    NotificationsModule,
   ],
   controllers: [HealthController],
   providers: [

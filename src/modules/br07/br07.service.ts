@@ -715,9 +715,12 @@ export class Br07Service {
       this.pg.query(`SELECT * FROM br07_dispatch_releases WHERE job_id=$1`, [jobId]),
     ]);
     const report = (await this.pg.query(`SELECT * FROM br07_repair_reports WHERE job_id=$1`, [jobId])).rows[0] ?? null;
+    // Same rule as the repair-session trigger (038): null = the caller could start a repair session now.
+    const blocker = (await this.pg.query(`SELECT br07_repair_start_blocker($1,$2) AS b`, [jobId, actor.id])).rows[0].b ?? null;
     return {
       material, repair_sessions: sessions, repair_report: report, tests,
       handoffs: handoffs.rows, dispatch_release: release.rows[0] ?? null,
+      repair_start_blocker: blocker,
     };
   }
 }

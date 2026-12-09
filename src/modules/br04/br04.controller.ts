@@ -109,6 +109,7 @@ export class Br04Controller {
   }
 
   @Get('jobs/:id/quotes')
+  @Roles(Role.PURCHASE, Role.SALES, Role.MANAGEMENT, Role.FINANCE)
   @ApiOperation({ summary: "Customer quotes for the job (headers only), newest first" })
   @ApiOkResponse({ type: [Br04CustomerQuotesRow] })
   getQuotes(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
@@ -116,6 +117,7 @@ export class Br04Controller {
   }
 
   @Get('quotes/:id')
+  @Roles(Role.PURCHASE, Role.SALES, Role.MANAGEMENT, Role.FINANCE)
   @ApiOperation({ summary: "Customer quote with all revisions and lines" })
   @ApiOkResponse({ type: QuoteDetail })
   getQuote(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {

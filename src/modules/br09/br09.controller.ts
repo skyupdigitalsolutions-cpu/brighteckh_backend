@@ -52,6 +52,7 @@ export class Br09Controller {
   list(@Query() q: ListCasesQueryDto, @CurrentActor() a: Actor) { return this.svc.listCases(q, a); }
 
   @Get('support-cases/:id')
+  @Roles(Role.SALES, Role.PURCHASE, Role.ENGINEER, Role.FINANCE, Role.MANAGEMENT)
   @ApiOperation({ summary: 'Case detail: original job + invoice, warranty, repeat jobs, evidence, decisions, CN requests, SLA, closure blocker' })
   @ApiOkResponse({ type: CaseDetail })
   get(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() a: Actor) { return this.svc.getCase(id, a); }

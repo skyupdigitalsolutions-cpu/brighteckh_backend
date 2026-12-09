@@ -147,14 +147,30 @@ export class Br08Service {
 
   async getBatch(batchId: string, actor: Actor) {
     const batch = await this.owned(this.pg, 'br08_dispatch_batches', batchId, actor);
-    const [jobs, challan, pod] = await Promise.all([
+    // 9 Dec 2026 (additive): customer / actor names and, per job, equipment + live invoice / waiver state for the dispatch screens.
+    const [jobs, challan, pod, names] = await Promise.all([
       this.pg.query(
-        `SELECT bj.*, sj.job_number FROM br08_dispatch_batch_jobs bj JOIN service_jobs sj ON sj.id=bj.job_id
+        `SELECT bj.*, sj.job_number, sj.status AS job_status, a.assembly_name, u.serial_number,
+                ij.invoice_id, inv.invoice_number, (w.id IS NOT NULL) AS waived
+           FROM br08_dispatch_batch_jobs bj JOIN service_jobs sj ON sj.id=bj.job_id
+           JOIN inward_equipment_units u ON u.id=sj.unit_id
+           JOIN inward_equipment_groups g ON g.id=u.group_id
+           JOIN assemblies a ON a.id=g.assembly_id
+           LEFT JOIN br08_invoice_jobs ij ON ij.job_id=bj.job_id AND ij.is_live
+           LEFT JOIN br08_invoices inv ON inv.id=ij.invoice_id
+           LEFT JOIN br08_job_waivers w ON w.job_id=bj.job_id
           WHERE bj.batch_id=$1 ORDER BY sj.job_number`, [batchId]),
       this.pg.query(`SELECT * FROM br08_delivery_challans WHERE batch_id=$1`, [batchId]),
       this.pg.query(`SELECT * FROM br08_delivery_acknowledgements WHERE batch_id=$1`, [batchId]),
+      this.pg.query(
+        `SELECT c.customer_name, c.customer_code, cb.full_name AS created_by_name, db.full_name AS dispatched_by_name
+           FROM br08_dispatch_batches b JOIN customers c ON c.id=b.customer_id
+           LEFT JOIN employees cb ON cb.id=b.created_by_id LEFT JOIN employees db ON db.id=b.dispatched_by_id
+          WHERE b.id=$1`, [batchId]),
     ]);
-    return { ...batch, jobs: jobs.rows, delivery_challan: challan.rows[0] ?? null, proof_of_delivery: pod.rows[0] ?? null };
+    return {
+      ...batch, ...names.rows[0], jobs: jobs.rows, delivery_challan: challan.rows[0] ?? null, proof_of_delivery: pod.rows[0] ?? null,
+    };
   }
 
   async getChallan(challanId: string, actor: Actor) {
@@ -356,12 +372,21 @@ export class Br08Service {
 
   async getReceipt(receiptId: string, actor: Actor) {
     const rc = await this.owned(this.pg, 'br08_payment_receipts', receiptId, actor);
-    const allocations = await this.pg.query(
-      `SELECT a.*, i.invoice_number, i.invoice_status, i.total_paise, i.amount_paid_paise
-         FROM br08_payment_allocations a JOIN br08_invoices i ON i.id=a.invoice_id
-        WHERE a.receipt_id=$1 ORDER BY a.allocated_at`, [receiptId]);
+    const [allocations, names] = await Promise.all([
+      this.pg.query(
+        `SELECT a.*, i.invoice_number, i.invoice_status, i.total_paise, i.amount_paid_paise, i.invoice_type,
+                e.full_name AS allocated_by_name
+           FROM br08_payment_allocations a JOIN br08_invoices i ON i.id=a.invoice_id
+           LEFT JOIN employees e ON e.id=a.allocated_by_id
+          WHERE a.receipt_id=$1 ORDER BY a.allocated_at`, [receiptId]),
+      // 9 Dec 2026 (additive): names for the Finance receipt screen
+      this.pg.query(
+        `SELECT c.customer_name, c.customer_code, e.full_name AS recorded_by_name
+           FROM br08_payment_receipts r JOIN customers c ON c.id=r.customer_id LEFT JOIN employees e ON e.id=r.recorded_by_id
+          WHERE r.id=$1`, [receiptId]),
+    ]);
     return {
-      ...rc,
+      ...rc, ...names.rows[0],
       unallocated_paise: String(BigInt(rc.amount_paise) - BigInt(rc.allocated_paise)),
       allocations: allocations.rows,
     };
@@ -392,9 +417,19 @@ export class Br08Service {
 
   async getCreditNote(cnId: string, actor: Actor) {
     const cn = await this.owned(this.pg, 'br08_credit_notes', cnId, actor);
-    const reversals = await this.pg.query(
-      `SELECT * FROM br08_payment_allocations WHERE credit_note_id=$1 ORDER BY allocated_at`, [cnId]);
-    return { ...cn, payment_reversals: reversals.rows };
+    const [reversals, names] = await Promise.all([
+      this.pg.query(`SELECT * FROM br08_payment_allocations WHERE credit_note_id=$1 ORDER BY allocated_at`, [cnId]),
+      // 9 Dec 2026 (additive): numbers / names for the Finance credit-note screen
+      this.pg.query(
+        `SELECT i.invoice_number, i.invoice_type, i.customer_name, fj.job_number AS failed_job_number,
+                wj.job_number AS warranty_return_job_number, e.full_name AS issued_by_name
+           FROM br08_credit_notes cn JOIN br08_invoices i ON i.id=cn.invoice_id
+           LEFT JOIN service_jobs fj ON fj.id=cn.failed_job_id
+           LEFT JOIN service_jobs wj ON wj.id=cn.warranty_return_job_id
+           LEFT JOIN employees e ON e.id=cn.issued_by_id
+          WHERE cn.id=$1`, [cnId]),
+    ]);
+    return { ...cn, ...names.rows[0], payment_reversals: reversals.rows };
   }
 
   // ================================================================ waiver + job billing

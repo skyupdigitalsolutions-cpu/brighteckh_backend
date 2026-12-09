@@ -3714,6 +3714,22 @@ export class CompanyPolicyConfigRow {
   supplier_writeoff_authority_role!: string | null;
   @ApiProperty({ enum: ["PURCHASE","ENGINEER","SALES","STORES_QUALITY","EXTERNAL_COORD","FINANCE","MANAGEMENT","SYSTEM_ADMIN"], nullable: true })
   customer_approval_authority_role!: string | null;
+  @ApiProperty({ type: "boolean" })
+  notifications_enabled!: boolean;
+  @ApiProperty({ type: "integer" })
+  po_followup_days!: number;
+  @ApiProperty({ type: "integer" })
+  grn_followup_days!: number;
+  @ApiProperty({ type: "integer" })
+  payment_reminder_days!: number;
+  @ApiProperty({ type: "string", nullable: true })
+  notification_email_from!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  notification_email_from_name!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  notification_whatsapp_sender!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  notification_sms_sender_id!: string | null;
 }
 
 /** Row of `br11_company_policies` as returned by SELECT * */
@@ -4310,6 +4326,8 @@ export class Br11VSalesOrderLinesRow {
   invoiced_qty!: string | null;
   @ApiProperty({ type: "string", format: "decimal", nullable: true, description: "numeric, returned as decimal string" })
   outstanding_delivery_qty!: string | null;
+  @ApiProperty({ type: "string", format: "decimal", nullable: true, description: "numeric, returned as decimal string" })
+  short_closed_qty!: string | null;
 }
 
 /** Row of `br06_sales_sourcing_authorisations` as returned by SELECT * */

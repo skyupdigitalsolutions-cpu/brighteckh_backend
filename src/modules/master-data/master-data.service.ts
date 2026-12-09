@@ -20,7 +20,11 @@ export const ITEM_APPROVER = 'PURCHASE';
 
 /** Name key for duplicate matching: lower case, letters + digits only ("Bright-Tech Pvt. Ltd." = "brighttechpvtltd"). */
 export const nameKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-const digits = (s?: string | null) => (s ? s.replace(/[^0-9]/g, '').slice(-10) : null);
+/** Phone key (same rule as SQL mdm_phone_key, migration 040): digits only, last 10; fewer than 7 digits = no key. */
+const digits = (s?: string | null) => {
+  const d = s ? s.replace(/[^0-9]/g, '') : '';
+  return d.length >= 7 ? d.slice(-10) : null;
+};
 
 type Match = { id: string; code: string; name: string; status: string; reasons: string[]; blocking: boolean };
 
@@ -76,6 +80,10 @@ export class MasterDataService {
       if (e instanceof HttpException) throw e;
       const err = e as { code?: string; constraint?: string; message: string };
       if (err.code === '23505') throw new ConflictException('That code or name is already used by another record.');
+      // 040 safety net (trg_mdm_customer_unique): the API checks first, the DB refuses any duplicate that slips past.
+      if (/^This (GSTIN|phone number) is already registered to customer /.test(err.message ?? '')) {
+        throw new ConflictException({ statusCode: 409, error: 'DUPLICATE', message: err.message, duplicates: [] });
+      }
       if (err.constraint === 'customers_gstin_check') {
         throw new BadRequestException('GSTIN and state do not match: the first two digits of the GSTIN are the state code.');
       }
@@ -108,9 +116,10 @@ export class MasterDataService {
   private dupError(kind: string, matches: Match[]) {
     const block = matches.find((m) => m.blocking);
     if (block) {
+      const what = block.reasons.includes('SAME_GSTIN') ? 'GSTIN' : 'phone number';
       return new ConflictException({
         statusCode: 409, error: 'DUPLICATE',
-        message: `This GSTIN is already registered to ${kind} ${block.code} (${block.name}). Use that ${kind} instead of creating a duplicate.`,
+        message: `This ${what} is already registered to ${kind} ${block.code} (${block.name}). Use that ${kind} instead of creating a duplicate.`,
         duplicates: matches,
       });
     }
@@ -134,7 +143,7 @@ export class MasterDataService {
   async customerDuplicates(companyId: string, d: CustomerDuplicateCheckDto, c: Queryable = this.pg): Promise<Match[]> {
     const key = d.customer_name ? nameKey(d.customer_name) : null;
     const like = d.customer_name && d.customer_name.trim().length >= 3 ? likeTerm(d.customer_name) : null;
-    const mob = [digits(d.mobile), digits(d.whatsapp)].filter((x): x is string => !!x && x.length >= 7);
+    const mob = [digits(d.mobile), digits(d.whatsapp)].filter((x): x is string => !!x);
     const r = await c.query(
       `SELECT id, customer_code AS code, customer_name AS name, status, gstin, mobile, whatsapp, primary_email,
               regexp_replace(lower(customer_name), '[^a-z0-9]', '', 'g') AS k
@@ -142,21 +151,23 @@ export class MasterDataService {
         WHERE company_id=$1 AND ($2::uuid IS NULL OR id <> $2)
           AND ( ($3::text IS NOT NULL AND regexp_replace(lower(customer_name), '[^a-z0-9]', '', 'g') = $3)
              OR ($4::text IS NOT NULL AND (customer_name ILIKE $4 OR trade_name ILIKE $4))
-             OR ($5::text IS NOT NULL AND gstin = $5)
-             OR (cardinality($6::text[]) > 0 AND (right(regexp_replace(COALESCE(mobile,''), '[^0-9]', '', 'g'), 10) = ANY($6)
-                                                OR right(regexp_replace(COALESCE(whatsapp,''), '[^0-9]', '', 'g'), 10) = ANY($6)))
+             OR ($5::text IS NOT NULL AND upper(gstin) = upper($5))
+             OR (cardinality($6::text[]) > 0 AND (mdm_phone_key(mobile) = ANY($6) OR mdm_phone_key(whatsapp) = ANY($6)))
              OR ($7::text IS NOT NULL AND lower(primary_email) = lower($7)) )
         ORDER BY customer_name LIMIT 20`,
       [companyId, d.exclude_id ?? null, key || null, like, d.gstin ?? null, mob, d.primary_email ?? null]);
     return r.rows.map((x) => {
       const reasons: string[] = [];
-      if (d.gstin && x.gstin === d.gstin) reasons.push('SAME_GSTIN');
+      if (d.gstin && x.gstin?.toUpperCase() === d.gstin.toUpperCase()) reasons.push('SAME_GSTIN');
       if (key && x.k === key) reasons.push('SAME_NAME');
       else if (like) reasons.push('SIMILAR_NAME');
       if (mob.length && (mob.includes(digits(x.mobile) ?? '') || mob.includes(digits(x.whatsapp) ?? ''))) reasons.push('SAME_MOBILE');
       if (d.primary_email && x.primary_email?.toLowerCase() === d.primary_email.toLowerCase()) reasons.push('SAME_EMAIL');
-      return { id: x.id, code: x.code, name: x.name, status: x.status, reasons, blocking: reasons.includes('SAME_GSTIN') };
-    }).filter((m) => m.reasons.length);
+      // 040: GSTIN and phone are both hard blocks for customers (one record per customer; use the existing one).
+      return { id: x.id, code: x.code, name: x.name, status: x.status, reasons,
+        blocking: reasons.includes('SAME_GSTIN') || reasons.includes('SAME_MOBILE') };
+    }).filter((m) => m.reasons.length)
+      .sort((a, b) => Number(b.blocking) - Number(a.blocking));
   }
 
   async listCustomers(q: CustomerListQueryDto, actor: Actor) {
@@ -236,10 +247,15 @@ export class MasterDataService {
       await this.assertState(c, next.state_code as string | null);
       const nameChanged = nameKey(String(next.customer_name)) !== nameKey(before.customer_name);
       const gstChanged = (next.gstin ?? null) !== (before.gstin ?? null);
-      if (nameChanged || gstChanged) {
+      const mobChanged = digits(next.mobile as string | null) !== digits(before.mobile);
+      const waChanged = digits(next.whatsapp as string | null) !== digits(before.whatsapp);
+      if (nameChanged || gstChanged || mobChanged || waChanged) {
+        await c.query(`SELECT pg_advisory_xact_lock(hashtext('mdm_customer:' || $1))`, [actor.companyId]);
         const m = await this.customerDuplicates(actor.companyId, {
           customer_name: nameChanged ? String(next.customer_name) : undefined,
-          gstin: gstChanged ? (next.gstin as string | undefined) ?? undefined : undefined, exclude_id: id,
+          gstin: gstChanged ? (next.gstin as string | undefined) ?? undefined : undefined,
+          mobile: mobChanged ? (next.mobile as string | undefined) ?? undefined : undefined,
+          whatsapp: waChanged ? (next.whatsapp as string | undefined) ?? undefined : undefined, exclude_id: id,
         }, c);
         this.enforceDuplicates('customer', m, dto.confirm_not_duplicate);
       }
@@ -298,7 +314,7 @@ export class MasterDataService {
       [d.exclude_id ?? null, key || null, like, d.gstin ?? null, mob && mob.length >= 7 ? mob : null, d.email ?? null]);
     return r.rows.map((x) => {
       const reasons: string[] = [];
-      if (d.gstin && x.gstin === d.gstin) reasons.push('SAME_GSTIN');
+      if (d.gstin && x.gstin?.toUpperCase() === d.gstin.toUpperCase()) reasons.push('SAME_GSTIN');
       if (key && x.k === key) reasons.push('SAME_NAME');
       else if (like) reasons.push('SIMILAR_NAME');
       if (mob && (digits(x.mobile) === mob || digits(x.whatsapp) === mob)) reasons.push('SAME_MOBILE');

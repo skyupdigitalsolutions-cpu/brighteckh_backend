@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import request from 'supertest';
 import {
-  api, balances, BASE, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, forgedToken, ok, otherCompany, RUN, setupFixtures, tokenFor,
+  uniqueGstin, api, balances, BASE, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, forgedToken, ok, otherCompany, RUN, setupFixtures, tokenFor,
 } from './helpers';
 
 /**
@@ -984,6 +984,23 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       customer_id: f.customerId, carrier_name: 'IT Carrier', destination_address: 'IT customer site', job_ids: jobs,
     });
 
+    it('desk (9 Dec 2026): GET /dispatch/ready-jobs lists the released job (PURCHASE / MANAGEMENT only, paging conventions)', async () => {
+      const r = ok(await api('get', `/dispatch/ready-jobs?job_id=${s.job}`, P()));
+      expect(r).toMatchObject({ total: 1, page: 1, page_size: 25 });
+      expect(r.rows[0]).toMatchObject({ job_id: s.job, customer_id: f.customerId, waived: false });
+      expect(r.rows[0].released_at).toBeTruthy();
+      expect(r.rows[0].assembly_name).toBeTruthy();
+      // job2 has no BR-07 dispatch release: never listed
+      expect(ok(await api('get', `/dispatch/ready-jobs?job_id=${s.job2}`, P())).total).toBe(0);
+      expect(ok(await api('get', `/dispatch/ready-jobs?customer_id=${f.customerId}&page_size=100`, f.mgmt)).rows.map((x: any) => x.job_id))
+        .toContain(s.job);
+      fails(await api('get', '/dispatch/ready-jobs', F()), 403);
+      fails(await api('get', '/dispatch/ready-jobs', f.sales), 403);
+      fails(await api('get', '/dispatch/ready-jobs', E()), 403);
+      fails(await api('get', '/dispatch/ready-jobs?foo=1', P()), 400);
+      fails(await api('get', '/dispatch/ready-jobs?page_size=101', P()), 400);
+    });
+
     it('dispatch batch: PURCHASE only, and only BR-07 dispatch-released jobs', async () => {
       fails(await api('post', '/dispatch-batches', F(), batchBody([s.job])), 403);
       fails(await api('post', '/dispatch-batches', P(), batchBody([s.job2])), 400, /dispatch release/);
@@ -1017,6 +1034,47 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         .toMatch(/append_only/);
     });
 
+    it('desk (9 Dec 2026): dispatched batch in the register + Finance repair invoice queue; dispatched job leaves the ready list', async () => {
+      expect(ok(await api('get', `/dispatch/ready-jobs?job_id=${s.job}`, P())).total).toBe(0);
+      const reg = ok(await api('get', `/dispatch-batches?job_id=${s.job}`, P()));
+      expect(reg.total).toBe(1);
+      expect(reg.rows[0]).toMatchObject({
+        id: s.batch, stage: 'DISPATCHED', batch_status: 'DISPATCHED', challan_number: s.challan.challan_number, jobs_count: 1,
+        invoiced_jobs: 0, waived_jobs: 0, customer_id: f.customerId,
+      });
+      expect(reg.rows[0].jobs[0]).toMatchObject({ job_id: s.job, invoice_id: null, waived: false });
+      expect(Object.keys(reg.counts_by_stage).sort()).toEqual(['DELIVERED', 'DISPATCHED', 'DRAFT']);
+      expect(ok(await api('get', `/dispatch-batches?job_id=${s.job}&stage=DRAFT`, F())).total).toBe(0);
+      expect(ok(await api('get', `/dispatch-batches?search=${encodeURIComponent(s.challan.challan_number)}`, f.mgmt)).rows.map((x: any) => x.id))
+        .toContain(s.batch);
+      fails(await api('get', '/dispatch-batches', f.sales), 403);
+      fails(await api('get', '/dispatch-batches', E()), 403);
+      fails(await api('get', '/dispatch-batches?stage=SHIPPED', P()), 400);
+
+      const queue = ok(await api('get', `/repair-invoice-queue?search=${encodeURIComponent(s.challan.challan_number)}`, F()));
+      const row = queue.rows.find((x: any) => x.batch_id === s.batch);
+      expect(row).toMatchObject({
+        stage: 'DISPATCHED', challan_number: s.challan.challan_number, jobs_count: 1, jobs_to_invoice: 1,
+        customer_has_gstin: true, suggested_bill_kind: 'TAX_INVOICE',
+      });
+      fails(await api('get', '/repair-invoice-queue', P()), 403);
+      fails(await api('get', '/repair-invoice-queue', f.sales), 403);
+
+      // batch detail additive fields + the 9 Dec 2026 read locks
+      const bd = ok(await api('get', `/dispatch-batches/${s.batch}`, F()));
+      expect(bd.customer_name).toBeTruthy();
+      expect(bd.jobs[0]).toMatchObject({ job_id: s.job, invoice_id: null, waived: false });
+      expect(bd.jobs[0].assembly_name).toBeTruthy();
+      fails(await api('get', `/dispatch-batches/${s.batch}`, f.sales), 403);
+      fails(await api('get', `/dispatch-batches/${s.batch}`, E()), 403);
+      ok(await api('get', `/delivery-challans/${s.challan.id}`, f.sales));
+      fails(await api('get', `/delivery-challans/${s.challan.id}`, E()), 403);
+      fails(await api('get', `/delivery-challans/${s.challan.id}`, f.stores), 403);
+      fails(await api('get', `/jobs/${s.job}/billing`, P()), 403);
+      fails(await api('get', `/jobs/${s.job}/billing`, E()), 403);
+      expect(ok(await api('get', `/jobs/${s.job}/billing`, f.mgmt)).challan_number).toBe(s.challan.challan_number);
+    });
+
     it('GST is server-derived from place of supply: KA -> CGST 9% + SGST 9%, TN -> IGST 18%', async () => {
       const intra = ok(await api('post', '/invoices/preview', F(), { job_ids: [s.job] }));
       expect(intra.tax_regime).toBe('INTRA_STATE');
@@ -1029,7 +1087,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         expect([Number(l.cgst_rate), Number(l.sgst_rate), Number(l.igst_rate)]).toEqual([9, 9, 0]);
       }
 
-      await c.query(`UPDATE customers SET gstin='33AAACI1234A1Z5', state_code='33' WHERE id=$1`, [f.customerId]);
+      await c.query(`UPDATE customers SET gstin=$2, state_code='33' WHERE id=$1`, [f.customerId, uniqueGstin('33', 'flow-inter')]);
       try {
         const inter = ok(await api('post', '/invoices/preview', F(), { job_ids: [s.job] }));
         expect(inter.tax_regime).toBe('INTER_STATE');
@@ -1037,7 +1095,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         expect(inter).toMatchObject({ sub_total_paise: 90000, cgst_paise: 0, sgst_paise: 0, igst_paise: 16200, total_paise: 106200 });
         for (const l of inter.lines) expect([Number(l.cgst_rate), Number(l.sgst_rate), Number(l.igst_rate)]).toEqual([0, 0, 18]);
       } finally {
-        await c.query(`UPDATE customers SET gstin='29AAACI1234A1Z5', state_code='29' WHERE id=$1`, [f.customerId]);
+        await c.query(`UPDATE customers SET gstin=$2, state_code='29' WHERE id=$1`, [f.customerId, f.customerGstin]);
       }
 
       // The client can never choose the tax type or amounts.
@@ -1108,7 +1166,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         const cn = ok(await api('post', `/invoices/${cb.id}/credit-note`, F(), { reason_code: 'INVOICE_CORRECTION', reason: 'IT: re-issue as tax invoice' }));
         expect(cn).toMatchObject({ total_paise: '90000', cgst_paise: '0', sgst_paise: '0', igst_paise: '0' });
       } finally {
-        await c.query(`UPDATE customers SET gstin='29AAACI1234A1Z5', state_code='29' WHERE id=$1`, [f.customerId]);
+        await c.query(`UPDATE customers SET gstin=$2, state_code='29' WHERE id=$1`, [f.customerId, f.customerGstin]);
       }
       fails(await api('post', '/invoices/preview', F(), { job_ids: [s.job], bill_kind: 'CASH_BILL' }), 400, /has a GSTIN/);
       expect(ok(await api('post', '/invoices/preview', F(), { job_ids: [s.job] })).bill_kind).toBe('TAX_INVOICE');
@@ -1124,7 +1182,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         fiscal_year: fy, tax_regime: 'INTRA_STATE', invoice_status: 'ISSUED', credit_days: 30,
         sub_total_paise: '90000', cgst_paise: '8100', sgst_paise: '8100', igst_paise: '0', total_paise: '106200',
         balance_paise: '106200', supplier_state_code: '29', place_of_supply_state_code: '29',
-        customer_gstin: '29AAACI1234A1Z5', total_in_words: 'Rupees One Thousand Sixty Two Only',
+        customer_gstin: f.customerGstin, total_in_words: 'Rupees One Thousand Sixty Two Only',
       });
       const gap = (await c.query(`SELECT due_date - invoice_date AS d FROM br08_invoices WHERE id=$1`, [inv.id])).rows[0].d;
       expect(gap).toBe(30);
@@ -1138,6 +1196,38 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(print).toMatchObject({ document_title: 'TAX INVOICE', show_tax: true });
       expect(inv.bill_kind).toBe('TAX_INVOICE');
       expect(print.document.invoice_number).toBe(inv.invoice_number);
+    });
+
+    it('desk (9 Dec 2026): invoiced batch leaves the queue; the invoice register shows balance and jobs; invoice reads are locked', async () => {
+      const queue = ok(await api('get', `/repair-invoice-queue?search=${encodeURIComponent(s.challan.challan_number)}`, F()));
+      expect(queue.rows.find((x: any) => x.batch_id === s.batch)).toBeUndefined();
+      const reg = ok(await api('get', `/invoice-register?search=${encodeURIComponent(s.invoice.invoice_number)}&invoice_type=REPAIR`, F()));
+      const row = reg.rows.find((x: any) => x.id === s.invoice.id);
+      expect(row).toMatchObject({
+        invoice_number: s.invoice.invoice_number, invoice_type: 'REPAIR', bill_kind: 'TAX_INVOICE', invoice_status: 'ISSUED',
+        total_paise: '106200', amount_paid_paise: '0', balance_paise: '106200', overdue: false,
+        challan_numbers: [s.challan.challan_number], credit_note_id: null,
+      });
+      expect(row.job_numbers).toHaveLength(1);
+      expect(Object.keys(reg.counts_by_status).sort()).toEqual(['CANCELLED', 'ISSUED', 'PAID', 'PARTIALLY_PAID']);
+      expect(ok(await api('get', `/invoice-register?customer_id=${f.customerId}&open=true&page_size=100`, f.mgmt)).rows.map((x: any) => x.id))
+        .toContain(s.invoice.id);
+      expect(ok(await api('get', `/invoice-register?customer_id=${f.customerId}&open=false&page_size=100`, F())).rows.map((x: any) => x.id))
+        .not.toContain(s.invoice.id);
+      fails(await api('get', '/invoice-register', P()), 403);
+      fails(await api('get', '/invoice-register', f.sales), 403);
+      fails(await api('get', '/invoice-register?open=yes', F()), 400);
+      const bd = ok(await api('get', `/dispatch-batches?job_id=${s.job}`, P()));
+      expect(bd.rows[0]).toMatchObject({ invoiced_jobs: 1 });
+      expect(bd.rows[0].jobs[0].invoice_id).toBe(s.invoice.id);
+
+      for (const path of [`/invoices/${s.invoice.id}`, `/invoices/${s.invoice.id}/print`, '/invoices']) {
+        fails(await api('get', path, P()), 403);
+        fails(await api('get', path, E()), 403);
+        fails(await api('get', path, f.stores), 403);
+      }
+      ok(await api('get', `/invoices/${s.invoice.id}`, f.sales));
+      ok(await api('get', `/invoices/${s.invoice.id}`, f.mgmt));
     });
 
     it('numbering is per company AND per FY (DB function; rolled back)', async () => {
@@ -1195,6 +1285,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       const pod = ok(await api('post', `/dispatch-batches/${s.batch}/proof-of-delivery`, P(), body));
       expect(pod.delivered_on).toBeTruthy();
       fails(await api('post', `/dispatch-batches/${s.batch}/proof-of-delivery`, P(), body), 400, /unique|duplicate/i);
+      // desk (9 Dec 2026): the batch is now DELIVERED in the register
+      const reg = ok(await api('get', `/dispatch-batches?job_id=${s.job}&stage=DELIVERED`, P()));
+      expect(reg.rows[0]).toMatchObject({ id: s.batch, stage: 'DELIVERED', received_by_name: 'Customer stores' });
+      expect(reg.rows[0].delivered_on).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     });
 
     it('partial payment keeps the job open; the balance-clearing payment closes it (FINANCE only)', async () => {
@@ -1230,6 +1324,15 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         `SELECT reason FROM job_status_history WHERE job_id=$1 AND new_status='CLOSED'`, [s.job]);
       expect(hist.rows[0].reason).toMatch(/fully paid/);
       s.receipts = [r1.id, r2.id];
+      // 9 Dec 2026: receipt read adds names; Finance / Management only
+      const rd = ok(await api('get', `/payments/${r2.id}`, F()));
+      expect(rd.customer_name).toBeTruthy();
+      expect(rd.allocations[0]).toMatchObject({ invoice_type: 'REPAIR' });
+      ok(await api('get', `/payments/${r2.id}`, f.mgmt));
+      fails(await api('get', `/payments/${r2.id}`, f.sales), 403);
+      fails(await api('get', `/payments/${r2.id}`, P()), 403);
+      expect(ok(await api('get', `/invoice-register?search=${encodeURIComponent(s.invoice.invoice_number)}`, F())).rows
+        .find((x: any) => x.id === s.invoice.id)).toMatchObject({ invoice_status: 'PAID', balance_paise: '0' });
     });
 
     it('warranty credit note (within the warranty from POD) cancels the invoice and returns payments to the receipts', async () => {
@@ -1252,6 +1355,12 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(cn).toMatchObject({ total_paise: '106200', payments_reversed_paise: '106200', reason_code: 'WARRANTY_FAILURE' });
       expect(cn.warranty_end_date).toBeTruthy();
       expect(cn.payment_reversals).toHaveLength(2);
+      // 9 Dec 2026: additive names on the credit-note read; Finance / Management only
+      expect(cn).toMatchObject({ invoice_number: s.invoice.invoice_number, invoice_type: 'REPAIR' });
+      expect(cn.failed_job_number).toBeTruthy();
+      ok(await api('get', `/credit-notes/${cn.id}`, f.mgmt));
+      fails(await api('get', `/credit-notes/${cn.id}`, f.sales), 403);
+      fails(await api('get', `/credit-notes/${cn.id}`, P()), 403);
 
       const inv = ok(await api('get', `/invoices/${s.invoice.id}`, F()));
       expect(inv).toMatchObject({ invoice_status: 'CANCELLED', amount_paid_paise: '0' });
@@ -1348,6 +1457,41 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       s.case = cs;
     });
 
+    it('desk (9 Dec 2026): case register + customer-job picker; case detail adds names and is role-locked', async () => {
+      for (const who of [f.sales, P(), F(), f.mgmt]) {
+        const r = ok(await api('get', `/support-desk/cases?search=${encodeURIComponent(s.case.case_number)}`, who));
+        expect(r.rows.find((x: any) => x.id === s.case.id)).toMatchObject({
+          case_status: 'REGISTERED', customer_id: f.customerId, original_job_id: s.job, repeat_jobs: 0, current_resolution: null,
+          open_credit_note_requests: 0, warranty_status: 'IN_WARRANTY',
+        });
+      }
+      const page = ok(await api('get', '/support-desk/cases?status=REGISTERED,UNDER_REVIEW', P()));
+      expect(Object.keys(page.counts_by_status).sort()).toEqual(['CANCELLED', 'CLOSED', 'DECIDED', 'ON_HOLD', 'REGISTERED', 'UNDER_REVIEW']);
+      fails(await api('get', '/support-desk/cases', E()), 403);
+      fails(await api('get', '/support-desk/cases', f.stores), 403);
+      fails(await api('get', '/support-desk/cases?status=OPEN', P()), 400);
+      fails(await api('get', '/support-desk/cases?bogus=1', P()), 400);
+
+      const jobs = ok(await api('get', `/support-desk/customer-jobs?customer_id=${f.customerId}&page_size=100`, f.sales));
+      expect(jobs.rows.find((x: any) => x.job_id === s.job)).toMatchObject({
+        challan_number: s.challan.challan_number, warranty_status: 'IN_WARRANTY', warranty_months: 3,
+      });
+      expect(jobs.rows.map((x: any) => x.job_id)).not.toContain(s.job2); // never dispatched
+      expect(ok(await api('get', `/support-desk/customer-jobs?case_id=${s.case.id}&page_size=100`, P())).rows.map((x: any) => x.job_id))
+        .toContain(s.job);
+      fails(await api('get', '/support-desk/customer-jobs', f.sales), 400, /Customer is required/);
+      fails(await api('get', `/support-desk/customer-jobs?customer_id=${f.customerId}`, E()), 403);
+
+      const d = ok(await api('get', `/support-cases/${s.case.id}`, f.sales));
+      expect(d.customer_name).toBeTruthy();
+      expect(d.employee_names[f.sales]).toBeTruthy();
+      expect(d.original_job).toMatchObject({ id: s.job, challan_number: s.challan.challan_number });
+      ok(await api('get', `/support-cases/${s.case.id}`, E()));
+      ok(await api('get', `/support-cases/${s.case.id}`, F()));
+      fails(await api('get', `/support-cases/${s.case.id}`, f.stores), 403);
+      fails(await api('get', `/support-cases/${s.case.id}`, f.admin), 403);
+    });
+
     it('unlocated original job: enquiry goes to the unmatched queue; only Purchase matches it', async () => {
       const cs = ok(await api('post', '/support-cases', f.sales,
         caseBody({ complaint_type: 'WARRANTY_ENQUIRY', customer_reference: 'old DC 123' })));
@@ -1358,6 +1502,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(m).toMatchObject({ original_job_id: s.job, original_invoice_id: s.inv2.id, warranty_status: 'IN_WARRANTY' });
       fails(await api('post', `/support-cases/${cs.id}/match-original-job`, P(), { original_job_id: s.job }), 400, /already matched/);
       s.case2 = m;
+      expect(ok(await api('get', '/support-desk/cases?unmatched=false&page_size=100', P())).rows.map((x: any) => x.id)).toContain(m.id);
     });
 
     it('028: case warranty end = POD + the assembly warranty term (default 3 months; a set term is read at match)', async () => {
@@ -1439,6 +1584,12 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       const ret = await newReturnJob('R1');
       expect(ret.job.job_number).toMatch(/^JOB-BLR-\d{6}$/); // allocated by BR-02's own counter
       expect(ret.job.inward_id).toBe(ret.jin);
+      // desk (9 Dec 2026): the new return job is a candidate that still needs the BR-02 repeat link
+      const cand = async () => ok(await api('get', `/support-desk/repeat-candidates?case_id=${s.case.id}&page_size=100`, P()))
+        .rows.find((x: any) => x.job_id === ret.job.id);
+      expect(await cand()).toMatchObject({ action: 'LINK_AND_ATTACH', repeat_ref: null });
+      fails(await api('get', `/support-desk/repeat-candidates?case_id=${s.case.id}`, f.sales), 403);
+      fails(await api('get', '/support-desk/repeat-candidates', P()), 400);
       fails(await api('post', `/jobs/${ret.job.id}/repeat-link`, E(), { repeat_of_job_id: s.job, return_reason: 'x' }), 403);
       fails(await api('post', `/jobs/${ret.job.id}/repeat-link`, P(), { repeat_of_job_id: s.job2, return_reason: 'x' }),
         400, /never dispatched/);
@@ -1448,6 +1599,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/jobs/${ret.job.id}/repeat-link`, P(), { repeat_of_job_id: s.job, return_reason: 'x' }),
         400, /already linked/);
       s.rep1 = ret.job.id;
+      expect(await cand()).toMatchObject({ action: 'ATTACH', repeat_ref: 'R01' });
 
       // Attach to the case: Purchase only, and only a BR-02 repeat of THIS case's original job.
       fails(await api('post', `/support-cases/${s.case.id}/repeat-jobs`, f.sales, { repeat_job_id: s.rep1 }), 403);
@@ -1456,6 +1608,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(cs.repeat_jobs).toHaveLength(1);
       expect(cs.repeat_jobs[0]).toMatchObject({ repeat_job_id: s.rep1, repeat_ref: 'R01' });
       expect(cs.original_job.id).toBe(s.job);
+      expect(await cand()).toBeUndefined(); // attached jobs leave the candidate list
     });
 
     it('technical assessment only by the current accepted engineer of the repeat job', async () => {
@@ -1466,6 +1619,14 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/support-cases/${s.case.id}/technical-assessments`, P(), body), 403);
       const cs = ok(await api('post', `/support-cases/${s.case.id}/technical-assessments`, E(), body));
       expect(cs.technical_assessments[0]).toMatchObject({ outcome: 'REPEAT_FAULT', assessed_by_id: f.engineer });
+    });
+
+    it('desk (9 Dec 2026): engineer assessment worklist = repeat jobs where the caller is the current accepted engineer', async () => {
+      const r = ok(await api('get', `/engineer/support-assessments?search=${encodeURIComponent(s.case.case_number)}`, E()));
+      expect(r.rows.find((x: any) => x.repeat_job_id === s.rep1)).toMatchObject({ case_id: s.case.id, assessments: 1, latest_outcome: 'REPEAT_FAULT' });
+      expect(ok(await api('get', `/engineer/support-assessments?pending=true&search=${encodeURIComponent(s.case.case_number)}`, E())).rows
+        .find((x: any) => x.repeat_job_id === s.rep1)).toBeUndefined();
+      fails(await api('get', '/engineer/support-assessments', P()), 403);
     });
 
     it('claim decision is BLOCKED while the approver role is CLIENT-UNCONFIRMED; config is SYSTEM_ADMIN only', async () => {
@@ -1522,6 +1683,15 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(ok(await api('get', `/invoices/${s.inv2.id}`, F())).invoice_status).toBe('ISSUED');
       expect(cs.closure_blocker).toMatch(/pending with Finance/);
       s.cnReq = cs.credit_note_requests[0].id;
+      const inbox = ok(await api('get', '/support-desk/credit-note-requests?status=REQUESTED&page_size=100', F()));
+      expect(inbox.rows.find((x: any) => x.id === s.cnReq)).toMatchObject({
+        case_id: s.case.id, case_number: s.case.case_number, invoice_id: s.inv2.id, resolution: 'REFUND_REVIEW', credit_note_id: null,
+      });
+      expect(Object.keys(inbox.counts_by_status).sort()).toEqual(['DECLINED', 'FULFILLED', 'REQUESTED']);
+      fails(await api('get', '/support-desk/credit-note-requests', P()), 403);
+      fails(await api('get', '/support-desk/credit-note-requests', f.sales), 403);
+      expect(ok(await api('get', `/support-desk/cases?search=${encodeURIComponent(s.case.case_number)}`, F())).rows
+        .find((x: any) => x.id === s.case.id)).toMatchObject({ open_credit_note_requests: 1, current_resolution: 'REFUND_REVIEW' });
       expect(await dbRejects(c,
         `INSERT INTO br09_credit_note_requests(company_id,case_id,decision_id,invoice_id,failed_job_id,requested_by_id)
          SELECT company_id,case_id,decision_id,invoice_id,failed_job_id,requested_by_id FROM br09_credit_note_requests WHERE id=$1`,
@@ -1545,6 +1715,8 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/credit-note-requests/${s.cnReq}/decline`, F(), {}), 400);
       fails(await api('post', `/credit-note-requests/${s.cnReq}/decline`, F(), { reason: 'too late' }), 400, /FULFILLED/);
       expect(ok(await api('get', `/support-cases/${s.case.id}`, P())).credit_note_requests[0].request_status).toBe('FULFILLED');
+      expect(ok(await api('get', '/support-desk/credit-note-requests?status=FULFILLED&page_size=100', f.mgmt)).rows
+        .find((x: any) => x.id === s.cnReq)).toMatchObject({ credit_note_id: r.credit_note.id, credit_note_number: r.credit_note.credit_note_number });
     });
 
     it('case closure is independent of job closure (Purchase only; needs a RESOLUTION communication)', async () => {

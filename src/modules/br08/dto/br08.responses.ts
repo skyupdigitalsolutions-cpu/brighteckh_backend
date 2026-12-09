@@ -31,9 +31,19 @@ export class DispatchBatchCreated extends Br08DispatchBatchesRow {
 
 export class DispatchBatchJob extends Br08DispatchBatchJobsRow {
   @ApiProperty() job_number!: string;
+  @ApiProperty() job_status!: string;
+  @ApiProperty() assembly_name!: string;
+  @ApiProperty({ type: 'string', nullable: true }) serial_number!: string | null;
+  @ApiProperty({ type: 'string', format: 'uuid', nullable: true, description: 'Live invoice holding the job' }) invoice_id!: string | null;
+  @ApiProperty({ type: 'string', nullable: true }) invoice_number!: string | null;
+  @ApiProperty({ description: 'Closed by a Sales no-charge waiver' }) waived!: boolean;
 }
 
 export class DispatchBatchDetail extends Br08DispatchBatchesRow {
+  @ApiProperty() customer_name!: string;
+  @ApiProperty() customer_code!: string;
+  @ApiProperty({ type: 'string', nullable: true }) created_by_name!: string | null;
+  @ApiProperty({ type: 'string', nullable: true }) dispatched_by_name!: string | null;
   @ApiProperty({ type: [DispatchBatchJob] }) jobs!: DispatchBatchJob[];
   @ApiProperty({ type: Br08DeliveryChallansRow, nullable: true }) delivery_challan!: Br08DeliveryChallansRow | null;
   @ApiProperty({ type: Br08DeliveryAcknowledgementsRow, nullable: true }) proof_of_delivery!: Br08DeliveryAcknowledgementsRow | null;
@@ -102,14 +112,25 @@ export class ReceiptAllocation extends Br08PaymentAllocationsRow {
   @ApiProperty() invoice_status!: string;
   @ApiProperty({ description: PAISE }) total_paise!: string;
   @ApiProperty({ description: PAISE }) amount_paid_paise!: string;
+  @ApiProperty({ enum: ['REPAIR', 'PRODUCT_SALES'] }) invoice_type!: string;
+  @ApiProperty({ type: 'string', nullable: true }) allocated_by_name!: string | null;
 }
 
 export class ReceiptDetail extends Br08PaymentReceiptsRow {
+  @ApiProperty() customer_name!: string;
+  @ApiProperty() customer_code!: string;
+  @ApiProperty({ type: 'string', nullable: true }) recorded_by_name!: string | null;
   @ApiProperty({ description: PAISE }) unallocated_paise!: string;
   @ApiProperty({ type: [ReceiptAllocation] }) allocations!: ReceiptAllocation[];
 }
 
 export class CreditNoteDetail extends Br08CreditNotesRow {
+  @ApiProperty() invoice_number!: string;
+  @ApiProperty({ enum: ['REPAIR', 'PRODUCT_SALES'] }) invoice_type!: string;
+  @ApiProperty({ description: 'Customer name as printed on the invoice' }) customer_name!: string;
+  @ApiProperty({ type: 'string', nullable: true }) failed_job_number!: string | null;
+  @ApiProperty({ type: 'string', nullable: true }) warranty_return_job_number!: string | null;
+  @ApiProperty({ type: 'string', nullable: true }) issued_by_name!: string | null;
   @ApiProperty({ type: [Br08PaymentAllocationsRow], description: 'Negative allocations returning paid amounts to their receipts' })
   payment_reversals!: Br08PaymentAllocationsRow[];
 }

@@ -76,6 +76,23 @@ export function fails(res: Response, status: number, msg?: RegExp) {
 
 export const idem = () => `it-${RUN}-${randomUUID()}`;
 
+/**
+ * A valid GSTIN that is unique per run + tag (migration 040 refuses two customers of one company with the same GSTIN):
+ * state + 5 letters + 4 digits + letter + 1Z5, derived from a hash of RUN and the tag.
+ */
+export function uniqueGstin(state = '29', tag = ''): string {
+  const h = createHmac('sha256', 'it-gstin').update(`${RUN}|${tag}`).digest();
+  const L = (i: number) => String.fromCharCode(65 + (h[i] % 26));
+  const digits = String(h.readUInt32BE(8) % 10000).padStart(4, '0');
+  return `${state}${L(0)}${L(1)}${L(2)}${L(3)}${L(4)}${digits}${L(5)}1Z5`;
+}
+
+/** A 10-digit Indian mobile number unique per run + tag (040 also refuses a shared phone number). */
+export function uniqueMobile(tag = ''): string {
+  const h = createHmac('sha256', 'it-mobile').update(`${RUN}|${tag}`).digest();
+  return `9${String(h.readUInt32BE(0) % 1_000_000_000).padStart(9, '0')}`;
+}
+
 // ---------------------------------------------------------------- DB (fixtures + read-back only)
 
 export async function db(): Promise<Client> {
@@ -119,7 +136,7 @@ export interface Fixtures {
   companyId: string;
   purchase: string; purchase2: string; engineer: string; sales: string; stores: string;
   finance: string; admin: string; mgmt: string;
-  customerId: string; custodyLocationId: string; assemblyId: string;
+  customerId: string; customerGstin: string; custodyLocationId: string; assemblyId: string;
   loc: Record<string, string>;
 }
 
@@ -159,11 +176,12 @@ export async function setupFixtures(c: Client): Promise<Fixtures> {
   const admin = await emp('ADM', 'SYSTEM_ADMIN');
   const mgmt = await emp('MGT', 'MANAGEMENT');
 
+  // GST fields for BR-08: Karnataka (29) -- same state as BLR -> CGST+SGST by default. Unique per run (040).
+  const customerGstin = uniqueGstin('29', 'fixture');
   const customerId = (await c.query(
-    // GST fields for BR-08: Karnataka (29) -- same state as BLR -> CGST+SGST by default.
     `INSERT INTO customers(company_id,customer_code,customer_name,status,gstin,state_code,billing_address,credit_days)
-     VALUES ($1,$2,$3,'APPROVED','29AAACI1234A1Z5','29','IT billing address, Bengaluru',30) RETURNING id`,
-    [companyId, `IT-CUST-${RUN}`, `IT Customer ${RUN}`],
+     VALUES ($1,$2,$3,'APPROVED',$4,'29','IT billing address, Bengaluru',30) RETURNING id`,
+    [companyId, `IT-CUST-${RUN}`, `IT Customer ${RUN}`, customerGstin],
   )).rows[0].id;
   const custodyLocationId = (await c.query(
     `INSERT INTO custody_locations(company_id,location_code,location_name) VALUES ($1,$2,$3) RETURNING id`,
@@ -188,7 +206,7 @@ export async function setupFixtures(c: Client): Promise<Fixtures> {
     if (!loc[role]) throw new Error(`no active ${role} inventory location for BLR`);
   }
 
-  return { companyId, purchase, purchase2, engineer, sales, stores, finance, admin, mgmt, customerId, custodyLocationId, assemblyId, loc };
+  return { companyId, purchase, purchase2, engineer, sales, stores, finance, admin, mgmt, customerId, customerGstin, custodyLocationId, assemblyId, loc };
 }
 
 /**

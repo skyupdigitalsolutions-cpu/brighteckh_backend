@@ -10,6 +10,13 @@ import {
 } from './dto/br09.dto';
 
 interface Actor { id: string; role: string; companyId: string }
+
+/** Employee-id columns on the BR-09 case view (actor columns only). */
+const CASE_ACTOR_KEYS = new Set([
+  'registered_by_id', 'matched_by_id', 'assigned_to_id', 'closed_by_id', 'held_by_id', 'last_resumed_by_id', 'cancelled_by_id',
+  'linked_by_id', 'assessed_by_id', 'decided_by_id', 'approved_by_id', 'requested_by_id', 'resolved_by_id', 'sent_by_id',
+  'recorded_by_id', 'reviewed_by_id',
+]);
 type Queryable = { query: (text: string, params?: any[]) => Promise<{ rows: any[] }> };
 
 /**
@@ -255,21 +262,54 @@ export class Br09Service {
       q(`SELECT * FROM br09_case_evidence WHERE case_id=$1 ORDER BY recorded_at`),
       q(`SELECT r.* FROM br09_refund_replacement_reviews r JOIN br09_claim_decisions d ON d.id=r.decision_id WHERE d.case_id=$1`),
     ]);
+    // 9 Dec 2026 (additive): equipment + dispatch / POD of the original job for the case screens
     const original = c.original_job_id
-      ? (await this.pg.query(`SELECT id, job_number, status, closed_at FROM service_jobs WHERE id=$1`, [c.original_job_id])).rows[0]
+      ? (await this.pg.query(
+          `SELECT sj.id, sj.job_number, sj.status, sj.closed_at, a.assembly_name, u.serial_number,
+                  dc.challan_number, to_char(b.dispatch_date, 'YYYY-MM-DD') AS dispatch_date
+             FROM service_jobs sj
+             JOIN inward_equipment_units u ON u.id=sj.unit_id
+             JOIN inward_equipment_groups g ON g.id=u.group_id
+             JOIN assemblies a ON a.id=g.assembly_id
+             LEFT JOIN br08_dispatch_batch_jobs bj ON bj.job_id=sj.id
+             LEFT JOIN br08_dispatch_batches b ON b.id=bj.batch_id
+             LEFT JOIN br08_delivery_challans dc ON dc.batch_id=b.id
+            WHERE sj.id=$1`, [c.original_job_id])).rows[0]
       : null;
+    const customer = (await this.pg.query(
+      `SELECT customer_name, customer_code FROM customers WHERE id=$1`, [c.customer_id])).rows[0];
     const invoice = c.original_invoice_id
       ? (await this.pg.query(`SELECT id, invoice_number, invoice_status, total_paise, cancelled_by_credit_note_id FROM br08_invoices WHERE id=$1`,
           [c.original_invoice_id])).rows[0]
       : null;
     const blocker = ['CLOSED', 'CANCELLED'].includes(c.case_status) ? null
       : (await this.pg.query(`SELECT br09_closure_blocker($1) AS b`, [caseId])).rows[0].b;
-    return {
-      ...c, original_job: original, original_invoice: invoice, closure_blocker: blocker,
+    const view = {
+      ...c, customer_name: customer?.customer_name ?? null, customer_code: customer?.customer_code ?? null,
+      original_job: original, original_invoice: invoice, closure_blocker: blocker,
       repeat_jobs: repeatJobs, technical_assessments: assessments, decisions, goodwill_approvals: goodwill,
       credit_note_requests: cnRequests, communications: comms, sla, feedback: feedback[0] ?? null,
       evidence, refund_replacement_reviews: rrReviews,
     };
+    return { ...view, employee_names: await this.employeeNames(view, actor) };
+  }
+
+  /** { employee id -> full name } for every actor id on the case view (own company only; additive, 9 Dec 2026). */
+  private async employeeNames(view: unknown, actor: Actor): Promise<Record<string, string>> {
+    const ids = new Set<string>();
+    const walk = (v: unknown) => {
+      if (Array.isArray(v)) { v.forEach(walk); return; }
+      if (!v || typeof v !== 'object' || v instanceof Date) return;
+      for (const [k, x] of Object.entries(v)) {
+        if (CASE_ACTOR_KEYS.has(k) && typeof x === 'string') ids.add(x);
+        else if (x && typeof x === 'object') walk(x);
+      }
+    };
+    walk(view);
+    if (!ids.size) return {};
+    const r = await this.pg.query(`SELECT id, full_name FROM employees WHERE company_id=$1 AND id = ANY($2::uuid[])`,
+      [actor.companyId, [...ids]]);
+    return Object.fromEntries(r.rows.map((x: { id: string; full_name: string }) => [x.id, x.full_name]));
   }
 
   async listCases(q: ListCasesQueryDto, actor: Actor) {

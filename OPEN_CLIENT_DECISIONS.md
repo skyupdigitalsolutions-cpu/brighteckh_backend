@@ -15,7 +15,7 @@ Contents:
 
 1. Configuration check: live staging versus your confirmed answers
 2. Section A: already confirmed and loaded
-3. Section B: still open, by module (**96 decisions**)
+3. Section B: still open, by module (**108 decisions**)
 4. Information we need from you (data, not decisions)
 
 ---
@@ -86,7 +86,7 @@ These are your answers. They are in force, and a System Admin can change each on
 
 ---
 
-## 3. Section B: still open (96 decisions)
+## 3. Section B: still open (104 decisions)
 
 ### Repair quotes and pricing
 
@@ -219,18 +219,36 @@ These are your answers. They are in force, and a System Admin can change each on
 
 | # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
 |---|---|---|---|---|---|
-| B-86 | Who approves a new customer | BR-01 D02 | Customers (Sales adds; Settings › Authorisers › New customer approval) | **BLOCKED**: no approver is set, so new customers stay Pending approval. A pending customer can be used on a repair inward; product quotes, sales orders and invoices need it approved | Which role approves new customers (e.g. Management or Finance)? |
+| ~~B-86~~ | ~~Who approves a new customer~~ | BR-01 D02 | Customers; Settings › Authorisers › New customer approval | **DEFAULT LOADED 9 Dec 2026** (migration 040): Purchase approves new customers. The System Admin can change it in Settings › Authorisers | Confirm Purchase, or name another role |
 | ~~B-87~~ | ~~Who approves a new supplier~~ | BR-01 D03 | Suppliers | **RESOLVED 8 Dec 2026**: no supplier approval. Purchase owns suppliers end to end, so a supplier Purchase saves is Active at once (no pending state, no approver setting) | — |
 | B-88 | Same person creates and approves | — | Customers, items (not suppliers: N/A, no supplier approval since B-87) | **NOT ENFORCED**: if the creator's role is also the approver role, they can approve their own record (items: Purchase creates and approves) | Must a different person approve (maker-checker)? |
 | B-89 | Who approves items, assemblies and equipment models | BR-01B | Stock › Items / Assemblies / Equipment models | **DEFAULT**: Purchase approves (one step). BR-01B proposes a technical review plus a data-steward approval | Confirm Purchase, or name the two approvers |
 | B-90 | Code formats | — | All masters | **DEFAULT**: customers `CUST-BLR-000001` (per company), suppliers `SUP-00001`, equipment models `EQM-000001`, items / assemblies the 12-digit class code issued when the draft is saved | Confirm the formats, and whether an item code is issued at save or only at approval |
-| B-91 | Two customers with the same GSTIN | — | New customer / supplier | **DEFAULT**: refused (use the existing record). Branches that share one GSTIN cannot be separate customers | Allow branches with one GSTIN? |
+| B-91 | Two customers with the same GSTIN or phone number | — | New customer / supplier | **DEFAULT** (040, enforced by the database): a second customer with the same GSTIN, or the same mobile / WhatsApp number (last 10 digits), is refused in the same company; the form offers "Use this customer". Branches that share one GSTIN or one phone cannot be separate customers. Older duplicates already on staging stay as they are | Allow branches with one GSTIN / one phone? |
 | B-92 | Changing an approved customer or a saved supplier | — | Customers, suppliers | **NOT BUILT**: only pending or rejected customers can be edited, and a saved supplier (always Active now) has no edit screen; a new address / phone / GSTIN has no path | Who may change an approved customer or a supplier, and does a customer change need re-approval? |
 | B-93 | Who adds customers | — | Customers; Inward | **DEFAULT**: Sales only (+ New customer in New enquiry). Purchase cannot add a walk-in repair customer at inward; it asks Sales | Should Purchase also add customers (at inward)? |
 | B-94 | Customer and supplier fields not built | BR-01C | Customers, suppliers | **NOT BUILT**: party type, business vertical, credit limit, several contacts / addresses per customer, supplier quality status and approved categories | Which of these do you need, and are any mandatory? |
 | B-95 | Who maintains HSN codes | — | Masters › HSN codes (Finance), Stock › HSN codes (Purchase) | **DEFAULT**: Finance and Purchase can enter or correct the HSN code of any item, at any status | Confirm, or keep it to Finance only |
 | B-96 | Pending customer on a product enquiry | 11A-03 | New enquiry | **DEFAULT**: the screen offers approved customers only; the server also accepts a pending customer on an enquiry (as on a repair inward). Quote issue, orders and invoices refuse a pending customer | Confirm, or refuse pending customers on enquiries too |
 | B-97 | Code dictionary (item / assembly classes) | BR-01A | New item / New assembly | **BLOCKED for new classes**: only 4 item classes and 1 assembly class are loaded, so new parts can only use those | Send the approved BR-01A code dictionary to load |
+
+### Repair, sales delivery, job control and notifications (added 9 December 2026)
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-98 | Repair with no parts / parts reserved but not issued | — | Engineer → Repair | **DEFAULT** (038): a labour-only or no-fault job can be repaired, tested and released with no parts. If parts are reserved for the job but not yet issued, the repair cannot start until Purchase issues them | Should an engineer be able to start work while reserved parts are still waiting? |
+| B-99 | Short-closed sales order line already invoiced | 11C-07 | Purchase → Sales order → Short-close | **NOT BUILT**: short-closing records that the balance will not be delivered. With "invoice at dispatch", goods invoiced but never delivered need a credit; the system does not raise one automatically (Finance must use a credit note) | How is the undelivered, already-invoiced balance credited? Who may short-close (built: Purchase)? |
+| B-100 | Customer de-duplication scope | — | New customer | **DEFAULT**: one customer per GSTIN and per phone number within a company (BLR / CHN). The system has 2 companies, not 6 branches: branches inside a company share one customer list. Phone number stays optional | Should the check be per branch (needs branches in the system) or across both companies? |
+| B-101 | Does a job on hold pause its SLA clocks | — | Purchase → Job → Put on hold | **DEFAULT**: no, the clocks keep running (the hold is recorded with "pause SLA = no") | Should a hold pause SLA timers, and does that need approval? |
+| B-102 | Who may hold, resume or cancel a job | — | Purchase → Job header | **DEFAULT**: Purchase only, with a reason. Cancel is refused while the job is invoiced, dispatched, holds parts or reservations, has an open supplier PO or an open session; a cancelled job never reopens. The customer is not told automatically | Confirm the role, and whether the customer must be informed / the unit returned (no path yet) |
+| B-103 | Who receives each in-app alert | — | Bell icon, every role | **DEFAULT**: role-wide alerts go to every active user of that role (e.g. all Purchase users get "Inspection report to review"). "Dispatch to release" goes to Purchase (only Purchase can release). Management gets report-access approvals only: there is no approval-above-limit workflow and no KPI sign-off workflow to alert on | Confirm the recipients; name the Management approvals and KPI sign-off you want alerts for |
+| B-104 | Reminder rules | — | Bell icon; outbox | **DEFAULT**: PO not acknowledged 3 days after release (repeats every 3 days); no GRN 5 days after the supplier acknowledged; GRN not posted after 5 days; invoice due within 3 days (Finance only) and unpaid 3 days after the due date (Finance + customer reminder, repeats every 3 days). Periods are editable in Settings › Notifications | Confirm the rules and whether reminders repeat |
+| B-105 | Message wording | — | Settings › Notifications; outbox | **NOT SENT**: default English templates exist for quote sent, PO released / follow-up, invoice raised and payment reminder, but none is approved, so nothing is sent even when sending is switched on | Approve or rewrite each template; list the WhatsApp template names Meta approved |
+| B-106 | Who may read priced records | — | Quotes, sales orders | **DEFAULT**: repair quotes = Purchase, Sales, Finance, Management; quote responses = Purchase, Sales, Management; product enquiries / quotes / orders / outwards = Sales, Purchase, Finance, Management. Engineers, Stores and the System Admin are refused. BOM lines = Purchase only | Confirm |
+| B-107 | Cancelling a dispatch batch | — | Purchase › Dispatch | **NOT BUILT**: a dispatch batch cannot be cancelled once created; a wrong batch has no undo path | Say whether a DRAFT batch may be cancelled, and by whom |
+| B-108 | Payment modes | — | Finance › Receipts | **DEFAULT**: the receipt form offers a fixed list (NEFT, RTGS, IMPS, UPI, cheque, cash, other) | Confirm the list |
+| B-109 | When Sales asks for customer feedback on a warranty case | — | Support cases | **DEFAULT**: the "Record customer feedback" button shows once the case is DECIDED or CLOSED (one feedback per case) | Confirm the timing |
+| B-110 | Who may list all support cases | — | Support cases | **DEFAULT**: the desk lists are role-locked (all roles except Stores and System Admin); the older raw list of cases / credit-note requests is still readable by every signed-in role | Confirm, so the raw list can be locked to the same roles |
 
 ### Sign-in and passwords
 
@@ -253,7 +271,11 @@ These are not policy choices. The system is waiting for the values.
 5. **Warranty period per equipment model**: none set, so all 350 models use the 3-month default.
 6. **Holiday list** for each company: none loaded.
 7. **RMA turnaround target** (working days): configurable, no value yet.
+8. **WhatsApp Business API** (for external notifications): the Meta access token, the phone-number id per sender, and the names of the approved message templates. Until then WhatsApp messages are only logged.
+9. **Email sender**: an SMTP account (host, port, user, password) and the sender address / name per company. Until then email messages are only logged.
+10. **SMS gateway**: the provider, its API address and token, and the DLT-registered sender id and templates. Until then SMS messages are only logged.
+11. **Sender identity per branch** (6 branches): which email address, WhatsApp number and SMS sender id each branch sends from. The system holds one identity per company (BLR / CHN) today; per-branch senders need the branches to exist in the system (see B-100).
 
 ---
 
-**Totals: 96 open decisions (section 3) and 7 items of information to supply (section 4).**
+**Totals: 108 open decisions (section 3) and 11 items of information to supply (section 4).**

@@ -64,6 +64,12 @@ export class RepairStatusResponse {
   @ApiProperty({ type: TestRunsResponse }) tests!: TestRunsResponse;
   @ApiProperty({ type: [Br07TechnicalHandoffsRow] }) handoffs!: Br07TechnicalHandoffsRow[];
   @ApiProperty({ type: Br07DispatchReleasesRow, nullable: true }) dispatch_release!: Br07DispatchReleasesRow | null;
+  @ApiProperty({
+    type: String, nullable: true,
+    description: 'Why the CALLER cannot start a repair session now (plain text), or null. Zero parts is allowed (038): only '
+      + 'unacknowledged issued parts or reserved-but-unissued parts block the start.',
+  })
+  repair_start_blocker!: string | null;
 }
 
 // ---------------------------------------------------------------- write responses

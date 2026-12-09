@@ -43,6 +43,7 @@ export class Br05Controller {
   }
 
   @Get('jobs/:id/quote-responses')
+  @Roles(Role.PURCHASE, Role.SALES, Role.MANAGEMENT)
   @ApiOperation({ summary: "Customer quote responses, newest first (+ the BR-04 quote revision each one refers to)" })
   @ApiOkResponse({ type: [QuoteResponseEvent] })
   getQuoteResponses(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {

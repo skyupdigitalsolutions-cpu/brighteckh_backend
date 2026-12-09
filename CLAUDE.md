@@ -1093,6 +1093,49 @@ customers (walk-in repair); BR-01C party type / vertical / credit limit / multi-
 by Finance + Purchase at any status; enquiry API accepts a pending customer (UI picker approved-only); BR-01A dictionary not loaded
 (4 item classes, 1 assembly class).
 
+## 4p. Batch 9 Dec 2026 — migrations 038–045 (repair without parts, partial POD, customer dedupe, job hold / cancel, notifications)
+
+Tests: `test/job-lifecycle.e2e-spec.ts` (038 / 041 / 042 / access locks), `test/br11.e2e-spec.ts` (039 partial POD + short-close),
+`test/master-data.e2e-spec.ts` (040). Decisions B-98..B-106 + section 4 items 8–11 in OPEN_CLIENT_DECISIONS.md.
+- **038 labour-only repair:** `br07_repair_start_blocker(job, engineer)` (text or NULL; also returned as `repair_start_blocker`
+  on `GET /jobs/:id/repair-status`) replaces the "material acknowledged" gate: zero parts is fine; parts issued to the engineer
+  must be acknowledged; a COMMITTED BR-05 reservation not yet issued blocks (B-98). The BR-08 waiver stays for no-charge jobs.
+- **039 short delivery:** several DELIVERED PODs per outward line (cap = shipped − delivered so far); the outward line is
+  DELIVERED when they add up. `POST /sales-order-lines/:id/short-close` (PURCHASE, reason) → `br11_line_short_closures`
+  (append-only, qty = accepted − delivered, refused while reserved / on a DRAFT outward); effective qty = accepted − short-closed
+  drives order status, closure and `br11_v_sales_order_lines.outstanding_delivery_qty` (+ `short_closed_qty`). 043 = Prisma fix.
+- **040 customers:** `customer_approval_authority_role` default PURCHASE (loaded for every company, audit
+  `MDM_CUSTOMER_APPROVER_DEFAULT_040`). `mdm_guard_customer_unique` (trigger, per company, advisory lock) refuses a second
+  customer with the same GSTIN (case-insensitive) or phone (`mdm_phone_key` = last 10 digits of mobile / WhatsApp); API = 409
+  `DUPLICATE` with `duplicates[]`. Not a unique index: staging holds legacy duplicate test rows (grandfathered; an UPDATE that
+  keeps GSTIN / phones is not re-checked). Test fixtures use `uniqueGstin()` / `uniqueMobile()` from test/helpers.ts.
+- **041 job hold / resume / cancel:** `POST /jobs/:id/hold|resume|cancel` (PURCHASE, reason for hold / cancel), `GET
+  /jobs/:id/status-history`. `job_status_history` + audit `BR02_JOB_ON_HOLD|RESUMED|CANCELLED` + `job_hold_events`
+  (pause_sla false, B-101). DB: CANCELLED is terminal; ON_HOLD only → CLOSED / CANCELLED / resume (tx flag `jms.job_resume`);
+  no new inspection / repair session, test run or material issue on a held / cancelled job. `br02_job_cancel_blocker` lists
+  what blocks a cancel (live invoice, dispatched, unreturned parts, unissued reservation, open PO, open session).
+- **Priced reads locked:** `/quotes/:id`, `/jobs/:id/quotes` = PURCHASE / SALES / MANAGEMENT / FINANCE; quote responses = PURCHASE
+  / SALES / MANAGEMENT; BR-11 enquiries / quotes / orders / outwards reads = SALES / PURCHASE / FINANCE / MANAGEMENT; `POST
+  /masters/assemblies/:id/bom` = PURCHASE.
+- **042 notifications** (src/modules/notifications): `user_notifications` (per employee; written ONLY by the DB:
+  `ntf_on_audit` AFTER INSERT trigger on `activity_audit_log` — errors swallowed, never breaks a write — and
+  `ntf_run_reminders(company)`), `notification_outbox` (SUPPRESSED while `company_policy_config.notifications_enabled` is false,
+  the default; QUEUED otherwise), `notification_templates` (seeded unapproved = never sent). API: `GET /notifications`,
+  `/unread-count`, `POST /:id/read` (own only, else 404), `/read-all`; SYSTEM_ADMIN `GET|PUT /notifications/settings`,
+  `GET /notifications/outbox`, `POST /notifications/run`. Scheduler: every `NOTIFICATIONS_INTERVAL_MS` (15 min) under an advisory
+  lock; `NOTIFICATIONS_SCHEDULER=off` disables. Providers (src/modules/notifications/providers.ts) read credentials from env
+  only (`SMTP_*` via optional nodemailer, `WHATSAPP_ACCESS_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID`, `SMS_GATEWAY_URL` / `_TOKEN`) —
+  **STUBBED: never run against a live provider; client credentials pending.** To add an alert: a new `WHEN` in `ntf_on_audit`
+  (CREATE OR REPLACE in a new migration, from the LATEST definition: 045) keyed on the audit action. 044 = deep links matched to
+  the UI routes; 045 = alias fix (never alias a table `r` inside ntf_on_audit: it collides with the record variable).
+- **Repair billing + warranty desk reads** (src/modules/br08/br08-desk.*, src/modules/br09/br09-desk.*, for the UI screens
+  /p/dispatch, /f/repair-invoices, /f/receipts, /f/credit-notes/:id, /s|/p|/f/warranty, /jobs/warranty):
+  `GET /dispatch/ready-jobs`, `/dispatch-batches` (register), `/repair-invoice-queue`, `/invoice-register`,
+  `/support-desk/cases|customer-jobs|repeat-candidates|credit-note-requests`, `/engineer/support-assessments`; detail reads gained
+  names. Role locks: invoices = FINANCE / MANAGEMENT / SALES; credit notes + payments = FINANCE / MANAGEMENT; challans + PURCHASE;
+  batches = PURCHASE / FINANCE / MANAGEMENT; job billing = SALES / FINANCE / MANAGEMENT; support case = all but STORES / ADMIN.
+  Tests in `test/flow.e2e-spec.ts` (BR-08 / BR-09 blocks).
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch
