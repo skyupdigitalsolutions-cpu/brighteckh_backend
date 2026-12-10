@@ -163,6 +163,19 @@ describe('Job lifecycle: labour-only repair, hold / cancel, access locks, notifi
 
   // ------------------------------------------------------------------ priced-screen locks
 
+  it('job detail carries the warranty term the BR-08 / BR-09 checks use (equipment model term, else 3-month default)', async () => {
+    const was = (await c.query(`SELECT warranty_months FROM assemblies WHERE id=$1`, [f.assemblyId])).rows[0].warranty_months;
+    try {
+      ok(await api('put', `/admin/settings/warranty-terms/${f.assemblyId}`, f.admin, { warranty_months: null }));
+      expect(ok(await api('get', `/jobs/${s.job}`, P()))).toMatchObject({ warranty_months: 3, warranty_term_source: 'DEFAULT' });
+      ok(await api('put', `/admin/settings/warranty-terms/${f.assemblyId}`, f.admin, { warranty_months: 18 }));
+      expect(ok(await api('get', `/jobs/${s.job}`, f.mgmt))).toMatchObject({ warranty_months: 18, warranty_term_source: 'ASSEMBLY' });
+      expect((await c.query(`SELECT br08_job_warranty_months($1) AS m`, [s.job])).rows[0].m).toBe(18);
+    } finally {
+      ok(await api('put', `/admin/settings/warranty-terms/${f.assemblyId}`, f.admin, { warranty_months: was }));
+    }
+  });
+
   it('priced reads are role-locked: quotes (Engineer / Stores 403), sales orders (Engineer / Stores 403), BOM lines Purchase only', async () => {
     const id = randomUUID();
     for (const actor of [E(), f.stores, f.admin]) {

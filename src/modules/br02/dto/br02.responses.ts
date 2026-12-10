@@ -23,6 +23,11 @@ export class InwardReceiptDetail extends InwardReceiptsRow {
 export class JobDetail extends ServiceJobsRow {
   @ApiProperty({ type: JobAssignmentsRow, nullable: true, description: 'Current assignment, null if unassigned' })
   current_assignment!: JobAssignmentsRow | null;
+  @ApiProperty({ type: 'integer', description: 'Warranty term in months used for this job (br08_job_warranty_months: the '
+    + "equipment model's own term, else the 3-month default). Read at call time, not snapshotted." })
+  warranty_months!: number;
+  @ApiProperty({ enum: ['ASSEMBLY', 'DEFAULT'], description: "ASSEMBLY = the equipment model has its own term; DEFAULT = none set" })
+  warranty_term_source!: 'ASSEMBLY' | 'DEFAULT';
 }
 
 /** POST /equipment-groups/:id/expand */

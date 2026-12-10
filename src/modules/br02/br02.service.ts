@@ -242,7 +242,18 @@ export class Br02Service {
     const assignment = await this.pg.query(
       `SELECT * FROM job_assignments WHERE job_id=$1 AND is_current`, [id],
     );
-    return { ...job, current_assignment: assignment.rows[0] ?? null };
+    // 028: the term the BR-08 / BR-09 warranty checks use (equipment model's own term, else the default)
+    const w = (await this.pg.query(
+      `SELECT br08_job_warranty_months(j.id) AS warranty_months, (a.warranty_months IS NOT NULL) AS own
+         FROM service_jobs j
+         LEFT JOIN inward_equipment_units u ON u.id = j.unit_id
+         LEFT JOIN inward_equipment_groups g ON g.id = u.group_id
+         LEFT JOIN assemblies a ON a.id = g.assembly_id
+        WHERE j.id = $1`, [id])).rows[0];
+    return {
+      ...job, current_assignment: assignment.rows[0] ?? null,
+      warranty_months: w.warranty_months, warranty_term_source: w.own ? 'ASSEMBLY' : 'DEFAULT',
+    };
   }
 
   /**
