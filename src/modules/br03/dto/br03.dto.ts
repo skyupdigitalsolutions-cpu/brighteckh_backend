@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsNumber, IsObject, IsOptional, IsPositive, IsString, IsUUID, Matches, MaxLength, ValidateIf } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
@@ -26,6 +26,14 @@ export class AddInspectionMediaDto {
   @IsNotBlank() @IsString() file_uri!: string;
   @IsNotBlank() @IsString() file_name!: string;
   @IsOptional() customer_visible?: boolean;
+}
+
+/** POST /jobs/:id/photos (046): optional custody / repair photo; file_uri from POST /uploads. */
+export class AddJobPhotoDto {
+  @ApiProperty({ enum: ['CUSTODY', 'REPAIR'] }) @IsIn(['CUSTODY', 'REPAIR']) stage!: string;
+  @ApiPropertyOptional({ enum: ['PHOTO', 'VIDEO'], default: 'PHOTO' }) @IsOptional() @IsIn(['PHOTO', 'VIDEO']) media_type?: string;
+  @ApiProperty({ example: '/api/uploads/0b9f…' }) @IsNotBlank() @IsString() file_uri!: string;
+  @ApiProperty() @IsNotBlank() @IsString() @MaxLength(255) file_name!: string;
 }
 
 export class ReviewInspectionDto {

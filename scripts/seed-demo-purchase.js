@@ -314,7 +314,7 @@ const daysAgo = (d, hour = 10) => {
   const sh1 = await sourcing(j1, mr1);
   const rfq1 = await rfqFor(j1, sh1, sh1.map(() => 'Original-equivalent or better; datasheet with offer'));
   const inv1 = [];
-  for (const s of SUPPLIERS) inv1.push(await call('POST', `/rfqs/${rfq1.id}/supplier-invites`, P, { supplier_name_snapshot: s, supplier_contact_snapshot: 'sales desk, by email' }));
+  for (const s of SUPPLIERS) inv1.push(await call('POST', `/rfqs/${rfq1.id}/supplier-invites`, P, { supplier_name_snapshot: s, supplier_contact_snapshot: 'sales@supplier.example' }));
   await call('POST', `/rfqs/${rfq1.id}/offers`, P, {
     supplier_invite_id: inv1[0].id, supplier_quote_number: `EC/Q/${stamp}`, delivery_terms: 'Ex-works Bengaluru', warranty_terms: '12 months',
     lines: rfq1.lines.map((l, i) => ({ rfq_line_id: l.id, offered_make: i ? 'Infineon' : 'EPCOS', offered_quantity: Number(l.required_quantity ?? l.quantity ?? (i ? 1 : 4)), quoted_unit_price: i ? 6850 : 1240, delivery_days: 5, product_condition: 'NEW' })),

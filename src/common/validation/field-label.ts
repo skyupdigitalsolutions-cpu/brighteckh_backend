@@ -6,7 +6,7 @@ const ACRONYMS = new Set(['pod', 'grn', 'po', 'dc', 'awb', 'gst', 'gstin', 'hsn'
 
 export function fieldLabel(name: string): string {
   let n = name.replace(/_id$/, '').replace(/_ids$/, 's').replace(/_paise$/, '').replace(/document_uri$/, 'document').replace(/_uri$/, '_document'); // document_uri -> "Document"
-  const words = n.split('_').filter(Boolean).map((w) => (ACRONYMS.has(w) ? w.toUpperCase() : w));
+  const words = n.split('_').filter(Boolean).map((w) => (ACRONYMS.has(w) ? w.toUpperCase() : w === 'whatsapp' ? 'WhatsApp' : w));
   if (!words.length) return name;
   const s = words.join(' ');
   return s.charAt(0).toUpperCase() + s.slice(1);

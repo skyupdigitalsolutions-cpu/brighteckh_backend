@@ -5,13 +5,13 @@ import {
   Br03MaterialChangeRequestsRow, Br03MaterialRequestLinesRow, Br03MaterialRequestsRow,
 } from '../../common/swagger/rows.generated';
 import {
-  CatalogueItem, InspectionReportDetail, InspectionSessionsResponse, InspectionVersionResult, JobMaterialRequest,
+  CatalogueItem, InspectionReportDetail, JobPhotoCreated, JobPhotoRow, InspectionSessionsResponse, InspectionVersionResult, JobMaterialRequest,
   MaterialRequestDetail,
 } from './dto/br03.responses';
 import { ApiAuth, ApiStdErrors } from '../../common/swagger/api-docs';
 import { Br03Service } from './br03.service';
 import {
-  AddInspectionMediaDto, AddMaterialLineDto, CatalogueQueryDto, CreateChangeRequestDto, CreateMaterialRequestDto,
+  AddInspectionMediaDto, AddJobPhotoDto, AddMaterialLineDto, CatalogueQueryDto, CreateChangeRequestDto, CreateMaterialRequestDto,
   CustodyAckDto, PauseSessionDto, ReviewChangeRequestDto, ReviewInspectionDto, SubmitInspectionVersionDto,
 } from './dto/br03.dto';
 import { RolesGuard } from '../../common/auth/roles.guard';
@@ -36,6 +36,23 @@ export class Br03Controller {
   @Roles(Role.ENGINEER)
   custodyAck(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CustodyAckDto, @CurrentActor() actor: Actor) {
     return this.svc.custodyAck(id, dto, actor);
+  }
+
+  // job photos (046): custody / repair photos + one read of every photo on the job
+
+  @Post('jobs/:id/photos')
+  @Roles(Role.ENGINEER)
+  @ApiOperation({ summary: 'Add an optional custody or repair photo (the engineer holding the job; file from POST /uploads)' })
+  @ApiCreatedResponse({ type: JobPhotoCreated })
+  addJobPhoto(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AddJobPhotoDto, @CurrentActor() actor: Actor) {
+    return this.svc.addJobPhoto(id, dto, actor);
+  }
+
+  @Get('jobs/:id/photos')
+  @ApiOperation({ summary: "Every photo on the job: unit (verification), custody, inspection (all versions), repair. Any role in the job's company" })
+  @ApiOkResponse({ type: [JobPhotoRow] })
+  jobPhotos(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
+    return this.svc.jobPhotos(id, actor);
   }
 
   // inspection sessions

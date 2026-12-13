@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsEmailOrIndianMobile } from '../../../common/validation/indian-mobile';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 export const COMPLAINT_TYPES = ['WARRANTY_ENQUIRY', 'REPEAT_FAILURE', 'SERVICE_COMPLAINT', 'DELIVERY_ISSUE'];
@@ -16,7 +17,7 @@ export class RegisterCaseDto {
   @ApiProperty({ enum: COMPLAINT_TYPES }) @IsIn(COMPLAINT_TYPES) complaint_type!: string;
   @ApiProperty({ enum: CHANNELS }) @IsIn(CHANNELS) channel!: string;
   @ApiProperty() @IsNotBlank() @IsString() @MinLength(1) @MaxLength(150) contact_name!: string;
-  @ApiProperty({ description: 'Phone / email of the complainant' }) @IsNotBlank() @IsString() @MinLength(1) @MaxLength(254) contact_detail!: string;
+  @ApiProperty({ description: 'Phone / email of the complainant' }) @IsNotBlank() @IsString() @MinLength(1) @MaxLength(254) @IsEmailOrIndianMobile() contact_detail!: string;
   @ApiProperty({ minLength: 10 }) @IsNotBlank() @IsString() @MinLength(10) fault_description!: string;
   @ApiPropertyOptional({ enum: ['NORMAL', 'URGENT', 'CRITICAL'] }) @IsOptional() @IsIn(['NORMAL', 'URGENT', 'CRITICAL']) priority?: string;
   @ApiPropertyOptional({ description: 'Original Job ID if known; otherwise leave empty and Purchase matches it later' })

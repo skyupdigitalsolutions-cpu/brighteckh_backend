@@ -390,7 +390,12 @@ export class Br06Service {
       this.pg.query(`
         SELECT g.id AS grn_id, g.grn_number, g.received_at, g.received_by_id, e.full_name AS received_by_name,
                cnt.lines_total, cnt.lines_posted, cnt.received_quantity, cnt.accepted_quantity, cnt.rejected_quantity,
-               cnt.held_quantity
+               cnt.held_quantity,
+               COALESCE((SELECT json_agg(json_build_object('id', m.id, 'grn_line_id', m.grn_line_id, 'line_no', gl2.line_no,
+                                 'file_uri', m.file_uri, 'file_name', m.file_name, 'uploaded_at', m.uploaded_at)
+                                 ORDER BY gl2.line_no, m.uploaded_at, m.id)
+                           FROM br06_grn_line_media m JOIN br06_grn_lines gl2 ON gl2.id = m.grn_line_id
+                          WHERE gl2.grn_id = g.id), '[]'::json) AS photos
           FROM br06_grns g
           JOIN employees e ON e.id = g.received_by_id
           JOIN LATERAL (

@@ -70,8 +70,14 @@ describe('Master data onboarding (036)', () => {
     it('formats: GSTIN, PAN, mobile, WhatsApp, email, state; GSTIN must match the state', async () => {
       fails(await api('post', '/customers', f.sales, { ...base(), gstin: '29ABC' }), 400, /GSTIN must be 15 characters/);
       fails(await api('post', '/customers', f.sales, { ...base(), pan: 'ABC123' }), 400, /PAN must be 10 characters/);
-      fails(await api('post', '/customers', f.sales, { ...base(), mobile: 'call me' }), 400, /Mobile must be a phone number/);
-      fails(await api('post', '/customers', f.sales, { ...base(), whatsapp: '12' }), 400, /WhatsApp must be a phone number/);
+      fails(await api('post', '/customers', f.sales, { ...base(), mobile: 'call me' }), 400, /Mobile: enter a valid 10-digit mobile number/);
+      fails(await api('post', '/customers', f.sales, { ...base(), whatsapp: '12' }), 400, /WhatsApp: enter a valid 10-digit mobile number/);
+      // 12 Dec 2026: Indian mobile only -- 10 digits starting 6-9, optional +91 / 0 prefix (the SUP-00016 case had 18 digits).
+      for (const bad of ['987654321656655565', '98765432', '5876543210', '+92 98765 43210', '0091 98765 43210', '044 2345 6789']) {
+        fails(await api('post', '/customers', f.sales, { ...base(), mobile: bad }), 400, /Mobile: enter a valid 10-digit mobile number/);
+        fails(await api('post', '/suppliers', f.purchase, { legal_name: `IT bad phone ${RUN}`, duplicate_review_note: 'x', whatsapp: bad }),
+          400, /WhatsApp: enter a valid 10-digit mobile number/);
+      }
       fails(await api('post', '/customers', f.sales, { ...base(), primary_email: 'not-an-email' }), 400, /Email must be a valid email/);
       fails(await api('post', '/customers', f.sales, { ...base(), state_code: '99' }), 400, /not a GST state code/);
       fails(await api('post', '/customers', f.sales, { ...base(), gstin: gst('29', 'C'), state_code: '33' }), 400,
@@ -210,7 +216,7 @@ describe('Master data onboarding (036)', () => {
     });
 
     it('create: ACTIVE at once (no approval step), SUP-nnnnn code, state from GSTIN; duplicates refused / confirmed', async () => {
-      sup = ok(await api('post', '/suppliers', f.purchase, { ...base(), gstin: gst('33', 'S'), mobile: '044 2345 6789', material_scope: 'Capacitors' }));
+      sup = ok(await api('post', '/suppliers', f.purchase, { ...base(), gstin: gst('33', 'S'), mobile: '+91-98450-' + uniqueMobile('sup').slice(-5), material_scope: 'Capacitors' }));
       expect(sup).toMatchObject({ status: 'ACTIVE', approved_by_id: f.purchase, state_code: '33', supplier_role: 'SUPPLIER',
         created_by_name: `IT PUR ${RUN}`, decided_by_id: null });
       expect(sup.approved_at).toBeTruthy();

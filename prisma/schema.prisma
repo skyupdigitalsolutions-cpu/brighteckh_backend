@@ -3963,6 +3963,7 @@ model employees {
   job_assignments_job_assignments_company_id_assigned_by_idToemployees                                          job_assignments[]                     @relation("job_assignments_company_id_assigned_by_idToemployees")
   job_assignments_job_assignments_company_id_engineer_idToemployees                                             job_assignments[]                     @relation("job_assignments_company_id_engineer_idToemployees")
   job_hold_events                                                                                               job_hold_events[]
+  job_photos                                                                                                    job_photos[]
   job_status_history                                                                                            job_status_history[]
   notification_templates                                                                                        notification_templates[]
   user_notifications                                                                                            user_notifications[]
@@ -4318,17 +4319,18 @@ model fdn_suppliers {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
 model file_uploads {
-  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id     String         @db.Uuid
-  uploaded_by_id String         @db.Uuid
-  original_name  String         @db.VarChar(255)
-  content_type   String         @db.VarChar(100)
-  size_bytes     BigInt
-  sha256         String         @db.Char(64)
-  storage_key    String         @unique
-  created_at     DateTime       @default(now()) @db.Timestamptz(6)
-  legal_entities legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  employees      employees      @relation(fields: [uploaded_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id        String             @db.Uuid
+  uploaded_by_id    String             @db.Uuid
+  original_name     String             @db.VarChar(255)
+  content_type      String             @db.VarChar(100)
+  size_bytes        BigInt
+  sha256            String             @db.Char(64)
+  storage_key       String             @unique
+  created_at        DateTime           @default(now()) @db.Timestamptz(6)
+  file_upload_blobs file_upload_blobs?
+  legal_entities    legal_entities     @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees         employees          @relation(fields: [uploaded_by_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([company_id, created_at(sort: Desc)], map: "file_uploads_company_created_idx")
 }
@@ -4682,6 +4684,7 @@ model legal_entities {
   inward_equipment_units                                                  inward_equipment_units[]
   inward_receipts                                                         inward_receipts[]
   job_assignments                                                         job_assignments[]
+  job_photos                                                              job_photos[]
   gst_states                                                              gst_states?                           @relation(fields: [state_code], references: [state_code], onDelete: NoAction, onUpdate: NoAction)
   notification_outbox                                                     notification_outbox[]
   notification_templates                                                  notification_templates[]
@@ -4753,6 +4756,7 @@ model service_jobs {
   job_action_requests                                                      job_action_requests[]
   job_assignments                                                          job_assignments[]
   job_hold_events                                                          job_hold_events[]
+  job_photos                                                               job_photos[]
   job_repeat_links_job_repeat_links_job_idToservice_jobs                   job_repeat_links?                      @relation("job_repeat_links_job_idToservice_jobs")
   job_repeat_links_job_repeat_links_original_job_idToservice_jobs          job_repeat_links[]                     @relation("job_repeat_links_original_job_idToservice_jobs")
   job_repeat_links_job_repeat_links_previous_job_idToservice_jobs          job_repeat_links[]                     @relation("job_repeat_links_previous_job_idToservice_jobs")
@@ -5342,4 +5346,29 @@ model user_notifications {
 
   @@unique([employee_id, dedupe_key])
   @@index([employee_id, created_at(sort: Desc)], map: "idx_user_notifications_inbox")
+}
+
+model file_upload_blobs {
+  upload_id    String       @id @db.Uuid
+  bytes        Bytes
+  created_at   DateTime     @default(now()) @db.Timestamptz(6)
+  file_uploads file_uploads @relation(fields: [upload_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model job_photos {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id     String         @db.Uuid
+  job_id         String         @db.Uuid
+  stage          String         @db.VarChar(10)
+  media_type     String         @default("PHOTO") @db.VarChar(8)
+  file_uri       String
+  file_name      String         @db.VarChar(255)
+  uploaded_by_id String         @db.Uuid
+  uploaded_at    DateTime       @default(now()) @db.Timestamptz(6)
+  legal_entities legal_entities @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  service_jobs   service_jobs   @relation(fields: [company_id, job_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees      employees      @relation(fields: [company_id, uploaded_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([job_id, uploaded_at], map: "job_photos_job_idx")
 }

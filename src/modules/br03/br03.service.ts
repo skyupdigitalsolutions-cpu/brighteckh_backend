@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import {
+  AddJobPhotoDto,
   AddInspectionMediaDto, AddMaterialLineDto, CreateChangeRequestDto, CreateMaterialRequestDto,
   CustodyAckDto, PauseSessionDto, ReviewChangeRequestDto, ReviewInspectionDto, SubmitInspectionVersionDto,
 } from './dto/br03.dto';
@@ -281,6 +282,58 @@ export class Br03Service {
     const r = await this.pg.query(
       `SELECT * FROM br03_inspection_media WHERE report_id=$1 ORDER BY uploaded_at, id`, [reportId],
     );
+    return r.rows;
+  }
+
+  // ---------------------------------------------------------------- job photos (046)
+
+  /** Engineer custody / repair photo (optional evidence). The DB guard enforces custody holder, job open, own-company upload. */
+  async addJobPhoto(jobId: string, dto: AddJobPhotoDto, actor: Actor) {
+    try {
+      return await this.pg.tx(async (client) => {
+        await this.loadJob(client, jobId, actor);
+        const r = await client.query(
+          `INSERT INTO job_photos(company_id, job_id, stage, media_type, file_uri, file_name, uploaded_by_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+          [actor.companyId, jobId, dto.stage, dto.media_type ?? 'PHOTO', dto.file_uri.trim(), dto.file_name.trim(), actor.id],
+        );
+        await this.audit(client, actor.companyId, actor.id, 'job_photos', r.rows[0].id, 'JOB_PHOTO_ADDED', null, r.rows[0]);
+        return r.rows[0];
+      });
+    } catch (e) {
+      if (e instanceof NotFoundException || e instanceof ForbiddenException) throw e;
+      this.mapErr(e);
+    }
+  }
+
+  /**
+   * Every photo recorded on a job, oldest first in each group: the unit photos taken at verification (equipment_photos),
+   * custody and repair photos (job_photos) and the inspection report media (all versions). Any role in the job's company,
+   * the same access as the inspection report media read. `viewable` = the file is a server upload (GET it with the bearer
+   * token); false for references that were never uploaded (e.g. the pre-12 Dec "pending-upload://" device placeholders).
+   */
+  async jobPhotos(jobId: string, actor: Actor) {
+    const j = await this.pg.query<{ company_id: string; unit_id: string }>(
+      `SELECT company_id, unit_id FROM service_jobs WHERE id=$1`, [jobId]);
+    if (!j.rows[0]) throw new NotFoundException('Job not found.');
+    if (j.rows[0].company_id !== actor.companyId) throw new ForbiddenException('This job belongs to another company.');
+    const r = await this.pg.query(
+      `WITH p AS (
+         SELECT 'UNIT' AS stage, ep.id, ep.file_uri, ep.file_name, COALESCE(ep.mime_type LIKE 'video/%', false) AS is_video,
+                ep.uploaded_by_id, ep.uploaded_at, NULL::uuid AS inspection_version_id
+           FROM equipment_photos ep WHERE ep.unit_id = $2
+         UNION ALL
+         SELECT jp.stage, jp.id, jp.file_uri, jp.file_name, jp.media_type = 'VIDEO', jp.uploaded_by_id, jp.uploaded_at, NULL
+           FROM job_photos jp WHERE jp.job_id = $1
+         UNION ALL
+         SELECT 'INSPECTION', m.id, m.file_uri, m.file_name, m.media_type = 'VIDEO', m.uploaded_by_id, m.uploaded_at, m.version_id
+           FROM br03_inspection_media m WHERE m.job_id = $1)
+       SELECT p.stage, p.id, p.file_uri, p.file_name, CASE WHEN p.is_video THEN 'VIDEO' ELSE 'PHOTO' END AS media_type,
+              p.uploaded_by_id, e.full_name AS uploaded_by_name, p.uploaded_at, p.inspection_version_id,
+              (p.file_uri ~ '^/api/uploads/[0-9a-f-]{36}$') AS viewable
+         FROM p LEFT JOIN employees e ON e.id = p.uploaded_by_id
+        ORDER BY array_position(ARRAY['UNIT','CUSTODY','INSPECTION','REPAIR'], p.stage), p.uploaded_at, p.id`,
+      [jobId, j.rows[0].unit_id]);
     return r.rows;
   }
 

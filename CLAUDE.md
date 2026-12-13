@@ -527,7 +527,7 @@ existing routes behave as before (two gained optional data: `search` param, `rev
   (no SVG/HTML). `file_uploads` (022) is append-only + uploader-in-company trigger; bytes on disk under `UPLOAD_DIR`
   (default `./storage/uploads`, git-ignored), `UPLOAD_MAX_BYTES` default 25 MB. Existing media endpoints still accept
   ANY `file_uri` — they do not require an upload row.
-- G9 `GET /inspection-reports/:id/media`. There is NO BR-07 media table, so no repair equivalent exists.
+- G9 `GET /inspection-reports/:id/media`. Repair / custody photos: `job_photos` + `GET /jobs/:id/photos` (046, §4q).
 - G10 `GET /material-requests/:id/catalogue?search=&limit=`: bridge rows the line trigger accepts (APPROVED + active)
   with `item_bridge_id` + the Item Master row.
 - G13 `GET /jobs/:id/inspection-report` now also returns `reviews[]` (Purchase ACCEPT/RETURN + comment).
@@ -535,7 +535,7 @@ existing routes behave as before (two gained optional data: `search` param, `rev
 
 **OPEN DECISIONS (lookups, flagged, not resolved):**
 1. ~~Bridge has no writer~~ — addressed by migration 023 (below), with CLIENT-UNCONFIRMED rules.
-2. Uploaded files live on the API host's disk; no retention/backup/virus-scan policy, no object storage.
+2. ~~Uploaded files live on the API host's disk~~ bytes are in Postgres since 046 (§4q); still no retention / virus-scan policy, no object storage.
 3. Media endpoints don't verify that `file_uri` points at a `file_uploads` row of the same company (would change
    existing behaviour).
 
@@ -1135,6 +1135,32 @@ Tests: `test/job-lifecycle.e2e-spec.ts` (038 / 041 / 042 / access locks), `test/
   names. Role locks: invoices = FINANCE / MANAGEMENT / SALES; credit notes + payments = FINANCE / MANAGEMENT; challans + PURCHASE;
   batches = PURCHASE / FINANCE / MANAGEMENT; job billing = SALES / FINANCE / MANAGEMENT; support case = all but STORES / ADMIN.
   Tests in `test/flow.e2e-spec.ts` (BR-08 / BR-09 blocks).
+
+## 4q. Photos everywhere + Indian mobile rule — migration 046 (12 Dec 2026)
+
+Tests: `test/photos.e2e-spec.ts` (upload -> attach -> reopen as Purchase / Management, bytes identical; other company 403),
+`test/master-data.e2e-spec.ts` (phone rule). UI: `e2e/layout-check.spec.ts` (overlap fixtures).
+- **Upload bytes in Postgres:** `file_upload_blobs` (046, append-only; trigger checks size + SHA-256 against `file_uploads`).
+  `POST /uploads` writes the blob in the same tx as the metadata; the disk copy under UPLOAD_DIR is only a best-effort cache.
+  `GET /uploads/:id` reads the blob first, else the pre-046 disk file. Why: Railway has no volume, so every redeploy wiped
+  the disk (13 of 15 BLR uploads were 404 on 12 Dec). `npm run uploads:backfill [-- --execute]` copies bytes still on a
+  machine's disk into Postgres (staging / local only). Files whose bytes exist nowhere cannot be recovered (upload again).
+- **Job photos:** `job_photos` (046) = optional engineer CUSTODY / REPAIR photos (only the current accepted engineer, job not
+  CLOSED / CANCELLED, file must be an `/api/uploads/<id>` of the same company; append-only; audit `JOB_PHOTO_ADDED`).
+  `POST /jobs/:id/photos` (ENGINEER), `GET /jobs/:id/photos` (any role in the company: UNIT verification photos + CUSTODY +
+  INSPECTION media + REPAIR, `viewable` = a server upload; false for old `pending-upload://` / `s3://` references).
+- `GET /purchase-orders/:id` (and the Management whitelist) GRN summaries add `photos[]` (Stores' GRN line photos).
+- **Mobile numbers:** `@IsIndianMobile()` (`src/common/validation/indian-mobile.ts`): 10 digits starting 6-9, optional +91 / 0,
+  spaces / dashes allowed; message "<Field>: enter a valid 10-digit mobile number." Customer + supplier mobile / WhatsApp.
+  "Phone / email" contact fields (BR-04 RFQ invite `supplier_contact_snapshot`, BR-09 case `contact_detail`) use
+  `@IsEmailOrIndianMobile()`. Lookups (duplicate check) stay lenient. `npm run phones:check` lists stored rows that fail the
+  rule (12 Dec staging: customer CUST-BLR-000093, supplier SUP-00016).
+
+**OPEN DECISIONS (046, flagged, not resolved):**
+1. Landlines are refused in the mobile fields (the rule asked for mobiles only); there is no separate landline field.
+2. Suppliers have no edit path (master-data decision), so SUP-00016's invalid mobile can only be fixed by a new supplier or a
+   future edit endpoint; customers can be edited only while PENDING / REJECTED (CUST-BLR-000093 is APPROVED).
+3. Blobs have no retention / size quota beyond UPLOAD_MAX_BYTES; Postgres size grows with every photo (object storage later).
 
 ## 4e. Working calendar — migration 012, src/modules/calendar
 

@@ -91,3 +91,29 @@ export class CatalogueItem {
   @ApiProperty({ nullable: true, type: 'string', enum: ['DRAFT', 'UNDER_REVIEW', 'APPROVED', 'ACTIVE', 'ON_HOLD', 'INACTIVE', 'SUPERSEDED'] })
   master_status!: string | null;
 }
+
+/** GET /jobs/:id/photos row (046). */
+export class JobPhotoRow {
+  @ApiProperty({ enum: ['UNIT', 'CUSTODY', 'INSPECTION', 'REPAIR'] }) stage!: string;
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ description: '"/api/uploads/<id>" for a server upload: GET it with the bearer token' }) file_uri!: string;
+  @ApiProperty() file_name!: string;
+  @ApiProperty({ enum: ['PHOTO', 'VIDEO'] }) media_type!: string;
+  @ApiProperty({ format: 'uuid' }) uploaded_by_id!: string;
+  @ApiProperty({ nullable: true, type: String }) uploaded_by_name!: string | null;
+  @ApiProperty({ format: 'date-time' }) uploaded_at!: string;
+  @ApiProperty({ nullable: true, type: String, format: 'uuid', description: 'INSPECTION only: the report version' })
+  inspection_version_id!: string | null;
+  @ApiProperty({ description: 'false = the reference is not a server upload (never uploaded); nothing to show' }) viewable!: boolean;
+}
+
+export class JobPhotoCreated {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ format: 'uuid' }) job_id!: string;
+  @ApiProperty({ enum: ['CUSTODY', 'REPAIR'] }) stage!: string;
+  @ApiProperty({ enum: ['PHOTO', 'VIDEO'] }) media_type!: string;
+  @ApiProperty() file_uri!: string;
+  @ApiProperty() file_name!: string;
+  @ApiProperty({ format: 'uuid' }) uploaded_by_id!: string;
+  @ApiProperty({ format: 'date-time' }) uploaded_at!: string;
+}

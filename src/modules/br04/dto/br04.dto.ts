@@ -1,6 +1,7 @@
 import {
   ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
+import { IsEmailOrIndianMobile } from '../../../common/validation/indian-mobile';
 import { Type } from 'class-transformer';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
@@ -30,7 +31,7 @@ export class CreateRfqDto {
 
 export class SupplierInviteDto {
   @IsNotBlank() @IsString() supplier_name_snapshot!: string;
-  @IsOptional() @IsString() supplier_contact_snapshot?: string;
+  @IsOptional() @IsString() @IsEmailOrIndianMobile() supplier_contact_snapshot?: string;
 }
 
 class OfferLineDto {

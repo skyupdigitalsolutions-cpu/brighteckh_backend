@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf,
 } from 'class-validator';
+import { IsIndianMobile } from '../../../common/validation/indian-mobile';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 import { PageQueryDto } from '../../purchase-desk/dto/purchase-desk.dto';
 
@@ -20,8 +21,7 @@ const upper = () => Transform(({ value }) => (typeof value === 'string' ? (value
 
 export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
-/** 7-15 digits; may start with + and use spaces / dashes. */
-export const PHONE_RE = /^\+?[0-9][0-9 -]{5,18}[0-9]$/;
+/** Phone fields use @IsIndianMobile (src/common/validation/indian-mobile.ts): 10 digits starting 6-9, optional +91 / 0. */
 const STATE_RE = /^[0-9]{2}$/;
 
 export const CUSTOMER_STATUSES = ['PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'INACTIVE'];
@@ -35,9 +35,9 @@ class CustomerFields {
   @IsOptional() @optText() @IsString() @MaxLength(200) trade_name?: string;
   @ApiPropertyOptional({ maxLength: 150 }) @IsOptional() @optText() @IsString() @MaxLength(150) contact_person?: string;
   @ApiPropertyOptional({ example: '+91 98450 12345' })
-  @IsOptional() @optText() @Matches(PHONE_RE, { message: 'Mobile must be a phone number (7 to 15 digits).' }) mobile?: string;
+  @IsOptional() @optText() @IsIndianMobile() mobile?: string;
   @ApiPropertyOptional({ example: '+91 98450 12345' })
-  @IsOptional() @optText() @Matches(PHONE_RE, { message: 'WhatsApp must be a phone number (7 to 15 digits).' }) whatsapp?: string;
+  @IsOptional() @optText() @IsIndianMobile() whatsapp?: string;
   @ApiPropertyOptional({ maxLength: 254 })
   @IsOptional() @optText() @IsEmail({}, { message: 'Email must be a valid email address.' }) @MaxLength(254) primary_email?: string;
   @ApiPropertyOptional({ description: 'Billing address (printed on invoices)' })
@@ -99,8 +99,8 @@ class SupplierFields {
   @ApiPropertyOptional() @IsOptional() @upper() @Matches(PAN_RE, { message: 'PAN must be 10 characters, like AABCB1234C.' }) pan?: string;
   @ApiPropertyOptional({ maxLength: 60 }) @IsOptional() @optText() @IsString() @MaxLength(60) payment_terms?: string;
   @ApiPropertyOptional({ maxLength: 150 }) @IsOptional() @optText() @IsString() @MaxLength(150) contact_person?: string;
-  @ApiPropertyOptional() @IsOptional() @optText() @Matches(PHONE_RE, { message: 'Mobile must be a phone number (7 to 15 digits).' }) mobile?: string;
-  @ApiPropertyOptional() @IsOptional() @optText() @Matches(PHONE_RE, { message: 'WhatsApp must be a phone number (7 to 15 digits).' }) whatsapp?: string;
+  @ApiPropertyOptional() @IsOptional() @optText() @IsIndianMobile() mobile?: string;
+  @ApiPropertyOptional() @IsOptional() @optText() @IsIndianMobile() whatsapp?: string;
   @ApiPropertyOptional() @IsOptional() @optText() @IsEmail({}, { message: 'Email must be a valid email address.' }) @MaxLength(254) email?: string;
   @ApiPropertyOptional() @IsOptional() @optText() @IsString() @MaxLength(1000) address?: string;
   @ApiPropertyOptional({ maxLength: 300, description: 'Material / service scope' })

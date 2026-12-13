@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import {
   BadRequestException, ForbiddenException, Injectable, NotFoundException, PayloadTooLargeException,
 } from '@nestjs/common';
@@ -106,8 +107,10 @@ export class UploadsService {
     const now = new Date();
     const storageKey = [actor.companyId, String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), `${id}${ext}`].join('/');
     const fullPath = join(uploadRoot(), ...storageKey.split('/'));
-    await mkdir(join(fullPath, '..'), { recursive: true });
-    await writeFile(fullPath, buf, { flag: 'wx' });
+    // The bytes live in Postgres (file_upload_blobs, migration 046): the API host's disk is not persistent (Railway has no
+    // volume, so a redeploy wiped every file). The disk copy is a local cache only; failing to write it is not an error.
+    const onDisk = await mkdir(join(fullPath, '..'), { recursive: true })
+      .then(() => writeFile(fullPath, buf, { flag: 'wx' })).then(() => true, () => false);
 
     try {
       return await this.pg.tx(async (client) => {
@@ -117,6 +120,7 @@ export class UploadsService {
           [id, actor.companyId, actor.id, cleanName(part.filename), type, buf.length,
             createHash('sha256').update(buf).digest('hex'), storageKey],
         );
+        await client.query(`INSERT INTO file_upload_blobs(upload_id, bytes) VALUES ($1, $2)`, [id, buf]);
         await client.query(
           `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
            VALUES ($1,$2,'file_uploads',$3,'FILE_UPLOADED',NULL,$4)`,
@@ -125,17 +129,24 @@ export class UploadsService {
         return publicRow(r.rows[0]);
       });
     } catch (e) {
-      await unlink(fullPath).catch(() => undefined); // no orphan bytes without a metadata row
+      if (onDisk) await unlink(fullPath).catch(() => undefined); // no orphan bytes without a metadata row
       throw new BadRequestException((e as Error).message);
     }
   }
 
-  /** Metadata + an absolute path for streaming, after the company check. */
+  /** Metadata + a byte stream, after the company check: Postgres first (046), else the pre-046 disk copy. */
   async open(id: string, actor: AuthUser) {
-    const r = await this.pg.query(`SELECT * FROM file_uploads WHERE id=$1`, [id]);
+    const r = await this.pg.query(
+      `SELECT f.*, b.bytes FROM file_uploads f LEFT JOIN file_upload_blobs b ON b.upload_id = f.id WHERE f.id=$1`, [id]);
     const row = r.rows[0];
-    if (!row) throw new NotFoundException('upload not found');
-    if (row.company_id !== actor.companyId) throw new ForbiddenException('upload belongs to another company');
+    if (!row) throw new NotFoundException('File not found.');
+    if (row.company_id !== actor.companyId) throw new ForbiddenException('This file belongs to another company.');
+    if (row.bytes) {
+      const bytes: Buffer = row.bytes;
+      delete row.bytes;
+      return { row, stream: () => Readable.from([bytes]) };
+    }
+    delete row.bytes;
 
     const root = uploadRoot();
     const fullPath = resolve(root, ...String(row.storage_key).split('/'));
@@ -144,7 +155,7 @@ export class UploadsService {
     try {
       await stat(fullPath);
     } catch {
-      throw new NotFoundException('upload metadata exists but the file is missing from storage');
+      throw new NotFoundException('This file is no longer stored on the server. Upload it again.');
     }
     return { row, stream: () => createReadStream(fullPath) };
   }

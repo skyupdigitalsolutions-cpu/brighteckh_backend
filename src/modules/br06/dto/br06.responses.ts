@@ -51,6 +51,15 @@ export class PurchaseOrderShipment {
   @ApiProperty() recorded_by_name!: string;
 }
 
+export class PurchaseOrderGrnPhoto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ format: 'uuid' }) grn_line_id!: string;
+  @ApiProperty({ type: 'integer' }) line_no!: number;
+  @ApiProperty({ description: '"/api/uploads/<id>": GET with the bearer token' }) file_uri!: string;
+  @ApiProperty() file_name!: string;
+  @ApiProperty({ type: 'string', format: 'date-time' }) uploaded_at!: string;
+}
+
 export class PurchaseOrderGrnSummary {
   @ApiProperty({ format: 'uuid' }) grn_id!: string;
   @ApiProperty() grn_number!: string;
@@ -63,6 +72,8 @@ export class PurchaseOrderGrnSummary {
   @dec('Sum of accepted_quantity on POSTED lines') accepted_quantity!: string;
   @dec('Sum of rejected_quantity on POSTED lines') rejected_quantity!: string;
   @dec('Sum of held_quantity on POSTED lines') held_quantity!: string;
+  @ApiProperty({ type: [PurchaseOrderGrnPhoto], description: 'Inspection photos Stores took on the GRN lines (12 Dec 2026)' })
+  photos!: PurchaseOrderGrnPhoto[];
 }
 
 /** GET /purchase-orders/:id */
