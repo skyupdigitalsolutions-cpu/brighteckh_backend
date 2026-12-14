@@ -48,6 +48,13 @@ describe('Mandatory fields: service intake, inspection, material', () => {
       ]);
     });
 
+    it('inward receipt: a COURIER receipt needs the docket / AWB number (P1, 14 Dec 2026)', async () => {
+      const courier = { ...receipt(), receipt_channel: 'COURIER' };
+      fails(await api('post', '/inward-receipts', f.purchase, courier), 400, /Courier docket \/ AWB number is required/);
+      fails(await api('post', '/inward-receipts', f.purchase, { ...courier, courier_awb: '   ' }), 400, /Courier docket \/ AWB number is required/);
+      fails(await api('post', '/inward-receipts', f.purchase, { ...receipt(), receipt_channel: 'BY_HAND' }), 400, /Channel must be WALK_IN or COURIER/);
+    });
+
     it('inward receipt: priority reason for URGENT / CRITICAL', async () => {
       for (const priority of ['URGENT', 'CRITICAL']) {
         fails(await api('post', '/inward-receipts', f.purchase, { ...receipt(), priority }), 400, /Priority reason is required/);
@@ -221,10 +228,13 @@ describe('Mandatory fields: service intake, inspection, material', () => {
 
     it('a returned report resubmitted as a new version needs an amendment reason', async () => {
       ok(await api('post', `/jobs/${s.job.id}/custody-ack`, f.engineer, {}));
-      const sess = ok(await api('post', `/jobs/${s.job.id}/inspection-sessions`, f.engineer));
-      ok(await api('post', `/inspection-sessions/${sess.id}/stop`, f.engineer));
       const report = ok(await api('post', `/jobs/${s.job.id}/inspection-reports`, f.engineer));
       ok(await api('post', `/inspection-reports/${report.id}/media`, f.engineer, { media_type: 'PHOTO', file_uri: `s3://it/msi-r-${report.id}.jpg`, file_name: 'r.jpg' }));
+      // E1 (14 Dec 2026): no inspection timer started on this assignment = the report can't be submitted.
+      fails(await api('post', `/inspection-reports/${report.id}/submit`, f.engineer, { inspection_description: 'IGBT shorted', outcome: 'REPAIR_REQUIRED' }),
+        400, /Start the inspection timer before submitting the inspection report/);
+      const sess = ok(await api('post', `/jobs/${s.job.id}/inspection-sessions`, f.engineer));
+      ok(await api('post', `/inspection-sessions/${sess.id}/stop`, f.engineer));
       // v0 needs no amendment reason.
       ok(await api('post', `/inspection-reports/${report.id}/submit`, f.engineer, { inspection_description: 'IGBT shorted', outcome: 'REPAIR_REQUIRED' }));
       ok(await api('post', `/inspection-reports/${report.id}/review`, f.purchase, { decision: 'RETURN', comment: 'add the gate driver reading' }));

@@ -6,8 +6,9 @@ import { Roles } from '../../common/auth/roles.decorator';
 import { Role } from '../../common/auth/roles.enum';
 import { CurrentActor } from '../../common/auth/current-actor.decorator';
 import { NotificationsService } from './notifications.service';
+import { NavCountsService } from './nav-counts.service';
 import {
-  MarkAllResult, NotificationListQueryDto, NotificationSettings, NotificationSettingsDto, OutboxPage, OutboxQueryDto,
+  MarkAllResult, NavCountsResponse, NavSeenDto, NavSeenResult, SendDocumentDto, SendDocumentResult, NotificationListQueryDto, NotificationSettings, NotificationSettingsDto, OutboxPage, OutboxQueryDto,
   ReminderRunResult, UnreadCount, UserNotification, UserNotificationPage,
 } from './dto/notifications.dto';
 
@@ -20,7 +21,27 @@ interface Actor { id: string; role: string; companyId: string }
 @Controller('notifications')
 @UseGuards(RolesGuard)
 export class NotificationsController {
-  constructor(private readonly svc: NotificationsService) {}
+  constructor(private readonly svc: NotificationsService, private readonly nav: NavCountsService) {}
+
+  @Get('nav-counts')
+  @ApiOperation({ summary: "Pending work behind each of the caller's nav tabs + unread alerts (P4 badges)",
+    description: 'Per role, computed live. `fresh` = items that started waiting after the caller last opened the tab; '
+      + 'the badge shows it, so it clears when the tab is opened and drops when the work is done.' })
+  @ApiOkResponse({ type: NavCountsResponse })
+  navCounts(@CurrentActor() a: Actor) { return this.nav.counts(a); }
+
+  @Post('send-document')
+  @Roles(Role.SALES, Role.PURCHASE, Role.FINANCE)
+  @ApiOperation({ summary: 'Send a quote / invoice to the customer via WhatsApp or Email (through the outbox)',
+    description: 'Logs the request in the outbox (SUPPRESSED while notifications are off). Delivery also needs an approved '
+      + 'template and provider credentials; `blockers` lists what is still missing. Quotes: SALES / PURCHASE; invoices: FINANCE.' })
+  @ApiCreatedResponse({ type: SendDocumentResult })
+  sendDocument(@Body() dto: SendDocumentDto, @CurrentActor() a: Actor) { return this.svc.sendDocument(dto, a); }
+
+  @Post('nav-seen')
+  @ApiOperation({ summary: 'The caller opened a nav tab: its current items count as seen' })
+  @ApiCreatedResponse({ type: NavSeenResult })
+  navSeen(@Body() dto: NavSeenDto, @CurrentActor() a: Actor) { return this.nav.markSeen(dto.nav_key, a); }
 
   @Get()
   @ApiOperation({ summary: "The caller's alerts, newest first (+ unread count)" })

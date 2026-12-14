@@ -1162,6 +1162,31 @@ Tests: `test/photos.e2e-spec.ts` (upload -> attach -> reopen as Purchase / Manag
    future edit endpoint; customers can be edited only while PENDING / REJECTED (CUST-BLR-000093 is APPROVED).
 3. Blobs have no retention / size quota beyond UPLOAD_MAX_BYTES; Postgres size grows with every photo (object storage later).
 
+## 4r. Tester / client feedback batch — migration 047 (14 Dec 2026)
+
+Tests: `test/nav-counts.e2e-spec.ts`, `test/send-document.e2e-spec.ts`, `test/master-data.e2e-spec.ts` (mobile required),
+`test/mandatory-service-intake.e2e-spec.ts` (courier AWB, inspection timer). Decisions B-111..B-115 in OPEN_CLIENT_DECISIONS.md.
+- **Mobile mandatory (S1 / P3, client-requested):** `CreateCustomerDto.mobile` / `CreateSupplierDto.mobile` = `@IsNotBlank` +
+  `@IsIndianMobile` ("Mobile is required."). `PATCH /customers/:id` refuses a save that leaves the customer with no mobile
+  (legacy rows add it on their next edit). DB columns stay nullable (legacy rows; never a NOT NULL on populated data).
+- **Inward channel (P1):** `receipt_channel` required ("Receipt channel is required…"); COURIER needs `courier_awb` (docket / AWB).
+- **Inspection gate (E1):** `POST /inspection-reports/:id/submit` = 400 "Start the inspection timer before submitting the inspection
+  report." unless a `br03_inspection_sessions` row exists for the job AND the engineer's CURRENT assignment (any state).
+- **Nav badges (P4, 047 `nav_tab_views`):** `GET /notifications/nav-counts` (any role) = `{ unread, tabs[{ key, label, pending, fresh }] }`;
+  keys are the UI nav paths. Per-role sources live in `src/modules/notifications/nav-counts.service.ts` (`SOURCES`, each a read-only
+  company-scoped query returning `ts` = when the item started waiting); Management / Admin = `pendingMyApproval` (BR-10). `fresh` =
+  items with `ts` after the caller's `nav_tab_views.seen_at` for that key (all if never opened). `POST /notifications/nav-seen
+  {nav_key}` upserts the stamp (400 for a key the role has no count for). The UI bell reads `unread` from the same response.
+  To add a count: one more `Source` (query + nav key) — nothing is stored.
+- **Send document (S2):** `POST /notifications/send-document {document_kind REPAIR_QUOTE | PRODUCT_QUOTE | INVOICE, document_id,
+  channel EMAIL | WHATSAPP}` (quotes SALES / PURCHASE, invoices FINANCE) → one `notification_outbox` row with `channel` preset
+  (SUPPRESSED while `notifications_enabled` is false, else QUEUED), payload {document_number, amount, due_date, manual}, audit
+  `NTF_DOCUMENT_SEND_REQUESTED`; returns `will_send` + `blockers[]` (switch off, template missing / unapproved, provider not
+  configured, no recipient address). The dispatcher now only tries the preset channel. **STUBBED: no live provider; client
+  credentials (section 4 items 8-9) + template approval (B-105) pending.** No PDF attachment / customer link (B-111).
+- `PgService.tx` / `readOnly`: a connection reset while a client is checked out is now logged and the connection destroyed
+  (release(err)) instead of crashing the process (unhandled 'error' on the pg Client).
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

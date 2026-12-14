@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 
 const notNull = (_: unknown, v: unknown) => v !== null;
 
@@ -91,3 +91,48 @@ export class OutboxPage {
   @ApiProperty() page_size!: number;
 }
 export class ReminderRunResult { @ApiProperty() added!: number; @ApiProperty() dispatched!: number; }
+
+// ---------------------------------------------------------------- nav tab badges (047, client feedback P4)
+export class NavTabCount {
+  @ApiProperty({ example: '/p/requests', description: 'The UI nav path the count belongs to' }) key!: string;
+  @ApiProperty({ example: 'Material requests' }) label!: string;
+  @ApiProperty({ description: 'Items waiting for this role now (computed live from the owning tables)' }) pending!: number;
+  @ApiProperty({ description: 'Of those, how many started waiting after the caller last opened the tab (all of them if never opened)' })
+  fresh!: number;
+}
+export class NavCountsResponse {
+  @ApiProperty({ description: "The caller's unread alerts (same number as GET /notifications/unread-count)" }) unread!: number;
+  @ApiProperty({ type: [NavTabCount] }) tabs!: NavTabCount[];
+}
+export class NavSeenDto {
+  @ApiProperty({ example: '/p/requests' })
+  @IsString() @MaxLength(80) nav_key!: string;
+}
+export class NavSeenResult {
+  @ApiProperty() nav_key!: string;
+  @ApiProperty() seen_at!: Date;
+}
+
+// ---------------------------------------------------------------- S2: send a document via WhatsApp / Email
+export const SEND_DOCUMENT_KINDS = ['REPAIR_QUOTE', 'PRODUCT_QUOTE', 'INVOICE'] as const;
+export class SendDocumentDto {
+  @ApiProperty({ enum: SEND_DOCUMENT_KINDS, description: 'REPAIR_QUOTE = BR-04 quote id, PRODUCT_QUOTE = BR-11 quotation id, INVOICE = any BR-08 invoice / cash bill id' })
+  @IsIn(SEND_DOCUMENT_KINDS as unknown as string[], { message: 'Document kind must be REPAIR_QUOTE, PRODUCT_QUOTE or INVOICE.' })
+  document_kind!: (typeof SEND_DOCUMENT_KINDS)[number];
+  @ApiProperty({ format: 'uuid' }) @IsUUID('all', { message: 'Document id must be a valid id.' }) document_id!: string;
+  @ApiProperty({ enum: ['EMAIL', 'WHATSAPP'] }) @IsIn(['EMAIL', 'WHATSAPP'], { message: 'Channel must be EMAIL or WHATSAPP.' })
+  channel!: 'EMAIL' | 'WHATSAPP';
+}
+export class SendDocumentResult {
+  @ApiProperty() id!: string;
+  @ApiProperty() event_code!: string;
+  @ApiProperty({ enum: ['EMAIL', 'WHATSAPP'] }) channel!: string;
+  @ApiProperty({ enum: ['SUPPRESSED', 'QUEUED'], description: 'SUPPRESSED = logged only (company switch off)' }) status!: string;
+  @ApiProperty({ nullable: true, type: String }) status_reason!: string | null;
+  @ApiProperty({ nullable: true, type: String }) recipient_name!: string | null;
+  @ApiProperty({ nullable: true, type: String, description: 'Email / WhatsApp number it would go to' }) recipient_address!: string | null;
+  @ApiProperty() document_number!: string;
+  @ApiProperty() created_at!: Date;
+  @ApiProperty({ description: 'true only when nothing below blocks delivery' }) will_send!: boolean;
+  @ApiProperty({ type: [String], description: 'Plain sentences: what still stops the message from going out' }) blockers!: string[];
+}

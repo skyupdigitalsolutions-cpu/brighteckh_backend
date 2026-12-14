@@ -243,6 +243,7 @@ export class MasterDataService {
       const next: Record<string, unknown> = {};
       for (const f of CUSTOMER_EDITABLE) next[f] = d[f] !== undefined ? d[f] : before[f];
       if (dto.clear_gstin) next.gstin = null;
+      if (!next.mobile) throw new BadRequestException('Mobile is required.');
       next.state_code = this.resolveState(next.gstin as string | null, (d.state_code !== undefined ? d.state_code : (dto.gstin || dto.clear_gstin ? null : before.state_code)) as string | null);
       await this.assertState(c, next.state_code as string | null);
       const nameChanged = nameKey(String(next.customer_name)) !== nameKey(before.customer_name);

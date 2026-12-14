@@ -362,6 +362,13 @@ export class Br03Service {
       return await this.pg.tx(async (client) => {
         const report = await this.loadReport(client, reportId, actor);
         const assignmentId = await this.currentAssignment(client, report.job_id, actor);
+        // E1 (client feedback, 14 Dec 2026): the report opens only once the engineer has started the inspection timer
+        // on their current assignment (any session state: running, paused or stopped).
+        const started = await client.query(
+          `SELECT 1 FROM br03_inspection_sessions WHERE job_id=$1 AND assignment_id=$2 LIMIT 1`, [report.job_id, assignmentId]);
+        if (!started.rows[0]) {
+          throw new BadRequestException('Start the inspection timer before submitting the inspection report.');
+        }
 
         const versionNo = report.status === 'DRAFT' ? 0 : report.current_version_no + 1;
         if (versionNo > 0 && !blankToNull(dto.amendment_reason)) {

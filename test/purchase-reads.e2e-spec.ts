@@ -37,7 +37,7 @@ describe('Purchase desk reads (G14-G22, B-1..B-3, C1-1, C2-1/2)', () => {
 
     // BR-02: JIN1 (URGENT, 3 units). u1 -> job1 (assigned, driven to quote SENT); u2 stays PENDING for the PATCH tests.
     s.jin = ok(await api('post', '/inward-receipts', P(), {
-      customer_id: f.customerId, receipt_at: new Date().toISOString(), receipt_channel: 'COURIER',
+      customer_id: f.customerId, receipt_at: new Date().toISOString(), receipt_channel: 'COURIER', courier_awb: `AWB-${RUN}`,
       customer_dc_number: `DC-PR-${RUN}`, priority: 'URGENT', priority_reason: 'purchase-reads suite',
     }));
     const g = ok(await api('post', `/inward-receipts/${s.jin.id}/equipment-groups`, P(), { assembly_id: f.assemblyId, quantity_received: 3 }));

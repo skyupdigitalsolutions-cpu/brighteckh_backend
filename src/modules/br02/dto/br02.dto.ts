@@ -5,7 +5,7 @@ import { IsNotBlank } from '../../../common/validation/is-not-blank';
 export class CreateInwardReceiptDto {
   @IsUUID() customer_id!: string;
   @IsNotBlank() @IsString() receipt_at!: string; // ISO timestamp
-  @IsIn(['WALK_IN', 'COURIER']) receipt_channel!: string;
+  @IsNotBlank({ message: 'Receipt channel is required: choose walk-in or courier.' }) @IsIn(['WALK_IN', 'COURIER'], { message: 'Channel must be WALK_IN or COURIER.' }) receipt_channel!: string;
   /** Mandatory unless a DC exception is recorded (dc_exception_status other than NONE) -- same rule as the DB. */
   @ValidateIf((o) => !o.dc_exception_status || o.dc_exception_status === 'NONE')
   @IsNotBlank({ message: 'Customer DC number is required (or record that the DC is missing).' }) @IsString() customer_dc_number?: string;
@@ -13,7 +13,9 @@ export class CreateInwardReceiptDto {
   @IsOptional() @IsIn(['NONE', 'PENDING', 'RESOLVED', 'REJECTED']) dc_exception_status?: string;
   @IsOptional() @IsString() dc_exception_reason?: string;
   @IsOptional() @IsString() courier_name?: string;
-  @IsOptional() @IsString() courier_awb?: string;
+  /** Mandatory for a COURIER receipt (client feedback P1, 14 Dec 2026): the docket / AWB number. */
+  @ValidateIf((o) => o.receipt_channel === 'COURIER')
+  @IsNotBlank({ message: 'Courier docket / AWB number is required for a courier receipt.' }) @IsString() courier_awb?: string;
   @IsOptional() @IsInt() @Min(0) declared_quantity?: number;
   @IsOptional() @IsIn(['NORMAL', 'URGENT', 'CRITICAL']) priority?: string;
   /** Mandatory for URGENT / CRITICAL -- same rule as the DB. */

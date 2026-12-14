@@ -35,8 +35,6 @@ class CustomerFields {
   @IsOptional() @optText() @IsString() @MaxLength(200) trade_name?: string;
   @ApiPropertyOptional({ maxLength: 150 }) @IsOptional() @optText() @IsString() @MaxLength(150) contact_person?: string;
   @ApiPropertyOptional({ example: '+91 98450 12345' })
-  @IsOptional() @optText() @IsIndianMobile() mobile?: string;
-  @ApiPropertyOptional({ example: '+91 98450 12345' })
   @IsOptional() @optText() @IsIndianMobile() whatsapp?: string;
   @ApiPropertyOptional({ maxLength: 254 })
   @IsOptional() @optText() @IsEmail({}, { message: 'Email must be a valid email address.' }) @MaxLength(254) primary_email?: string;
@@ -53,6 +51,8 @@ class CustomerFields {
 }
 
 export class CreateCustomerDto extends CustomerFields {
+  @ApiProperty({ example: '+91 98450 12345', description: 'Mandatory since 14 Dec 2026 (client feedback S1): 10-digit Indian mobile' })
+  @optText() @IsNotBlank({ message: 'Mobile is required.' }) @IsIndianMobile() mobile!: string;
   @ApiProperty({ maxLength: 200, description: 'Legal / registered name' })
   @IsNotBlank({ message: 'Customer name is required.' }) @IsString() @MaxLength(200) customer_name!: string;
   @ApiProperty({ description: 'Duplicate review (BR-01): what was searched and why this is not an existing customer' })
@@ -63,6 +63,8 @@ export class CreateCustomerDto extends CustomerFields {
 }
 
 export class UpdateCustomerDto extends CustomerFields {
+  @ApiPropertyOptional({ example: '+91 98450 12345', description: 'Omitted = unchanged; a customer saved without one must add it on edit' })
+  @IsOptional() @optText() @IsIndianMobile() mobile?: string;
   @ApiPropertyOptional({ maxLength: 200 })
   @IsOptional() @IsNotBlank({ message: 'Customer name cannot be blank.' }) @IsString() @MaxLength(200) customer_name?: string;
   @ApiPropertyOptional()
@@ -99,7 +101,6 @@ class SupplierFields {
   @ApiPropertyOptional() @IsOptional() @upper() @Matches(PAN_RE, { message: 'PAN must be 10 characters, like AABCB1234C.' }) pan?: string;
   @ApiPropertyOptional({ maxLength: 60 }) @IsOptional() @optText() @IsString() @MaxLength(60) payment_terms?: string;
   @ApiPropertyOptional({ maxLength: 150 }) @IsOptional() @optText() @IsString() @MaxLength(150) contact_person?: string;
-  @ApiPropertyOptional() @IsOptional() @optText() @IsIndianMobile() mobile?: string;
   @ApiPropertyOptional() @IsOptional() @optText() @IsIndianMobile() whatsapp?: string;
   @ApiPropertyOptional() @IsOptional() @optText() @IsEmail({}, { message: 'Email must be a valid email address.' }) @MaxLength(254) email?: string;
   @ApiPropertyOptional() @IsOptional() @optText() @IsString() @MaxLength(1000) address?: string;
@@ -109,6 +110,8 @@ class SupplierFields {
 }
 
 export class CreateSupplierDto extends SupplierFields {
+  @ApiProperty({ example: '+91 98450 12345', description: 'Mandatory since 14 Dec 2026 (client feedback P3): 10-digit Indian mobile' })
+  @optText() @IsNotBlank({ message: 'Mobile is required.' }) @IsIndianMobile() mobile!: string;
   @ApiProperty({ maxLength: 200, description: 'Registered legal name' })
   @IsNotBlank({ message: 'Legal name is required.' }) @IsString() @MaxLength(200) legal_name!: string;
   @ApiProperty()

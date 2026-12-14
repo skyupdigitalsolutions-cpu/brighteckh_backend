@@ -1417,7 +1417,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
     /** A physical return through BR-02 only: new JIN -> 1-unit group -> photo -> verify -> NEW Job. */
     const newReturnJob = async (tag: string) => {
       const jin = ok(await api('post', '/inward-receipts', P(), {
-        customer_id: f.customerId, receipt_at: new Date().toISOString(), receipt_channel: 'COURIER',
+        customer_id: f.customerId, receipt_at: new Date().toISOString(), receipt_channel: 'COURIER', courier_awb: `AWB-${RUN}`,
         customer_dc_number: `RET-${tag}-${RUN}`, notes: `warranty return ${tag}`,
       }));
       const g = ok(await api('post', `/inward-receipts/${jin.id}/equipment-groups`, P(), { assembly_id: f.assemblyId, quantity_received: 1 }));

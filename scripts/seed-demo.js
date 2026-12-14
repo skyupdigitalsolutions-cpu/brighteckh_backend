@@ -240,7 +240,7 @@ const iso = (d = new Date()) => d.toISOString();
   /** JIN with `n` units of `model` for customer `ci` -> verified Job IDs. */
   const intake = async (ci, model, n, dc) => {
     const jin = await call('POST', '/inward-receipts', P, {
-      customer_id: cust[ci].id, receipt_at: iso(), receipt_channel: 'COURIER', customer_dc_number: dc,
+      customer_id: cust[ci].id, receipt_at: iso(), receipt_channel: 'COURIER', courier_awb: `AWB-${dc}`, customer_dc_number: dc,
     });
     const g = await call('POST', `/inward-receipts/${jin.id}/equipment-groups`, P, { assembly_id: models[model].id, quantity_received: n });
     const ex = await call('POST', `/equipment-groups/${g.id}/expand`, P, { location_id: rack.id, custodian_id: emp['DEMO-PUR'] });

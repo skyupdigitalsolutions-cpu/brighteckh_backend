@@ -45,7 +45,10 @@ describe('Master data onboarding (036)', () => {
   // ================================================================ customers
 
   describe('customers', () => {
-    const base = () => ({ customer_name: name('Acme Drives'), duplicate_review_note: 'searched name, GSTIN and phone: no match' });
+    // Mobile is mandatory (S1, 14 Dec 2026) and a phone is a hard duplicate (040): every base() gets a fresh number.
+    let nMob = 0;
+    const base = () => ({ customer_name: name('Acme Drives'), duplicate_review_note: 'searched name, GSTIN and phone: no match',
+      mobile: uniqueMobile(`cust-base-${nMob++}`) });
     let cust: any;
 
     it('config says who creates / approves; unset approver = null', async () => {
@@ -58,8 +61,9 @@ describe('Master data onboarding (036)', () => {
       expect(ok(await api('get', '/master-data/config', f.finance))).toMatchObject({ can_edit_hsn: true, can_create_items: false });
     });
 
-    it('mandatory: name + duplicate review note (missing or blank)', async () => {
-      for (const [field, re] of [['customer_name', /Customer name is required/], ['duplicate_review_note', /Duplicate review note is required/]] as const) {
+    it('mandatory: name + duplicate review note + mobile (missing or blank)', async () => {
+      for (const [field, re] of [['customer_name', /Customer name is required/], ['duplicate_review_note', /Duplicate review note is required/],
+        ['mobile', /Mobile is required/]] as const) {
         const without: Record<string, unknown> = { ...base() };
         delete without[field];
         fails(await api('post', '/customers', f.sales, without), 400, re);
@@ -75,7 +79,7 @@ describe('Master data onboarding (036)', () => {
       // 12 Dec 2026: Indian mobile only -- 10 digits starting 6-9, optional +91 / 0 prefix (the SUP-00016 case had 18 digits).
       for (const bad of ['987654321656655565', '98765432', '5876543210', '+92 98765 43210', '0091 98765 43210', '044 2345 6789']) {
         fails(await api('post', '/customers', f.sales, { ...base(), mobile: bad }), 400, /Mobile: enter a valid 10-digit mobile number/);
-        fails(await api('post', '/suppliers', f.purchase, { legal_name: `IT bad phone ${RUN}`, duplicate_review_note: 'x', whatsapp: bad }),
+        fails(await api('post', '/suppliers', f.purchase, { legal_name: `IT bad phone ${RUN}`, duplicate_review_note: 'x', mobile: uniqueMobile('bad-ph'), whatsapp: bad }),
           400, /WhatsApp: enter a valid 10-digit mobile number/);
       }
       fails(await api('post', '/customers', f.sales, { ...base(), primary_email: 'not-an-email' }), 400, /Email must be a valid email/);
@@ -201,11 +205,14 @@ describe('Master data onboarding (036)', () => {
   // ================================================================ suppliers
 
   describe('suppliers', () => {
-    const base = () => ({ legal_name: name('Volt Components'), duplicate_review_note: 'searched supplier list and GSTIN' });
+    let nMob = 0;
+    const base = () => ({ legal_name: name('Volt Components'), duplicate_review_note: 'searched supplier list and GSTIN',
+      mobile: uniqueMobile(`sup-base-${nMob++}`) });
     let sup: any;
 
     it('mandatory + role', async () => {
-      for (const [field, re] of [['legal_name', /Legal name is required/], ['duplicate_review_note', /Duplicate review note is required/]] as const) {
+      for (const [field, re] of [['legal_name', /Legal name is required/], ['duplicate_review_note', /Duplicate review note is required/],
+        ['mobile', /Mobile is required/]] as const) {
         const without: Record<string, unknown> = { ...base() };
         delete without[field];
         fails(await api('post', '/suppliers', f.purchase, without), 400, re);

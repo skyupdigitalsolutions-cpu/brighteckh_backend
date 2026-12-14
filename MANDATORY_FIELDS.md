@@ -21,7 +21,7 @@ Legend: **Always** = always required. **When …** = required only in that case.
 
 | Process | Always | When … | Left optional |
 |---|---|---|---|
-| Inward receipt (JIN) | Customer, Received at, Channel, Customer DC no. | DC no. not needed when "No DC (exception)" is chosen (new choice: the DB already allowed it, the form had no way to say so) · Priority reason when URGENT / CRITICAL | DC date, declared qty, courier, AWB, notes, why-no-DC |
+| Inward receipt (JIN) | Customer, Received at, Channel, Customer DC no. | DC no. not needed when "No DC (exception)" is chosen (new choice: the DB already allowed it, the form had no way to say so) · Priority reason when URGENT / CRITICAL · **Docket / AWB no. when the channel is COURIER (client feedback P1, 14 Dec 2026)** | DC date, declared qty, courier company, notes, why-no-DC |
 | Add equipment group | Equipment (assembly), Quantity received (≥ 1) | | Customer DC line |
 | Expand group into units | Store location, Custodian | | |
 | Unit photo / verify | Photo file + name; at least one photo before verify | | Serial, make, model, fault, condition, accessories |
@@ -127,8 +127,8 @@ Legend: **Always** = always required. **When …** = required only in that case.
 | Report grant | Employee, Report, Action, Data-owner company (defaults to yours) | | Note (see decisions) |
 | Grant approval | Approval kind (fixed buttons) | | |
 | BR-09 support case writes (API) | Contact, fault, summaries, findings, decision / goodwill / review / hold / closure / decline reasons, evidence file | | |
-| New customer (Sales: Customers › New, or + New customer inside New enquiry) | Customer name, Duplicate review note | "This is a different customer" when one has the same name · a same-GSTIN customer blocks the save | Trade name, contact person, mobile, WhatsApp, email, billing address, GSTIN (none = cash bill), state, PAN, credit days (default 30) — formats checked when given (see decisions) |
-| New supplier (Purchase: Stock › Suppliers › New; Active at once, no approval since 037) | Legal name, Duplicate review note | "This is a different supplier" on a same-name match · same GSTIN blocks | Display name, contact, mobile, WhatsApp, email, address, GSTIN, state, PAN, material scope, lead time |
+| New customer (Sales: Customers › New, or + New customer inside New enquiry) | Customer name, Duplicate review note, **Mobile (valid 10-digit Indian mobile; client feedback S1, 14 Dec 2026)** | "This is a different customer" when one has the same name · a same-GSTIN or same-phone customer blocks the save | Trade name, contact person, WhatsApp, email, billing address, GSTIN (none = cash bill), state, PAN, credit days (default 30) — formats checked when given (see decisions) |
+| New supplier (Purchase: Stock › Suppliers › New; Active at once, no approval since 037) | Legal name, Duplicate review note, **Mobile (valid 10-digit Indian mobile; client feedback P3, 14 Dec 2026)** | "This is a different supplier" on a same-name match · same GSTIN blocks | Display name, contact, WhatsApp, email, address, GSTIN, state, PAN, material scope, lead time |
 | New equipment model (Purchase: Stock › Equipment models › New) | Name, repairable, saleable, Duplicate review note | Confirmation on a same-name match | |
 | Approve / reject a customer or equipment model | — | Reason when rejecting / returning | Note when approving |
 | HSN code edit (Finance: Masters › HSN codes; Purchase: Stock › HSN codes) | — | 4 to 8 digits when entered | Clearing it is allowed |
@@ -170,7 +170,7 @@ Legend: **Always** = always required. **When …** = required only in that case.
 | 17 | Customer refund | Payment mode | Fixed list instead of free text? |
 | 18 | Role binding / report grant | Justification note (and expiry) | Required? (already open in CLAUDE.md §4g) |
 | 19 | Company profile | GSTIN / state / address | May a company with no GST registration save its profile? (UI requires them; API only blocks invoicing) |
-| 20 | New customer | Mobile / WhatsApp / email, billing address, state | Required at creation? (only name + duplicate note are; an invoice later needs the address on the print, a tax invoice needs GSTIN + state) |
+| 20 | New customer | WhatsApp / email, billing address, state (mobile: DECIDED 14 Dec 2026, now required) | Required at creation? (name + duplicate note + mobile are; an invoice later needs the address on the print, a tax invoice needs GSTIN + state) |
 | 21 | New supplier | GSTIN, contact, address, material scope | Required at creation (BR-01C lists them; nothing downstream needs them today)? |
 | 22 | New item | HSN code | Required before approval (product invoices refuse an item without one)? |
 

@@ -3965,6 +3965,7 @@ model employees {
   job_hold_events                                                                                               job_hold_events[]
   job_photos                                                                                                    job_photos[]
   job_status_history                                                                                            job_status_history[]
+  nav_tab_views                                                                                                 nav_tab_views[]
   notification_templates                                                                                        notification_templates[]
   user_notifications                                                                                            user_notifications[]
 
@@ -5371,4 +5372,15 @@ model job_photos {
   employees      employees      @relation(fields: [company_id, uploaded_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([job_id, uploaded_at], map: "job_photos_job_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model nav_tab_views {
+  employee_id String    @db.Uuid
+  nav_key     String    @db.VarChar(80)
+  seen_at     DateTime  @default(now()) @db.Timestamptz(6)
+  employees   employees @relation(fields: [employee_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([employee_id, nav_key])
 }

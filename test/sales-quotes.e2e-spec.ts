@@ -53,7 +53,7 @@ describe('Sales desk reads (G-S1 /sales/quotes, G-S2 sent fields)', () => {
 
     // BR-02: one JIN, 12 units -> 12 jobs. Unit "aw" gets a serial/make/model for the search test.
     s.jin = ok(await api('post', '/inward-receipts', P(), {
-      customer_id: f.customerId, receipt_at: new Date().toISOString(), receipt_channel: 'COURIER', customer_dc_number: `DC-SQ-${RUN}`,
+      customer_id: f.customerId, receipt_at: new Date().toISOString(), receipt_channel: 'COURIER', courier_awb: `AWB-${RUN}`, customer_dc_number: `DC-SQ-${RUN}`,
     }));
     const g = ok(await api('post', `/inward-receipts/${s.jin.id}/equipment-groups`, P(), { assembly_id: f.assemblyId, quantity_received: NAMES.length }));
     const ex = ok(await api('post', `/equipment-groups/${g.id}/expand`, P(), { location_id: f.custodyLocationId, custodian_id: f.purchase }));

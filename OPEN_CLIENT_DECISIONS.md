@@ -250,6 +250,16 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-109 | When Sales asks for customer feedback on a warranty case | — | Support cases | **DEFAULT**: the "Record customer feedback" button shows once the case is DECIDED or CLOSED (one feedback per case) | Confirm the timing |
 | B-110 | Who may list all support cases | — | Support cases | **DEFAULT**: the desk lists are role-locked (all roles except Stores and System Admin); the older raw list of cases / credit-note requests is still readable by every signed-in role | Confirm, so the raw list can be locked to the same roles |
 
+### Tester / client feedback batch (added 14 December 2026)
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-111 | Sending quotes / invoices to the customer by WhatsApp or email | S2 | Sales › quote; Sales › product quote; Finance › invoice ("Send to the customer") | **BUILT, NOT SENDING**: the buttons log the request in the outbox for that one channel. Nothing reaches the customer until (a) external messages are switched on in Settings › Notifications, (b) the quote / invoice templates are approved (B-105), and (c) the WhatsApp Business API and SMTP credentials are loaded on the server (section 4, items 8 and 9). The screen lists whichever of these is still missing. The message carries the document number and amount only: there is no PDF attachment or customer download link yet | Should the message attach the PDF, or carry a secure link the customer can open without a login? Who may send (built: quotes = Sales / Purchase, invoices = Finance)? |
+| B-112 | Customer and supplier mobile now mandatory | S1 / P3 | New customer, New supplier | **CLIENT-REQUESTED (14 Dec)**: a new customer or supplier cannot be saved without a valid 10-digit Indian mobile. A customer saved earlier without one must add it the next time it is edited. Landlines are still refused (046) | Confirm landlines never need to be stored (no separate landline field) |
+| B-113 | Courier docket / AWB on an inward receipt | P1 | Purchase › Inward › New JIN | **CLIENT-REQUESTED (14 Dec)**: channel is mandatory; for COURIER the docket / AWB number is mandatory. The courier company name stays optional | Should the courier company name be mandatory too? |
+| B-114 | Inspection report before the timer | E1 | Engineer › Inspection | **CLIENT-REQUESTED (14 Dec)**: the report stays locked until the engineer has started the inspection timer on their current assignment; the server refuses a submit without one. A reassigned engineer must start their own timer | Confirm a reassigned engineer must start a new timer |
+| B-115 | What the red tab badges count | P4 | Every role's top nav (engineer: My jobs / Returns) | **DEFAULT**: each badge counts the work waiting for that ROLE in that tab that arrived after the user last opened it; it clears when the tab is opened and drops when the work is handled (hover shows the full waiting count). Purchase: units to verify, unassigned jobs + reports to review, material requests, unsent RFQs, POs to release, enquiries to quote + orders to verify, customers to approve, returns to decide. Sales: repair quotes released to them, product quotes to send, their rejected customers. Stores: POs to receive, GRNs to post. Finance: product orders ready to invoice, advances to confirm, dispatched repair jobs to invoice, overdue invoices, return / warranty credit notes, supplier AP. Engineer: new jobs + parts to acknowledge, returns to inspect. Management / Admin: report grants they can approve. There is still no "approval above limit" or KPI sign-off workflow for Management (B-103) | Confirm what each tab should count; name any Management approvals to add |
+
 ### Sign-in and passwords
 
 | # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
@@ -278,4 +288,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 108 open decisions (section 3) and 11 items of information to supply (section 4).**
+**Totals: 113 open decisions (section 3) and 11 items of information to supply (section 4).**

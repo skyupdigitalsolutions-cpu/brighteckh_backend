@@ -1,9 +1,37 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Channel, SmsChannel, SmtpChannel, WhatsAppChannel, renderTemplate } from './providers';
-import { NotificationListQueryDto, NotificationSettingsDto, OutboxQueryDto } from './dto/notifications.dto';
+import { NotificationListQueryDto, NotificationSettingsDto, OutboxQueryDto, SendDocumentDto } from './dto/notifications.dto';
 
 interface Actor { id: string; role: string; companyId: string }
+
+interface DocRow { company_id: string; customer_id: string; document_number: string; amount?: string | null; due_date?: string | null; blocked?: string | null }
+
+/** Documents a user can send to the customer (S2). `sql` takes $1 = document id. */
+const SEND_KINDS: Record<SendDocumentDto['document_kind'], { noun: string; Noun: string; roles: string[]; event: string; table: string; sql: string }> = {
+  REPAIR_QUOTE: {
+    noun: 'quote', Noun: 'Quote', roles: ['SALES', 'PURCHASE'], event: 'QUOTE_SENT', table: 'br04_customer_quotes', sql: `
+      SELECT q.company_id, ir.customer_id, q.quote_number AS document_number,
+             fmt_money_rupees(r.revised_pre_tax + COALESCE(r.tax_total, 0) + COALESCE(r.freight_charge, 0)) AS amount,
+             CASE WHEN r.quote_status IN ('DRAFT','SUPERSEDED') THEN 'This quote has not been released to send yet.' END AS blocked
+        FROM br04_customer_quotes q JOIN service_jobs j ON j.id = q.job_id JOIN inward_receipts ir ON ir.id = j.inward_id
+        JOIN LATERAL (SELECT * FROM br04_customer_quote_revisions x WHERE x.quote_id = q.id ORDER BY x.revision_no DESC LIMIT 1) r ON true
+       WHERE q.id = $1` },
+  PRODUCT_QUOTE: {
+    noun: 'quote', Noun: 'Quote', roles: ['SALES', 'PURCHASE'], event: 'QUOTE_SENT', table: 'br11_sale_quotations', sql: `
+      SELECT q.company_id, q.customer_id, q.quote_number AS document_number,
+             fmt_money_paise((SELECT sum(l.line_total_paise) FROM br11_quote_lines l WHERE l.revision_id = r.id)::bigint) AS amount,
+             CASE WHEN r.revision_status <> 'ISSUED' THEN 'Only an issued quote can be sent.' END AS blocked
+        FROM br11_sale_quotations q
+        JOIN LATERAL (SELECT * FROM br11_quote_revisions x WHERE x.quote_id = q.id ORDER BY x.revision_no DESC LIMIT 1) r ON true
+       WHERE q.id = $1` },
+  INVOICE: {
+    noun: 'invoice', Noun: 'Invoice', roles: ['FINANCE'], event: 'INVOICE_RAISED', table: 'br08_invoices', sql: `
+      SELECT i.company_id, i.customer_id, i.invoice_number AS document_number, fmt_money_paise(i.total_paise) AS amount,
+             to_char(i.due_date, 'DD Mon YYYY') AS due_date,
+             CASE WHEN i.invoice_status = 'CANCELLED' THEN 'A cancelled invoice cannot be sent.' END AS blocked
+        FROM br08_invoices i WHERE i.id = $1` },
+};
 
 const SETTINGS = ['notifications_enabled', 'po_followup_days', 'grn_followup_days', 'payment_reminder_days',
   'notification_email_from', 'notification_email_from_name', 'notification_whatsapp_sender', 'notification_sms_sender_id'] as const;
@@ -151,6 +179,8 @@ export class NotificationsService {
           company_name: row.name ?? row.legal_name ?? row.entity_code };
         const reasons: string[] = []; let sent: { ch: string; to: string; id: string | null } | null = null;
         for (const ch of this.channels) {
+          // S2 (14 Dec 2026): a "Send via WhatsApp / Email" row names its channel up front; only that one is tried.
+          if (row.channel && ch.name !== row.channel) continue;
           const t = templates.find((x) => x.channel === ch.name);
           const to = ch.name === 'EMAIL' ? contact.email : ch.name === 'WHATSAPP' ? contact.wa : contact.mobile;
           if (!t) { reasons.push(`${ch.name}: no approved template`); continue; }
@@ -168,12 +198,64 @@ export class NotificationsService {
         }
         if (sent) await finish('SENT', reasons.join('; ') || null, sent.ch, sent.to, sent.id);
         else await finish(reasons.some((r) => !/no approved template|not configured|no address/.test(r)) ? 'FAILED' : 'SKIPPED',
-          reasons.join('; '), null, null, null);
+          reasons.join('; '), row.channel ?? null, null, null);
         return true;
       });
       if (!processed) break;
       done++;
     }
     return done;
+  }
+
+  // ---------------------------------------------------------------- S2: send a customer document via WhatsApp / Email
+
+  /**
+   * "Send via WhatsApp / Email" on a customer document (client feedback S2, 14 Dec 2026). Goes through the SAME outbox as
+   * every other external message: one row restricted to the chosen channel, SUPPRESSED while the company switch is off
+   * (the default), QUEUED otherwise; the dispatcher then needs an APPROVED template and provider credentials in the server
+   * environment (WhatsApp Business API / SMTP, pending from the client). Nothing is sent from here. The response says
+   * exactly what still blocks delivery, so the screen can tell the user the intent was only logged.
+   */
+  async sendDocument(dto: SendDocumentDto, a: Actor) {
+    const kind = SEND_KINDS[dto.document_kind];
+    if (!kind.roles.includes(a.role)) throw new ForbiddenException(`Your role can't send this ${kind.noun}.`);
+    return this.pg.tx(async (c) => {
+      const doc = (await c.query(kind.sql, [dto.document_id])).rows[0] as DocRow | undefined;
+      if (!doc) throw new NotFoundException(`${kind.Noun} not found.`);
+      if (doc.company_id !== a.companyId) throw new ForbiddenException(`This ${kind.noun} belongs to another company.`);
+      if (doc.blocked) throw new BadRequestException(doc.blocked);
+      const contact = (await c.query(
+        `SELECT customer_name, primary_email, COALESCE(whatsapp, mobile) AS wa FROM customers WHERE id=$1`, [doc.customer_id])).rows[0];
+      const to = dto.channel === 'EMAIL' ? contact?.primary_email : contact?.wa;
+      const cfg = (await c.query(`SELECT notifications_enabled FROM company_policy_config WHERE company_id=$1`, [a.companyId])).rows[0];
+      const template = (await c.query(
+        `SELECT approved FROM notification_templates WHERE event_code=$1 AND channel=$2 AND (company_id=$3 OR company_id IS NULL)
+          ORDER BY company_id NULLS LAST LIMIT 1`, [kind.event, dto.channel, a.companyId])).rows[0];
+      const provider = this.channels.find((x) => x.name === dto.channel)!;
+      const blockers: string[] = [];
+      if (!to) blockers.push(dto.channel === 'EMAIL' ? 'The customer has no email address.' : 'The customer has no WhatsApp / mobile number.');
+      if (!cfg?.notifications_enabled) blockers.push('External messages are switched off for this company (Admin › Settings › Notifications).');
+      if (!template) blockers.push(`No ${dto.channel === 'EMAIL' ? 'email' : 'WhatsApp'} template exists for this document.`);
+      else if (!template.approved) blockers.push(`The ${dto.channel === 'EMAIL' ? 'email' : 'WhatsApp'} template is not approved yet.`);
+      if (!provider.configured()) {
+        blockers.push(dto.channel === 'EMAIL' ? 'Email (SMTP) is not set up on the server yet.' : 'WhatsApp Business API is not set up on the server yet.');
+      }
+      const enabled = !!cfg?.notifications_enabled;
+      const out = (await c.query(
+        `INSERT INTO notification_outbox(company_id, event_code, recipient_kind, recipient_id, recipient_name, entity_table, entity_id,
+                                         payload, status, status_reason, channel, dedupe_key)
+         VALUES ($1,$2,'CUSTOMER',$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         RETURNING id, event_code, channel, status, status_reason, recipient_name, created_at`,
+        [a.companyId, kind.event, doc.customer_id, contact?.customer_name ?? null, kind.table, dto.document_id,
+          { document_number: doc.document_number, amount: doc.amount ?? null, due_date: doc.due_date ?? null,
+            requested_by_id: a.id, manual: true },
+          enabled ? 'QUEUED' : 'SUPPRESSED', enabled ? null : 'Notifications are switched off for this company.',
+          dto.channel, `manual:${dto.document_kind}:${dto.document_id}:${dto.channel}:${Date.now()}`])).rows[0];
+      await c.query(
+        `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+         VALUES ($1,$2,$3,$4,'NTF_DOCUMENT_SEND_REQUESTED',NULL,$5)`,
+        [a.companyId, a.id, kind.table, dto.document_id, { outbox_id: out.id, channel: dto.channel, status: out.status }]);
+      return { ...out, document_number: doc.document_number, recipient_address: to ?? null, will_send: blockers.length === 0, blockers };
+    });
   }
 }
