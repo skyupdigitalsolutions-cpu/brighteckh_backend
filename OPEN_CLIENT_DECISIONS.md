@@ -262,6 +262,9 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-116 | Quote whose Sales person has left | — | Sales › To send | **DEFAULT**: a released or sent repair quote whose Sales person is no longer active shows for every Sales user, marked "Unassigned", and any of them can take it over (recorded with who / when). Purchase cannot move a quote between two active Sales people | Should Purchase (or a Sales lead) be able to reassign a released quote between active Sales people? |
 | B-117 | Choosing the Sales person for a product quote | — | Purchase › Sales & supply › Quote › Issue | **DEFAULT**: a product quote always goes to the Sales person who took the enquiry (shown on the Issue panel); the enquiry record cannot be changed after it is registered, so Purchase does not pick. Product quotes stay visible to every Sales user | Should Purchase be able to issue a product quote to a different Sales person? |
 | B-118 | Demo logins | — | Staging | **DONE (14 Dec)**: one active login per department (DEMO-PUR, SAL, STO, FIN, MGT, ADM, ENG) plus EMP-PUR-01, kept so a supplier return can be authorised by a second Purchase person (the person who registers it can't authorise it). Extra engineer / Sales / Stores logins were suspended after their open work moved to the demo login | Keep EMP-PUR-01, or remove it (then supplier-return authorisation can't be tested on staging)? |
+| B-119 | Ship-to address on a product outward | — | Purchase → Sales & Supply → Outward | **DEFAULT**: recipient and destination are pre-filled from the customer master (contact person, billing address) and stay editable. The master has no separate delivery / ship-to address | Should customers have their own delivery address(es) in the master, separate from the billing address? |
+| B-120 | Repair quote lines from the material request | — | Purchase → job → Quote | **DEFAULT**: a new repair quote starts with one MATERIAL line per line of the job's latest sent material request (part, qty, UoM); Purchase adds prices and any labour / service lines. Nothing is priced automatically | Should labour / inspection lines also be suggested? From what? |
+| B-121 | Engineers and customer contact details | — | Engineer → job | **DEFAULT**: unchanged, engineers see no customer details (the BR-10 engineer scope excludes customer fields). The live customer card is shown to Purchase, Sales, Finance and Management | Should engineers see the customer's contact person / phone (e.g. for site visits)? |
 
 ### Sign-in and passwords
 
@@ -291,4 +294,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 116 open decisions (section 3) and 11 items of information to supply (section 4).**
+**Totals: 119 open decisions (section 3) and 11 items of information to supply (section 4).**

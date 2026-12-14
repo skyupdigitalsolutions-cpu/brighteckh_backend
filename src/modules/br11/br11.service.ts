@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { customerContext } from '../../common/context/party-context';
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -258,8 +259,26 @@ export class Br11Service {
       this.pg.query(`SELECT * FROM br11_quote_dispatch_events WHERE revision_id = ANY($1::uuid[]) ORDER BY sent_at`, [ids]),
       this.pg.query(`SELECT * FROM br11_customer_quote_responses WHERE revision_id = ANY($1::uuid[]) ORDER BY received_at`, [ids]),
     ]);
+    // Carry-forward: the live customer card + the enquiry's lines (with their catalogue item), so Purchase only adds prices.
+    // `priced` = the LATEST revision already has a line for that item.
+    const latest = revs[revs.length - 1];
+    const latestItems = new Set(lines.rows.filter((l) => l.revision_id === latest?.id).map((l) => l.item_id));
+    const [customer, enquiry, enquiryLines] = await Promise.all([
+      customerContext(this.pg, q.customer_id, actor.companyId),
+      this.pg.query(`SELECT id, enquiry_number, enquiry_channel, enquiry_details, sales_owner_id, created_at FROM br11_sales_enquiries WHERE id=$1`, [q.enquiry_id]),
+      this.pg.query(
+        `SELECT l.id, l.line_no, l.product_description, l.item_id, i.item_code, i.standard_name AS item_name, i.status AS item_status,
+                i.base_uom AS item_uom, l.requested_qty, l.uom, l.desired_condition, l.notes
+           FROM br11_enquiry_lines l LEFT JOIN fdn_item_master i ON i.id = l.item_id
+          WHERE l.enquiry_id=$1 ORDER BY l.line_no`, [q.enquiry_id]),
+    ]);
     return {
       ...q,
+      customer,
+      enquiry: enquiry.rows[0] ? {
+        ...enquiry.rows[0],
+        lines: enquiryLines.rows.map((l) => ({ ...l, priced: !!l.item_id && latestItems.has(l.item_id) })),
+      } : null,
       availability_note: 'ledger_allocatable_qty is indicative only: a quotation does not reserve stock (11A-06)',
       revisions: revs.map((r) => ({
         ...r,
@@ -385,7 +404,8 @@ export class Br11Service {
           WHERE s.sales_order_id=$1 ORDER BY i.issued_at`, [orderId]),
     ]);
     return {
-      ...so, lines: lines.rows, authorisations: auths.rows, payment_terms: terms.rows[0] ?? null,
+      ...so, customer: await customerContext(this.pg, so.customer_id, actor.companyId),
+      lines: lines.rows, authorisations: auths.rows, payment_terms: terms.rows[0] ?? null,
       reservations: resv.rows, outward_batches: outward.rows, change_requests: changes.rows,
       closure_review: closure.rows[0] ?? null, invoices: invoices.rows,
     };

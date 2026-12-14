@@ -1212,6 +1212,28 @@ link `/p/supply/quotes`, dedupe `<key>:PURCHASE`). Nav count `/p/supply/quotes` 
 `/p/supply` pill use `AWAITING_PRICE` in nav-counts.service.ts: enquiry not cancelled, no ISSUED revision, and no quotation or one whose latest
 revision is DRAFT. Issuing the quote clears it. The Purchase dashboard shows the same count under Today's priorities.
 
+## 4t. Carry-forward across handoffs (14 Dec 2026, no migration)
+
+Rule: a role continuing an existing record gets every known detail from the parent record + masters; it only enters what its
+step adds (prices, photos, decisions, dates). Customer / supplier attributes are read LIVE from the master (never a copy) except
+values frozen for legal reasons: an issued invoice keeps its own GSTIN / place of supply / bill-to snapshot. Test:
+`test/carry-forward.e2e-spec.ts`. Decisions B-119..B-121.
+- `src/common/context/party-context.ts`: `customerContext(db, customerId, companyId)` + `CustomerContext` response class (name, trade
+  name, contact, mobile, WhatsApp, email, billing address, GSTIN, state, status, credit days), company-scoped. Reuse it for any new
+  detail read that needs the customer card.
+- `GET /sales-quotes/:id` adds `customer` (live card) and `enquiry` {number, channel, details, lines[] with item code / name / status,
+  requested qty, UoM, desired condition, notes, `priced` = the latest revision has a line for that item}. `GET /sales-orders/:id` adds `customer`.
+- Order creation already derived customer / item / description / price from the quote line ids (unchanged).
+- UI: kit `CustomerContextCard` / `useCustomerContext` (embedded `customer`, else `GET /customers/:id`). Quote builder: customer card +
+  "Enquiry lines" with Price (Add line pre-filled: item, qty, condition, notes); sales order: card; outward: recipient = contact
+  person (else name), destination = billing address, editable; warranty case: contact name / phone filled from the picked customer;
+  Purchase job overview: contact / phone / GSTIN / address row; repair PO: payment terms from the chosen offer; sales-line sourcing:
+  Supplier Master picker (sends `supplier_id`, fills the name, shows contact / GSTIN / terms); new repair quote: lines seeded from
+  the job's latest sent material request.
+- Not changed (already carried): inward -> job, dispatch (address from the customer), invoice previews, PO -> GRN (outstanding qty),
+  BR-12 return lines from the order, BR-13 lines from the GRN. Still searched again (minor): BR-12 / BR-13 drawers open from the list,
+  not from the order / GRN page.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { CustomerContext } from '../../../common/context/party-context';
 import {
   Br08GstRateConfigRow, Br11CarrierTrackingEventsRow, Br11CompanyPoliciesRow, Br11CustomerQuoteResponsesRow,
   Br11DeliveryEvidenceRow, Br11EnquiryLinesRow, Br11InventoryReservationRequestsRow, Br11OrderAuthorisationEventsRow,
@@ -39,7 +40,37 @@ export class QuoteRevisionDetail extends Br11QuoteRevisionsRow {
   @ApiProperty({ type: [Br11CustomerQuoteResponsesRow] }) customer_responses!: Br11CustomerQuoteResponsesRow[];
 }
 
+export class QuoteEnquiryLine {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() line_no!: number;
+  @ApiProperty() product_description!: string;
+  @ApiProperty({ type: String, nullable: true, format: 'uuid' }) item_id!: string | null;
+  @ApiProperty({ type: String, nullable: true }) item_code!: string | null;
+  @ApiProperty({ type: String, nullable: true }) item_name!: string | null;
+  @ApiProperty({ type: String, nullable: true }) item_status!: string | null;
+  @ApiProperty({ type: String, nullable: true }) item_uom!: string | null;
+  @ApiProperty({ description: 'decimal string' }) requested_qty!: string;
+  @ApiProperty() uom!: string;
+  @ApiProperty({ type: String, nullable: true, enum: ['NEW', 'REFURBISHED', 'REPAIRED', 'OTHER'] }) desired_condition!: string | null;
+  @ApiProperty({ type: String, nullable: true }) notes!: string | null;
+  @ApiProperty({ description: 'the latest revision already has a line for this item' }) priced!: boolean;
+}
+
+export class QuoteEnquiryContext {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() enquiry_number!: string;
+  @ApiProperty() enquiry_channel!: string;
+  @ApiProperty() enquiry_details!: string;
+  @ApiProperty({ format: 'uuid' }) sales_owner_id!: string;
+  @ApiProperty({ type: 'string', format: 'date-time' }) created_at!: string;
+  @ApiProperty({ type: [QuoteEnquiryLine] }) lines!: QuoteEnquiryLine[];
+}
+
 export class SalesQuoteDetail extends Br11SaleQuotationsRow {
+  @ApiProperty({ type: CustomerContext, nullable: true, description: 'The customer as the master holds it now (live, not a copy)' })
+  customer!: CustomerContext | null;
+  @ApiProperty({ type: QuoteEnquiryContext, nullable: true, description: 'The enquiry this quote prices, with its lines' })
+  enquiry!: QuoteEnquiryContext | null;
   @ApiProperty() availability_note!: string;
   @ApiProperty({ type: [QuoteRevisionDetail] }) revisions!: QuoteRevisionDetail[];
 }
@@ -54,6 +85,8 @@ export class OrderInvoiceRef {
 }
 
 export class SalesOrderDetail extends Br11SalesOrdersRow {
+  @ApiProperty({ type: CustomerContext, nullable: true, description: 'The customer as the master holds it now (live, not a copy)' })
+  customer!: CustomerContext | null;
   @ApiProperty({ type: [Br11VSalesOrderLinesRow], description: 'Per line: accepted / reserved / sourced / shipped / delivered / invoiced' })
   lines!: Br11VSalesOrderLinesRow[];
   @ApiProperty({ type: [Br11OrderAuthorisationEventsRow] }) authorisations!: Br11OrderAuthorisationEventsRow[];
