@@ -9,6 +9,20 @@ interface Actor { id: string; role: string; companyId: string }
  * One source of pending work behind a nav tab. `sql` returns ONE column `ts` (when the item started waiting) per pending
  * item; $1 = company id, $2 = caller's employee id. Every query is read-only and company-scoped.
  */
+/**
+ * A product-sales enquiry waiting for Purchase to price it (alias `e`): not cancelled, no quotation revision ISSUED yet, and
+ * either no quotation started or one whose latest revision is still DRAFT (a fully cancelled quotation is not waiting).
+ * Clears when Purchase issues the quote.
+ */
+const AWAITING_PRICE = `e.status <> 'CANCELLED'
+  AND NOT EXISTS (SELECT 1 FROM br11_sale_quotations q JOIN br11_quote_revisions r ON r.quote_id = q.id
+                   WHERE q.enquiry_id = e.id AND r.revision_status = 'ISSUED')
+  AND (NOT EXISTS (SELECT 1 FROM br11_sale_quotations q WHERE q.enquiry_id = e.id)
+       OR EXISTS (SELECT 1 FROM br11_sale_quotations q
+                   WHERE q.enquiry_id = e.id
+                     AND (SELECT r.revision_status FROM br11_quote_revisions r WHERE r.quote_id = q.id
+                           ORDER BY r.revision_no DESC LIMIT 1) = 'DRAFT'))`;
+
 interface Source { key: string; label: string; sql: string }
 
 // ---------------------------------------------------------------- shared fragments
@@ -43,10 +57,13 @@ export const SOURCES: Record<string, Source[]> = {
     { key: '/p/orders', label: 'Supplier POs to release', sql: `
       SELECT p.created_at AS ts FROM br06_supplier_purchase_orders p WHERE p.company_id=$1 AND p.po_status='DRAFT'` },
     { key: '/p/supply', label: 'Enquiries to quote + orders to verify', sql: `
-      SELECT e.created_at AS ts FROM br11_sales_enquiries e WHERE e.company_id=$1 AND e.status='RECEIVED'
+      SELECT e.created_at AS ts FROM br11_sales_enquiries e WHERE e.company_id=$1 AND ${AWAITING_PRICE}
       UNION ALL
       SELECT o.created_at FROM br11_sales_orders o WHERE o.company_id=$1 AND o.status='DRAFT'
          AND EXISTS (SELECT 1 FROM br11_order_authorisation_events a WHERE a.sales_order_id=o.id AND a.verified_status='PENDING')` },
+    // Sub-tab of Sales & Supply (the pill above also counts these): enquiries Purchase has not issued a quote for yet.
+    { key: '/p/supply/quotes', label: 'Enquiries awaiting a quote', sql: `
+      SELECT e.created_at AS ts FROM br11_sales_enquiries e WHERE e.company_id=$1 AND ${AWAITING_PRICE}` },
     { key: '/p/stock', label: 'Customers to approve', sql: `
       SELECT c.created_at AS ts FROM customers c
        WHERE c.company_id=$1 AND c.status='PENDING_APPROVAL' AND ${CUSTOMER_APPROVER}='PURCHASE'

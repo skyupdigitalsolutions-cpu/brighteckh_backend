@@ -1206,6 +1206,12 @@ Tests: `test/release-to-sales.e2e-spec.ts` (+ `test/sales-quotes.e2e-spec.ts` ke
   `EMPLOYEE_SUSPENDED_CLEANUP`). Integration-test logins are removed by `npm run test:clean -- --execute`; every test run creates new
   ones, so run it after a test batch on staging.
 
+**Migration 049 (14 Dec 2026): Purchase hears about a new product-sales enquiry.** Test: `test/enquiry-purchase-alert.e2e-spec.ts`.
+`ntf_on_audit` re-created from 048: `BR11_ENQUIRY_REGISTERED` also alerts the PURCHASE role ("New enquiry to quote", "<SE no.> · <customer>",
+link `/p/supply/quotes`, dedupe `<key>:PURCHASE`). Nav count `/p/supply/quotes` (sub-tab "Quotes to price", badge in `SupplyTabs`) and the
+`/p/supply` pill use `AWAITING_PRICE` in nav-counts.service.ts: enquiry not cancelled, no ISSUED revision, and no quotation or one whose latest
+revision is DRAFT. Issuing the quote clears it. The Purchase dashboard shows the same count under Today's priorities.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch
