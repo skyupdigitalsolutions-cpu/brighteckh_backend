@@ -1187,6 +1187,25 @@ Tests: `test/nav-counts.e2e-spec.ts`, `test/send-document.e2e-spec.ts`, `test/ma
 - `PgService.tx` / `readOnly`: a connection reset while a client is checked out is now logged and the connection destroyed
   (release(err)) instead of crashing the process (unhandled 'error' on the pg Client).
 
+## 4s. Release to Sales reaches the Sales person + one login per department — migration 048 (14 Dec 2026)
+
+Tests: `test/release-to-sales.e2e-spec.ts` (+ `test/sales-quotes.e2e-spec.ts` key list). Decisions B-116..B-118.
+- Repair quote release already REQUIRED one active Sales person (DTO + `br04_quote_sales_handoffs.assigned_sales_id NOT NULL`).
+  The release drawer now pre-selects the only active Sales user when there is exactly one. The assigned person sees the quote
+  in `GET /sales/quotes` (To send + dashboard), the bell (`QUOTE_TO_SEND`, 045) and the `/s/to-send` badge.
+- **Safety net:** a quote whose handoff Sales person is no longer an active SALES employee of the company (`ORPHAN_SQL` in
+  `sales-quotes.service.ts`) is returned to EVERY Sales user (`assignee_active=false`, `assigned_sales_name`) and counted on
+  their `/s/to-send` badge. `POST /quotes/:id/take-over` (SALES; latest revision RELEASED_TO_SALES / SENT; refused while the
+  assignee is still active) moves the handoff to the caller, audit `BR04_QUOTE_SALES_TAKEN_OVER`; send / responses then work.
+- **Product quotes:** the Sales person is the enquiry owner (`br11_sales_enquiries.sales_owner_id`, immutable). 048 re-creates
+  `ntf_on_audit` from 045 + `BR11_QUOTE_ISSUED` -> "Product quote ready to send" to that owner. `GET /sales-supply/quotes` rows add
+  `sales_owner_id` / `sales_owner_name` / `sales_owner_active`; the `/s/product-quotes` badge also counts quotes of an inactive owner.
+- `npm run demo:users [-- --execute] [--drop-emp-pur]` (scripts/demo-users-cleanup.js): keeps DEMO-PUR / SAL / STO / FIN / MGT / ADM /
+  ENG (+ EMP-PUR-01 for the BR-13 maker-checker), moves the extras' open jobs to DEMO-ENG through the API and their released quotes
+  to DEMO-SAL (audit `BR04_QUOTE_SALES_REASSIGNED`), then suspends them (inactive, login off, sessions ended, audit
+  `EMPLOYEE_SUSPENDED_CLEANUP`). Integration-test logins are removed by `npm run test:clean -- --execute`; every test run creates new
+  ones, so run it after a test batch on staging.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

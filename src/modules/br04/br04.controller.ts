@@ -138,6 +138,14 @@ export class Br04Controller {
     return this.svc.releaseToSales(id, dto, actor);
   }
 
+  @ApiOperation({ summary: 'Sales takes over a released quote whose Sales person is no longer an active Sales user (safety net)' })
+  @ApiCreatedResponse({ type: Br04CustomerQuoteRevisionsRow })
+  @Post('quotes/:id/take-over')
+  @Roles(Role.SALES)
+  takeOverQuote(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
+    return this.svc.takeOverQuote(id, actor);
+  }
+
   @ApiCreatedResponse({ type: Br04CustomerQuoteRevisionsRow })
   @Post('quotes/:id/send')
   @Roles(Role.SALES)

@@ -67,6 +67,27 @@ function publicRow(r: Record<string, unknown>) {
  * metadata (+ SHA-256) to file_uploads (append-only, migration 022). Reads are company-scoped.
  * The returned file_uri (`/api/uploads/<id>`) is what the media/photo endpoints should be given.
  */
+/**
+ * Which of these upload ids still have their bytes: a Postgres blob (046) or, for pre-046 uploads, the file on this host's
+ * disk. Used so photo lists say `viewable: false` instead of handing the UI a link that answers 404.
+ */
+export async function storedUploadIds(pg: PgService, ids: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!ids.length) return out;
+  const r = await pg.query<{ id: string; storage_key: string; has_blob: boolean }>(
+    `SELECT f.id, f.storage_key, (b.upload_id IS NOT NULL) AS has_blob
+       FROM file_uploads f LEFT JOIN file_upload_blobs b ON b.upload_id = f.id WHERE f.id = ANY($1::uuid[])`, [ids]);
+  const root = uploadRoot();
+  for (const row of r.rows) {
+    if (row.has_blob) { out.add(row.id); continue; }
+    const full = resolve(root, ...String(row.storage_key).split('/'));
+    const rel = relative(root, full);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+    try { await stat(full); out.add(row.id); } catch { /* bytes gone */ }
+  }
+  return out;
+}
+
 @Injectable()
 export class UploadsService {
   constructor(private readonly pg: PgService) {}

@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { ORPHAN_SQL } from '../purchase-desk/sales-quotes.service';
 import { PgService } from '../../common/database/pg.service';
 import { Br10Service } from '../br10/br10.service';
 
@@ -59,12 +60,14 @@ export const SOURCES: Record<string, Source[]> = {
       SELECT h.released_at AS ts FROM (${LATEST_REPAIR_REVISION}) r
         JOIN br04_customer_quotes q ON q.id=r.quote_id
         JOIN br04_quote_sales_handoffs h ON h.quote_revision_id=r.id
-       WHERE q.company_id=$1 AND r.quote_status='RELEASED_TO_SALES' AND h.assigned_sales_id=$2` },
+        LEFT JOIN employees asg ON asg.id=h.assigned_sales_id
+       WHERE q.company_id=$1 AND r.quote_status='RELEASED_TO_SALES' AND (h.assigned_sales_id=$2 OR ${ORPHAN_SQL})` },
     { key: '/s/product-quotes', label: 'Product quotes to send', sql: `
       SELECT COALESCE(r.released_at, r.created_at) AS ts FROM br11_quote_revisions r
         JOIN br11_sale_quotations q ON q.id=r.quote_id
         JOIN br11_sales_enquiries e ON e.id=q.enquiry_id
-       WHERE r.company_id=$1 AND r.revision_status='ISSUED' AND e.sales_owner_id=$2
+        LEFT JOIN employees asg ON asg.id=e.sales_owner_id
+       WHERE r.company_id=$1 AND r.revision_status='ISSUED' AND (e.sales_owner_id=$2 OR ${ORPHAN_SQL})
          AND r.revision_no=(SELECT max(r2.revision_no) FROM br11_quote_revisions r2 WHERE r2.quote_id=r.quote_id)
          AND NOT EXISTS (SELECT 1 FROM br11_quote_dispatch_events d WHERE d.revision_id=r.id)` },
     { key: '/s/customers', label: 'Customers sent back to fix', sql: `

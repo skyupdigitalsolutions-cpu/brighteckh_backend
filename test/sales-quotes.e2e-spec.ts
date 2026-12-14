@@ -28,7 +28,7 @@ describe('Sales desk reads (G-S1 /sales/quotes, G-S2 sent fields)', () => {
     'serial_number', 'observed_make', 'observed_model', 'assembly_name',
     'latest_revision_id', 'revision_no', 'quote_status', 'valid_until',
     'revised_pre_tax', 'tax_total', 'freight_charge',
-    'assigned_sales_id', 'released_to_sales_at', 'released_by_id', 'released_by_name',
+    'assigned_sales_id', 'assigned_sales_name', 'assignee_active', 'released_to_sales_at', 'released_by_id', 'released_by_name',
     'sent_at', 'sent_by_id', 'sent_by_name', 'latest_response', 'sales_stage',
   ].sort();
 

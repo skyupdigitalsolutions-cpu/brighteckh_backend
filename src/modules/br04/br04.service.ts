@@ -603,6 +603,40 @@ export class Br04Service {
     }
   }
 
+  /**
+   * Safety net (14 Dec 2026): a released / sent revision whose Sales person is no longer an active Sales user of this company
+   * shows for every Sales user (GET /sales/quotes). One of them takes it over: the handoff moves to the caller, so send and
+   * customer responses (both limited to the assigned Sales person) work again. Refused while the assignee is still active.
+   */
+  async takeOverQuote(quoteId: string, actor: Actor) {
+    try {
+      return await this.pg.tx(async (client) => {
+        const { revision: latest } = await this.loadQuoteWithLatestRevision(client, quoteId, actor);
+        if (!latest) throw new NotFoundException('quote has no revision');
+        if (!['RELEASED_TO_SALES', 'SENT'].includes(latest.quote_status)) {
+          throw new BadRequestException('Only a quote released to Sales (or already sent) can be taken over.');
+        }
+        const h = (await client.query<{ id: string; assigned_sales_id: string; active: boolean }>(
+          `SELECT h.id, h.assigned_sales_id,
+                  COALESCE(e.is_active AND e.role_code = 'SALES' AND e.company_id = $2, false) AS active
+             FROM br04_quote_sales_handoffs h LEFT JOIN employees e ON e.id = h.assigned_sales_id
+            WHERE h.quote_revision_id = $1 FOR UPDATE OF h`, [latest.id, actor.companyId],
+        )).rows[0];
+        if (!h) throw new BadRequestException('This quote was never released to Sales.');
+        if (h.assigned_sales_id === actor.id) throw new BadRequestException('This quote is already yours.');
+        if (h.active) throw new ForbiddenException('This quote belongs to another Sales person who is still active.');
+        await client.query(`UPDATE br04_quote_sales_handoffs SET assigned_sales_id=$2 WHERE id=$1`, [h.id, actor.id]);
+        await this.audit(client, actor.companyId, actor.id, 'br04_quote_sales_handoffs', h.id, 'BR04_QUOTE_SALES_TAKEN_OVER',
+          { assigned_sales_id: h.assigned_sales_id, quote_revision_id: latest.id },
+          { assigned_sales_id: actor.id, quote_revision_id: latest.id });
+        return latest;
+      });
+    } catch (e) {
+      if (e instanceof NotFoundException || e instanceof ForbiddenException || e instanceof BadRequestException) throw e;
+      this.mapErr(e);
+    }
+  }
+
   async sendQuote(quoteId: string, actor: Actor) {
     try {
       return await this.pg.tx(async (client) => {

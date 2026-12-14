@@ -100,6 +100,9 @@ export class SupplyQuoteRow extends SupplyCustomer {
   @ApiProperty({ example: 'SQ-BLR-000007' }) quote_number!: string;
   @ApiProperty({ format: 'uuid' }) enquiry_id!: string;
   @ApiProperty() enquiry_number!: string;
+  @ApiProperty({ format: 'uuid', description: 'The enquiry\'s Sales owner: the Sales person an issued quote goes to' }) sales_owner_id!: string;
+  @ApiProperty({ type: String, nullable: true }) sales_owner_name!: string | null;
+  @ApiProperty({ description: 'false = the owner is no longer an active Sales user (every Sales user still sees product quotes)' }) sales_owner_active!: boolean;
   @ApiProperty({ format: 'uuid', description: 'LATEST br11_quote_revisions.id' }) latest_revision_id!: string;
   @int('0-based, as stored') revision_no!: number;
   @int('number of revisions') revisions_count!: number;

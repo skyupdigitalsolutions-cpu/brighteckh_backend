@@ -79,6 +79,7 @@ export class SalesSupplyDeskService {
         SELECT x.*, ${QUOTE_STAGE_SQL} AS stage FROM (
           SELECT sq.id AS quote_id, sq.quote_number, sq.customer_id, c.customer_name, c.customer_code,
                  sq.enquiry_id, en.enquiry_number,
+                 en.sales_owner_id, own.full_name AS sales_owner_name, COALESCE(own.is_active AND own.role_code = 'SALES', false) AS sales_owner_active,
                  lr.id AS latest_revision_id, lr.revision_no, lr.revision_status,
                  (SELECT count(*)::int FROM br11_quote_revisions r WHERE r.quote_id = sq.id) AS revisions_count,
                  to_char(lr.validity_until, 'YYYY-MM-DD') AS validity_until,
@@ -90,6 +91,7 @@ export class SalesSupplyDeskService {
             FROM br11_sale_quotations sq
             JOIN customers c ON c.id = sq.customer_id AND c.company_id = sq.company_id
             JOIN br11_sales_enquiries en ON en.id = sq.enquiry_id
+            LEFT JOIN employees own ON own.id = en.sales_owner_id
             JOIN LATERAL (SELECT * FROM br11_quote_revisions WHERE quote_id = sq.id ORDER BY revision_no DESC LIMIT 1) lr ON true
             JOIN LATERAL (SELECT count(*)::int AS line_count, COALESCE(sum(line_total_paise), 0)::bigint AS total_paise
                             FROM br11_quote_lines WHERE revision_id = lr.id) tot ON true

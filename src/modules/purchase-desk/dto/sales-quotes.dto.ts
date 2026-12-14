@@ -95,7 +95,9 @@ export class SalesQuoteRow {
   @ApiProperty({ type: 'string', format: 'decimal', nullable: true }) tax_total!: string | null;
   @ApiProperty({ type: 'string', format: 'decimal', nullable: true }) freight_charge!: string | null;
 
-  @ApiProperty({ format: 'uuid', description: 'br04_quote_sales_handoffs.assigned_sales_id (always the caller)' }) assigned_sales_id!: string;
+  @ApiProperty({ format: 'uuid', description: 'The Sales person the revision was released to: the caller, or (safety net) someone no longer an active Sales user' }) assigned_sales_id!: string;
+  @ApiProperty({ type: String, nullable: true, description: 'Full name of the assigned Sales person' }) assigned_sales_name!: string | null;
+  @ApiProperty({ description: 'false = the assignee is no longer an active Sales user: every Sales user sees the quote and can take it over (POST /quotes/:id/take-over)' }) assignee_active!: boolean;
   @ApiProperty({ type: 'string', format: 'date-time', description: 'br04_quote_sales_handoffs.released_at' }) released_to_sales_at!: string;
   @ApiProperty({ format: 'uuid', description: 'br04_quote_sales_handoffs.released_by_purchase_id' }) released_by_id!: string;
   @ApiProperty({ description: 'employees.full_name of released_by_id' }) released_by_name!: string;

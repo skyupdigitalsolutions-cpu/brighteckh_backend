@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { storedUploadIds } from '../uploads/uploads.service';
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import {
@@ -334,7 +335,10 @@ export class Br03Service {
          FROM p LEFT JOIN employees e ON e.id = p.uploaded_by_id
         ORDER BY array_position(ARRAY['UNIT','CUSTODY','INSPECTION','REPAIR'], p.stage), p.uploaded_at, p.id`,
       [jobId, j.rows[0].unit_id]);
-    return r.rows;
+    // viewable also needs the bytes to still exist (pre-046 uploads lost with a redeploy answer 404)
+    const idOf = (uri: string) => uri.slice('/api/uploads/'.length);
+    const stored = await storedUploadIds(this.pg, r.rows.filter((p) => p.viewable).map((p) => idOf(p.file_uri)));
+    return r.rows.map((p) => ({ ...p, viewable: p.viewable && stored.has(idOf(p.file_uri)) }));
   }
 
   private async loadReport(client: PoolClient, reportId: string, actor: Actor) {

@@ -31,6 +31,9 @@ export const SCOPE_STATUSES = ['RELEASED_TO_SALES', 'SENT', 'ACCEPTED', 'REJECTE
  * br04_quote_sales_handoffs row assigned to the caller. Read-only; customer-facing columns only (the revision's
  * reference/procurement offer ids, estimate ids and any supplier price are never selected).
  */
+/** The handoff's Sales person is gone (inactive, another role, another company): the quote is nobody's. Needs `asg` + $1. */
+export const ORPHAN_SQL = `NOT COALESCE(asg.is_active AND asg.role_code = 'SALES' AND asg.company_id = $1, false)`;
+
 @Injectable()
 export class SalesQuotesService {
   constructor(private readonly pg: PgService) {}
@@ -46,7 +49,8 @@ export class SalesQuotesService {
                lr.id AS latest_revision_id, lr.revision_no, lr.quote_status, lr.valid_until,
                to_char(lr.valid_until, 'YYYY-MM-DD') AS valid_until_date,
                lr.revised_pre_tax, lr.tax_total, lr.freight_charge,
-               h.assigned_sales_id, h.released_at AS released_to_sales_at,
+               h.assigned_sales_id, asg.full_name AS assigned_sales_name, NOT (${ORPHAN_SQL}) AS assignee_active,
+               h.released_at AS released_to_sales_at,
                h.released_by_purchase_id AS released_by_id, rb.full_name AS released_by_name,
                snt.changed_at AS sent_at, snt.actor_id AS sent_by_id, sb.full_name AS sent_by_name,
                resp.id AS response_id, resp.response_type, resp.response_channel, resp.customer_contact,
@@ -56,7 +60,8 @@ export class SalesQuotesService {
           JOIN LATERAL (
             SELECT id, revision_no, quote_status, valid_until, revised_pre_tax, tax_total, freight_charge
               FROM br04_customer_quote_revisions WHERE quote_id = q.id ORDER BY revision_no DESC LIMIT 1) lr ON true
-          JOIN br04_quote_sales_handoffs h ON h.quote_revision_id = lr.id AND h.assigned_sales_id = $2
+          JOIN br04_quote_sales_handoffs h ON h.quote_revision_id = lr.id
+          LEFT JOIN employees asg ON asg.id = h.assigned_sales_id
           JOIN service_jobs j          ON j.id = q.job_id AND j.company_id = q.company_id
           JOIN inward_receipts ir      ON ir.id = j.inward_id
           JOIN customers c             ON c.id = ir.customer_id AND c.company_id = ir.company_id
@@ -78,6 +83,9 @@ export class SalesQuotesService {
              ORDER BY e.responded_at DESC, e.id DESC LIMIT 1) resp ON true
           LEFT JOIN employees re ON re.id = resp.recorded_by_id
          WHERE q.company_id = $1
+           -- mine, or (safety net, 14 Dec 2026) the assignee is no longer an active Sales user of this company:
+           -- such a quote shows for every Sales user so it never disappears; one of them takes it over.
+           AND (h.assigned_sales_id = $2 OR ${ORPHAN_SQL})
            AND lr.quote_status = ANY('{${SCOPE_STATUSES.join(',')}}'::text[])
            AND ($3::text IS NULL OR q.quote_number ILIKE $3 OR j.job_number ILIKE $3 OR c.customer_name ILIKE $3
                 OR c.customer_code ILIKE $3 OR u.serial_number ILIKE $3 OR u.observed_make ILIKE $3
@@ -114,7 +122,8 @@ export class SalesQuotesService {
         latest_revision_id: r.latest_revision_id, revision_no: r.revision_no, quote_status: r.quote_status,
         valid_until: r.valid_until_date, // plain YYYY-MM-DD (no timezone shift from a JS Date)
         revised_pre_tax: r.revised_pre_tax, tax_total: r.tax_total, freight_charge: r.freight_charge,
-        assigned_sales_id: r.assigned_sales_id, released_to_sales_at: r.released_to_sales_at,
+        assigned_sales_id: r.assigned_sales_id, assigned_sales_name: r.assigned_sales_name,
+        assignee_active: r.assignee_active, released_to_sales_at: r.released_to_sales_at,
         released_by_id: r.released_by_id, released_by_name: r.released_by_name,
         sent_at: r.sent_at, sent_by_id: r.sent_by_id, sent_by_name: r.sent_by_name,
         latest_response: r.response_id ? {
