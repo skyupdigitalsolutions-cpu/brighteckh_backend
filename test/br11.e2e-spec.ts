@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import {
-  uniqueGstin, api, balances, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, idem, ok, otherCompany, RUN, setupFixtures,
+  uniqueGstin, api, balances, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, idem, invoiceReminder, ok, otherCompany, RUN, setupFixtures,
 } from './helpers';
 
 /**
@@ -523,6 +523,30 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       fails(await api('post', '/sales-invoices', P(), { sales_order_id: s.so.id }, { 'Idempotency-Key': idem() }), 403);
     });
 
+    it('050 reminder: a READY order gets ONE Finance alert naming the customer + order (+ outward) that opens its invoice preview', async () => {
+      // the trigger / GST rate were set by SQL above (no audit event), so the scheduler sweep is what notices the order
+      ok(await api('post', '/notifications/run', f.admin, {}));
+      const q = await desk('invoice-queue', `search=${encodeURIComponent(s.soNumber)}`, F());
+      expect(q.rows[0].readiness).toBe('READY');
+      s.customerName = (await c.query(`SELECT customer_name FROM customers WHERE id=$1`, [f.customerId])).rows[0].customer_name;
+      const n = await invoiceReminder(F(), s.so.id);
+      expect(n).toMatchObject({
+        title: 'Product invoice due', entity_table: 'br11_sales_orders', link: `/f/invoices/preview/${s.so.id}`,
+        body: `${s.customerName} · order ${s.soNumber} (outward ${q.rows[0].trigger_event_ref})`,
+        read_at: null, resolved_at: null,
+      });
+      // the outward itself never gets its own alert any more (that was the SOUT-only "may be due" reminder)
+      const outwardAlerts = await c.query(`SELECT 1 FROM user_notifications WHERE entity_table='br11_outward_batches'
+        AND entity_id IN (SELECT ol.outward_batch_id FROM br11_outward_lines ol WHERE ol.sales_order_line_id=$1) AND resolved_at IS NULL`, [s.sol]);
+      expect(outwardAlerts.rowCount).toBe(0);
+      // the /f badge counts it from the same rule
+      const nav = ok(await api('get', '/notifications/nav-counts', F()));
+      expect(nav.tabs.find((t: any) => t.key === '/f').pending).toBeGreaterThanOrEqual(1);
+      // sweeping again does not duplicate it
+      ok(await api('post', '/notifications/run', f.admin, {}));
+      expect((await c.query(`SELECT count(*)::int n FROM user_notifications WHERE employee_id=$1 AND entity_id=$2`, [F(), s.so.id])).rows[0].n).toBe(1);
+    });
+
     it('queue never says READY for an order the preview refuses: an item with no HSN (and no rate HSN) is BLOCKED with the reason', async () => {
       const item = (await c.query(`SELECT l.item_id, i.item_code, i.hsn_tax FROM br11_sales_order_lines l
                                      JOIN fdn_item_master i ON i.id = l.item_id WHERE l.id = $1`, [s.sol])).rows[0];
@@ -593,6 +617,10 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         readiness: 'WAITING', invoiceable_taxable_paise: '0', uninvoiced_taxable_paise: String(2 * PRICE), invoices_count: 1,
       });
       expect(waiting.counts_by_readiness).toEqual({ READY: 0, WAITING: 1, BLOCKED: 0 });
+      // 050: invoicing it resolves the reminder (read, 'Invoiced') and its link now opens the issued invoice
+      expect(await invoiceReminder(F(), s.so.id)).toMatchObject({ resolved_reason: 'Invoiced', link: `/f/invoices/${s.inv1.id}` });
+      expect((await invoiceReminder(F(), s.so.id)).read_at).not.toBeNull();
+      expect((await invoiceReminder(F(), s.so.id)).resolved_at).not.toBeNull();
       // the INV counter is BR-08's: the latest number for this FY is this invoice
       const ctr = (await c.query(`SELECT last_value FROM br08_fy_counters WHERE company_id=$1 AND doc_kind='INV' AND fiscal_year=$2`,
         [f.companyId, s.inv1.fiscal_year])).rows[0];
@@ -645,9 +673,15 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       const so = ok(await api('get', `/sales-orders/${s.so.id}`, S()));
       expect(so.status).toBe('DELIVERED');
       expect(await balances(f.companyId, s.item, P())).toMatchObject({ main: 0, allocatable: 0 });
+      // 050: the second POD makes the order invoiceable again -> the same alert re-opens, unread, naming the new outward
+      expect(await invoiceReminder(F(), s.so.id)).toMatchObject({
+        resolved_at: null, read_at: null, link: `/f/invoices/preview/${s.so.id}`,
+        body: `${s.customerName} · order ${s.soNumber} (outward ${(await c.query(`SELECT outward_number FROM br11_outward_batches WHERE id=$1`, [out2.id])).rows[0].outward_number})`,
+      });
       s.inv2 = ok(await api('post', '/sales-invoices', F(), { sales_order_id: s.so.id }, { 'Idempotency-Key': idem() }));
       expect(s.inv2.total_paise).toBe('295000');
       expect(Number(s.inv2.invoice_seq)).toBe(Number(s.inv1.invoice_seq) + 1);
+      expect(await invoiceReminder(F(), s.so.id)).toMatchObject({ resolved_reason: 'Invoiced', link: `/f/invoices/${s.inv2.id}` });
     });
 
     it('closure is BLOCKED until payment-before-closure (11C-09) is configured; Purchase only', async () => {

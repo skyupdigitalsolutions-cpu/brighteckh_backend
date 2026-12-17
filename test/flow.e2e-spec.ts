@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import request from 'supertest';
 import {
-  uniqueGstin, api, balances, BASE, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, forgedToken, ok, otherCompany, RUN, setupFixtures, tokenFor,
+  uniqueGstin, api, balances, BASE, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, forgedToken, invoiceReminder, ok, otherCompany, RUN, setupFixtures, tokenFor,
 } from './helpers';
 
 /**
@@ -1024,6 +1024,13 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(d.batch.batch_status).toBe('DISPATCHED');
       s.challan = d.delivery_challan;
       expect(await journal()).toBe(before); // customer-owned equipment: no ledger movement
+      // 050: Finance gets ONE repair reminder for the batch: customer · DC · jobs, opening that batch's invoice preview
+      const who = (await c.query(`SELECT c.customer_name, j.job_number FROM service_jobs j JOIN inward_receipts ir ON ir.id = j.inward_id
+                                    JOIN customers c ON c.id = ir.customer_id WHERE j.id = $1`, [s.job])).rows[0];
+      expect(await invoiceReminder(F(), s.batch)).toMatchObject({
+        title: 'Repair invoice to raise', entity_table: 'br08_dispatch_batches', link: `/f/repair-invoices/new/${s.batch}`,
+        body: `${who.customer_name} · DC ${d.delivery_challan.challan_number} · ${who.job_number}`, resolved_at: null,
+      });
 
       fails(await api('post', `/dispatch-batches/${s.batch}/dispatch`, P(), {}), 400, /already dispatched/);
       const bd = ok(await api('get', `/dispatch-batches/${s.batch}`, P()));
@@ -1189,6 +1196,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(inv.lines).toHaveLength(2);
       expect(inv.jobs[0].challan_number).toBe(s.challan.challan_number);
       s.invoice = inv;
+      expect(await invoiceReminder(F(), s.batch)).toMatchObject({ resolved_reason: 'Invoiced', link: `/f/repair-invoices/${inv.id}` });
 
       fails(await api('post', '/invoices', F(), { job_ids: [s.job] }), 400, /already on a live invoice/);
       const print = ok(await api('get', `/invoices/${inv.id}/print`, f.sales));

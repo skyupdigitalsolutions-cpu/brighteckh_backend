@@ -46,6 +46,10 @@ export class UserNotification {
   @ApiProperty({ nullable: true, type: String, description: 'In-app path to open (role-specific)' }) link!: string | null;
   @ApiProperty() created_at!: Date;
   @ApiProperty({ nullable: true, type: Date }) read_at!: Date | null;
+  @ApiProperty({ nullable: true, type: Date, description: 'Task alerts only: when the thing it asked for was done (it is then also read)' })
+  resolved_at!: Date | null;
+  @ApiProperty({ nullable: true, type: String, example: 'Invoiced', description: 'Why it was resolved (Invoiced / No longer pending / Superseded / …)' })
+  resolved_reason!: string | null;
 }
 export class UserNotificationPage {
   @ApiProperty({ type: [UserNotification] }) rows!: UserNotification[];

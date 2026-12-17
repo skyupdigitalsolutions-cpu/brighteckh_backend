@@ -271,3 +271,9 @@ export async function bridge(c: Client, itemId: string, status: 'APPROVED' | 'PE
   }
   return row.id;
 }
+
+/** 050: the caller's invoice task alert for an order / dispatch batch (GET /notifications, newest 100), or undefined. */
+export async function invoiceReminder(actor: string, entityId: string) {
+  const page = ok(await api('get', '/notifications?page_size=100', actor));
+  return (page.rows as any[]).find((r) => r.notif_type === 'INVOICE_TO_RAISE' && r.entity_id === entityId);
+}

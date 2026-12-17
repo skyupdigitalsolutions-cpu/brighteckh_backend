@@ -1242,6 +1242,25 @@ segment tables by the database up to `server_now`, the open pause reason, job nu
 always-visible timer bar (engineer shell), so elapsed time survives reloads and screen changes. Test:
 `test/engineer-active-sessions.e2e-spec.ts`.
 
+## 4v. Invoice reminders match the Finance screens — migration 050 (17 Dec 2026)
+
+Tests: `test/br11.e2e-spec.ts` ("050 reminder" + assertions at invoice / second POD / second invoice), `test/flow.e2e-spec.ts`
+(BR-08 dispatch + invoice), UI `e2e/notifications.spec.ts` (FINANCE product reminder).
+- `br11_order_invoice_pending(order)` = THE "can be invoiced now" rule (un-cancelled line with invoiceable - invoiced > 0, order
+  VERIFIED / PART_DELIVERED / DELIVERED, trigger ADVANCE / DISPATCH / DELIVERY, active PRODUCT_SALE GST rate). The Product invoices
+  queue's READY / BLOCKED rows, the `/f` nav badge (calls it) and the reminder all agree. `br08_batch_invoice_pending(batch)` = the
+  repair equivalent (DISPATCHED batch with a job not CLOSED / CANCELLED and not on a live invoice).
+- ONE Finance task alert per ORDER ("Product invoice due", `<customer> · order SO-… (outward SOUT-…)`, link
+  `/f/invoices/preview/<order>`, entity `br11_sales_orders`) and per dispatch BATCH ("Repair invoice to raise",
+  `<customer> · DC <no.> · <jobs>`, link `/f/repair-invoices/new/<batch>`). The old outward-only "Product invoice may be due" is gone.
+- `user_notifications.resolved_at` / `resolved_reason`: `ntf_sync_order_invoice_due` / `ntf_sync_batch_invoice_due` resolve the alert
+  (read, reason Invoiced / No longer pending, link moved to the issued invoice) once it is not pending, re-open it if a cancelling credit
+  note or a new POD makes it pending again (a newer trigger outward resurfaces it unread). Fired by `trg_ntf_on_audit_invoice_due` on
+  the audit actions that change pending-ness, and swept by `ntf_reconcile_invoice_due(company)` from the notification scheduler
+  (`POST /notifications/run`), which catches config changes (trigger / GST rate) that have no audit event.
+- `ntf_on_audit` re-created from 049 without its two invoice branches. To add another task alert: `ntf_upsert_task` /
+  `ntf_resolve_task` with a pending rule shared with the screen's query.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

@@ -104,11 +104,10 @@ export const SOURCES: Record<string, Source[]> = {
        WHERE g.company_id=$1 AND EXISTS (SELECT 1 FROM br06_grn_lines l WHERE l.grn_id=g.id AND l.posted_at IS NULL)` },
   ],
   FINANCE: [
+    // same rule as the Product invoices queue and the 'Product invoice due' reminder (050 br11_order_invoice_pending)
     { key: '/f', label: 'Product orders ready to invoice', sql: `
       SELECT o.verified_at AS ts FROM br11_sales_orders o
-       WHERE o.company_id=$1 AND o.status IN ('VERIFIED','PART_DELIVERED','DELIVERED')
-         AND EXISTS (SELECT 1 FROM br11_sales_order_lines l WHERE l.sales_order_id=o.id AND l.line_status<>'CANCELLED'
-                      AND br11_line_invoiceable_qty(l.id) - br11_line_invoiced_qty(l.id) > 0)` },
+       WHERE o.company_id=$1 AND o.status IN ('VERIFIED','PART_DELIVERED','DELIVERED') AND br11_order_invoice_pending(o.id)` },
     { key: '/f/advances', label: 'Advances to confirm', sql: `
       SELECT pc.recorded_at AS ts FROM br11_order_payment_conditions pc
        WHERE pc.company_id=$1 AND pc.advance_kind<>'NOT_REQUIRED' AND pc.finance_confirmed_at IS NULL` },

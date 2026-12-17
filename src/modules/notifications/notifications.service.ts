@@ -53,7 +53,7 @@ export class NotificationsService {
     const where = `employee_id=$1 AND company_id=$2${q.unread ? ' AND read_at IS NULL' : ''}`;
     const [rows, counts] = await Promise.all([
       this.pg.query(
-        `SELECT id, notif_type, title, body, entity_table, entity_id, link, created_at, read_at
+        `SELECT id, notif_type, title, body, entity_table, entity_id, link, created_at, read_at, resolved_at, resolved_reason
            FROM user_notifications WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`,
         [a.id, a.companyId, size, (page - 1) * size]),
       this.pg.query(
@@ -75,7 +75,7 @@ export class NotificationsService {
     const r = await this.pg.query(
       `UPDATE user_notifications SET read_at = COALESCE(read_at, now())
         WHERE id=$1 AND employee_id=$2 AND company_id=$3
-        RETURNING id, notif_type, title, body, entity_table, entity_id, link, created_at, read_at`, [id, a.id, a.companyId]);
+        RETURNING id, notif_type, title, body, entity_table, entity_id, link, created_at, read_at, resolved_at, resolved_reason`, [id, a.id, a.companyId]);
     if (!r.rows[0]) throw new NotFoundException('Notification not found.');
     return r.rows[0];
   }
@@ -141,6 +141,8 @@ export class NotificationsService {
     let added = 0;
     for (const id of companies) {
       added += (await this.pg.query(`SELECT ntf_run_reminders($1) AS n`, [id])).rows[0].n ?? 0;
+      // invoice task alerts (050): create / resolve them from the same rules as the Finance invoice queues
+      await this.pg.query(`SELECT ntf_reconcile_invoice_due($1)`, [id]);
     }
     const dispatched = await this.dispatch(companyId);
     return { added, dispatched };
