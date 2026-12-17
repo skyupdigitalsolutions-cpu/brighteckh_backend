@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { resolveStale } from './resolve-stale';
 import { PgService } from '../../common/database/pg.service';
 import { Channel, SmsChannel, SmtpChannel, WhatsAppChannel, renderTemplate } from './providers';
 import { NotificationListQueryDto, NotificationSettingsDto, OutboxQueryDto, SendDocumentDto } from './dto/notifications.dto';
@@ -49,6 +50,8 @@ export class NotificationsService {
   constructor(private readonly pg: PgService) {}
 
   async list(q: NotificationListQueryDto, a: Actor) {
+    // 051: the caller's task alerts whose work is already done are resolved (+ read) before they are listed
+    await resolveStale(this.pg, a.companyId, a.id);
     const page = q.page ?? 1; const size = q.page_size ?? 20;
     const where = `employee_id=$1 AND company_id=$2${q.unread ? ' AND read_at IS NULL' : ''}`;
     const [rows, counts] = await Promise.all([
@@ -65,6 +68,7 @@ export class NotificationsService {
   }
 
   async unreadCount(a: Actor) {
+    await resolveStale(this.pg, a.companyId, a.id);
     const r = await this.pg.query(
       `SELECT count(*)::int AS n FROM user_notifications WHERE employee_id=$1 AND company_id=$2 AND read_at IS NULL`, [a.id, a.companyId]);
     return { unread: r.rows[0].n };
@@ -143,6 +147,8 @@ export class NotificationsService {
       added += (await this.pg.query(`SELECT ntf_run_reminders($1) AS n`, [id])).rows[0].n ?? 0;
       // invoice task alerts (050): create / resolve them from the same rules as the Finance invoice queues
       await this.pg.query(`SELECT ntf_reconcile_invoice_due($1)`, [id]);
+      // every other task alert (051): resolved once its work is done, whoever did it
+      await resolveStale(this.pg, id);
     }
     const dispatched = await this.dispatch(companyId);
     return { added, dispatched };

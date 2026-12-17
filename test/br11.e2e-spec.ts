@@ -544,7 +544,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       expect(nav.tabs.find((t: any) => t.key === '/f').pending).toBeGreaterThanOrEqual(1);
       // sweeping again does not duplicate it
       ok(await api('post', '/notifications/run', f.admin, {}));
-      expect((await c.query(`SELECT count(*)::int n FROM user_notifications WHERE employee_id=$1 AND entity_id=$2`, [F(), s.so.id])).rows[0].n).toBe(1);
+      expect((await c.query(`SELECT count(*)::int n FROM user_notifications WHERE employee_id=$1 AND entity_id=$2 AND notif_type='INVOICE_TO_RAISE'`, [F(), s.so.id])).rows[0].n).toBe(1);
     });
 
     it('queue never says READY for an order the preview refuses: an item with no HSN (and no rate HSN) is BLOCKED with the reason', async () => {

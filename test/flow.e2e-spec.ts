@@ -325,6 +325,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         br04_quote_revision_id: s.quoteRevision, response_type: 'ACCEPTED', response_channel: 'EMAIL',
       }));
       s.quoteRef = resp.quote_revision_ref_id;
+      // 051: Sales recorded the acceptance -> Purchase is told to authorise the job (BR-05 audits into its own table)
+      const accepted = async () => ok<{ rows: any[] }>(await api('get', '/notifications?page_size=100', P())).rows
+        .find((n) => n.notif_type === 'QUOTE_ACCEPTED' && n.entity_id === s.job);
+      expect(await accepted()).toMatchObject({ link: `/p/jobs/${s.job}/authorisation`, resolved_at: null });
       const alloc = ok(await api('post', `/jobs/${s.job}/order-allocations`, P(), {
         order_id: s.order, quote_revision_ref_id: s.quoteRef, allocated_pre_tax: 900,
       }));
@@ -332,6 +336,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       ok(await api('post', `/order-allocations/${s.alloc}/verify`, P()));
       const a = ok(await api('post', `/jobs/${s.job}/authorisations`, P(), { order_job_allocation_id: s.alloc }));
       expect(a.authorisation_kind).toBe('EMAIL_AUTHORISATION');
+      expect((await accepted()).resolved_reason).toBe('Handled');
     });
 
     it('quote-response + allocation reads name the BR-04 revision behind the BR-05 ref', async () => {

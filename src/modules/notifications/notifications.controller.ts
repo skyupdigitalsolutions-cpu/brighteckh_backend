@@ -25,7 +25,7 @@ export class NotificationsController {
 
   @Get('nav-counts')
   @ApiOperation({ summary: "Pending work behind each of the caller's nav tabs + unread alerts (P4 badges)",
-    description: 'Per role, computed live. `fresh` = items that started waiting after the caller last opened the tab; '
+    description: 'Per role, computed live. `tabs` = one count per sub-tab route, `groups` = one per top-nav pill (sum of its sub-tabs). `fresh` = items that started waiting after the caller last opened the sub-tab; '
       + 'the badge shows it, so it clears when the tab is opened and drops when the work is done.' })
   @ApiOkResponse({ type: NavCountsResponse })
   navCounts(@CurrentActor() a: Actor) { return this.nav.counts(a); }

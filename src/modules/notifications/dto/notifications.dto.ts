@@ -98,15 +98,22 @@ export class ReminderRunResult { @ApiProperty() added!: number; @ApiProperty() d
 
 // ---------------------------------------------------------------- nav tab badges (047, client feedback P4)
 export class NavTabCount {
-  @ApiProperty({ example: '/p/requests', description: 'The UI nav path the count belongs to' }) key!: string;
-  @ApiProperty({ example: 'Material requests' }) label!: string;
-  @ApiProperty({ description: 'Items waiting for this role now (computed live from the owning tables)' }) pending!: number;
+  @ApiProperty({ example: '/p/supply/orders', description: 'The exact UI route (sub-tab, or the pill itself when it has none) the count belongs to' }) key!: string;
+  @ApiProperty({ example: '/p/supply', description: 'The top-nav pill this sub-tab sits under (= key when the pill has no sub-tabs)' }) parent!: string;
+  @ApiProperty({ example: 'Orders to verify, reserve / source, or change' }) label!: string;
+  @ApiProperty({ description: 'Items waiting for the caller now (computed live from the owning tables)' }) pending!: number;
   @ApiProperty({ description: 'Of those, how many started waiting after the caller last opened the tab (all of them if never opened)' })
   fresh!: number;
 }
+export class NavGroupCount {
+  @ApiProperty({ example: '/p/supply', description: 'A top-nav pill' }) key!: string;
+  @ApiProperty({ description: 'Sum of `pending` over the tabs whose parent is this pill' }) pending!: number;
+  @ApiProperty({ description: 'Sum of `fresh` over the tabs whose parent is this pill (the pill badge)' }) fresh!: number;
+}
 export class NavCountsResponse {
   @ApiProperty({ description: "The caller's unread alerts (same number as GET /notifications/unread-count)" }) unread!: number;
-  @ApiProperty({ type: [NavTabCount] }) tabs!: NavTabCount[];
+  @ApiProperty({ type: [NavTabCount], description: 'One row per sub-tab (leaf). The sub-tab badge.' }) tabs!: NavTabCount[];
+  @ApiProperty({ type: [NavGroupCount], description: 'One row per top-nav pill = the sum of its leaves. The pill badge.' }) groups!: NavGroupCount[];
 }
 export class NavSeenDto {
   @ApiProperty({ example: '/p/requests' })

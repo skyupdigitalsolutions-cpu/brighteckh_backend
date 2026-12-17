@@ -1261,6 +1261,49 @@ Tests: `test/br11.e2e-spec.ts` ("050 reminder" + assertions at invoice / second 
 - `ntf_on_audit` re-created from 049 without its two invoice branches. To add another task alert: `ntf_upsert_task` /
   `ntf_resolve_task` with a pending rule shared with the screen's query.
 
+## 4w. Every handoff alerts the next role + nested nav badges — migration 051 (17 Dec 2026)
+
+Tests: `test/handoff-alerts.e2e-spec.ts` (Service / Returns / Warranty handoffs + group = sum of leaves),
+`test/enquiry-purchase-alert.e2e-spec.ts` (Sales & Supply), `test/flow.e2e-spec.ts` (BR-05 quote accepted), `test/nav-counts.e2e-spec.ts`;
+UI `e2e/notifications.spec.ts` (pill = sum of sub-tabs, mocked nested test).
+- **One rule per task type:** `ntf_task_pending(type, entity_table, entity_id, employee)` = "still waiting" (NULL = informational,
+  never resolved); `ntf_task_role(company, type, entity)` = the role that does it (configured approvers read from config). The bell
+  creates the alert (`ntf_task`, only while pending), `ntf_resolve_stale(company[, employee])` resolves + reads it once the work is
+  done (run before `GET /notifications`, `/unread-count`, `/nav-counts`, and by the scheduler; best effort, never breaks a read), and
+  the nav badges count the SAME predicate. To add a handoff: a `WHEN` in `ntf_on_audit` (CREATE OR REPLACE from 051; never alias a
+  table `r`) + a type in both functions + the type in a nav-counts leaf.
+- **BR-05** audits into `br05_audit_events`: `trg_ntf_on_br05_audit` alerts Purchase on a customer response (ACCEPTED / PARTIAL ->
+  "authorise the job" `/p/jobs/<job>/authorisation`; COUNTER_OFFER / TECHNICAL_QUERY -> `/p/quotes/<quote>`).
+- **Handoffs covered** (title + record number + customer / supplier; link = the exact page): job created -> assign; assigned ->
+  engineer; inspection submitted -> review; returned / accepted -> engineer; MR + change request -> `/p/requests?mr=&job=`; quote
+  released -> Sales person; customer response -> Purchase; PO created -> release; PO acknowledged / shipped -> Stores receive; GRN ->
+  Stores QC; GRN posted -> Purchase issue parts (job) / reserve (sales order); parts issued -> engineer ack; parts returned -> verify;
+  2nd+ test FAIL -> Purchase review; handoff -> dispatch release; released -> dispatch; dispatch -> invoice (050); invoice issued ->
+  Finance collect payment. Sales & Supply: enquiry -> `/p/supply/quotes?enquiry=`; quote issued -> Sales owner; authorisation recorded
+  -> verify; verified -> Purchase reserve / source + Sales info; payment terms with advance -> `/f/advances?order=`; advance confirmed
+  -> Purchase; change request -> Purchase. BR-12: registered -> RMA approver; approved -> Purchase receive + Sales info; rejected ->
+  Sales tell customer; receipt verified -> engineers per quarantined line; inspected -> disposition; CREDIT / REFUND -> Finance; credit
+  note issued -> refund; any disposition -> Sales outcome; advance replacement / custody exception -> configured approver. BR-13:
+  registered -> authority + engineer opinion (WARRANTY_DEFECT lines); approved -> ship + remedy; handed over -> acknowledgement;
+  ack -> remedy; dispute -> resolve; money remedy -> AP officer registers the supplier invoice + Purchase AP request (+ write-off
+  approver for PARTIAL_SETTLEMENT); invoice registered -> AP request; AP requested -> `/f/supplier-ap?request=`; AP posted / complete
+  -> close. BR-09: registered -> Purchase review + Sales registrant acknowledge; repeat job linked / assigned -> engineer assessment;
+  assessed -> claim decider; decided -> goodwill / refund-replacement approver + Sales resolution; review approved -> Finance CN;
+  hold / resume -> Sales info; CN fulfilled / declined -> Purchase info.
+- **Nested badges:** `GET /notifications/nav-counts` = `{ unread, tabs, groups }`. `tabs` = one LEAF per sub-tab route with its
+  `parent` pill (e.g. `/p/supply/orders` -> `/p/supply`, `/p/stock/customers` -> `/p/stock`, `/p/returns/supplier` -> `/p/returns`,
+  `/f/warranty/credit-requests` -> `/f/warranty`); `groups` = per pill, the sum of its leaves (nothing counted twice). `nav-seen` takes a
+  leaf key. All leaves are one SQL round trip. `/f/receipts` now counts every unpaid invoice (was: overdue only). UI: pills read
+  `groups`, the kit `TabLink` shows its own leaf badge, the shell marks the longest leaf route under the active pill seen; the engineer
+  bottom tabs badge My jobs / Returns / Warranty.
+- Fixed on the way: the Purchase `/p/returns` badge filtered BR-12 status `REQUESTED` (never used; cases are `REGISTERED`), so it never
+  counted; Admin's customer-approval link pointed at `/a/masters/customers` (no route) -> `/a/masters`.
+
+**Skipped on purpose (flagged):** Sales recording a customer response (Sales itself does the next step), reservation confirmed / failed
+(same Purchase user, synchronous), GRN received -> verify (Stores does both), POD -> Finance (invoicing is at dispatch, 050), PO released
+-> Stores (nothing to receive until the supplier acknowledges; external notice kept), BR-13 replacement GRN -> Stores (no Stores screen
+for supplier-return replacement GRNs yet). Informational alerts (decided / on hold / resumed / CN fulfilled) carry no badge.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

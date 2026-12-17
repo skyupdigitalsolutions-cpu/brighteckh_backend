@@ -67,7 +67,7 @@ describe('Release to Sales: assigned person sees it in To send, dashboard, bell 
     expect(list.counts_by_stage.TO_SEND).toBe(before.list.counts_by_stage.TO_SEND + 1);
 
     const alert = (await bell(f.sales)).find((n) => n.notif_type === 'QUOTE_TO_SEND' && n.entity_id === s.q[0].id);
-    expect(alert).toMatchObject({ title: 'Quote ready to send', link: `/s/quotes/${s.q[0].id}`, read_at: null });
+    expect(alert).toMatchObject({ title: 'Repair quote ready to send', link: `/s/quotes/${s.q[0].id}`, read_at: null });
 
     const tab = await toSendTab(f.sales);
     expect(tab.pending).toBe(before.tab.pending + 1);

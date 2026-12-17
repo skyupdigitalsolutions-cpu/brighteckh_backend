@@ -43,7 +43,7 @@ describe('Job lifecycle: labour-only repair, hold / cancel, access locks, notifi
     ok(await api('post', `/jobs/${s.job}/assign`, P(), { engineer_id: E() }));
     const mine = await alertsOf(E(), 'JOB_ASSIGNED', s.job);
     expect(mine).toHaveLength(1);
-    expect(mine[0]).toMatchObject({ title: 'Job assigned to you', link: `/jobs/${s.job}`, read_at: null });
+    expect(mine[0]).toMatchObject({ title: 'Job assigned to you: accept custody', link: `/jobs/${s.job}`, read_at: null });
     s.alert = mine[0].id;
     // nobody else got it (not the Purchase actor, not other roles)
     const others = (await c.query(`SELECT count(*)::int AS n FROM user_notifications WHERE entity_id=$1 AND notif_type='JOB_ASSIGNED' AND employee_id<>$2`,

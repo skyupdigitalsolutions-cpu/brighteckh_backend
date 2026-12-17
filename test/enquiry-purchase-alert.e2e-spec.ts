@@ -10,15 +10,18 @@ describe('New sales enquiry -> Purchase bell alert + "Quotes to price" badge', (
   let c: Client;
   let f: Fixtures;
   type Tab = { key: string; pending: number; fresh: number };
-  const tabs = async (who: string) => ok<{ tabs: Tab[] }>(await api('get', '/notifications/nav-counts', who)).tabs;
+  const nav = async (who: string) => ok<{ tabs: Tab[]; groups: Tab[] }>(await api('get', '/notifications/nav-counts', who));
+  const tabs = async (who: string) => (await nav(who)).tabs;
   const tab = async (who: string, key: string) => (await tabs(who)).find((t) => t.key === key) ?? { key, pending: 0, fresh: 0 };
+  /** The Sales & Supply pill = sum of its sub-tabs (051). */
+  const pill = async (who: string, key: string) => (await nav(who)).groups.find((g) => g.key === key) ?? { key, pending: 0, fresh: 0 };
 
   beforeAll(async () => { c = await db(); f = await setupFixtures(c); });
   afterAll(() => c?.end());
 
   it('alert + badge on raise; a draft quote keeps it; issuing the quote clears it', async () => {
     const item = await createItem(f.purchase, true, 'enq-alert');
-    const before = { quotes: await tab(f.purchase, '/p/supply/quotes'), pill: await tab(f.purchase, '/p/supply') };
+    const before = { quotes: await tab(f.purchase, '/p/supply/quotes'), pill: await pill(f.purchase, '/p/supply') };
 
     const enq = ok(await api('post', '/sales-enquiries', f.sales, {
       customer_id: f.customerId, enquiry_channel: 'EMAIL', enquiry_details: 'enquiry alert suite',
@@ -30,7 +33,7 @@ describe('New sales enquiry -> Purchase bell alert + "Quotes to price" badge', (
     // bell: every active Purchase user of the company, never Sales' own colleagues or other roles
     const alert = ok<{ rows: any[] }>(await api('get', '/notifications?page_size=100', f.purchase)).rows
       .find((n) => n.notif_type === 'ENQUIRY_TO_QUOTE' && n.entity_id === enq.id);
-    expect(alert).toMatchObject({ title: 'New enquiry to quote', body: `${enq.enquiry_number} · ${customer}`, link: '/p/supply/quotes', read_at: null });
+    expect(alert).toMatchObject({ title: 'New enquiry to quote', body: `${enq.enquiry_number} · ${customer}`, link: `/p/supply/quotes?enquiry=${enq.id}`, read_at: null });
     for (const who of [f.finance, f.stores]) {
       expect(ok<{ rows: any[] }>(await api('get', '/notifications?page_size=100', who)).rows.some((n) => n.entity_id === enq.id)).toBe(false);
     }
@@ -39,7 +42,7 @@ describe('New sales enquiry -> Purchase bell alert + "Quotes to price" badge', (
     let q = await tab(f.purchase, '/p/supply/quotes');
     expect(q.pending).toBe(before.quotes.pending + 1);
     expect(q.fresh).toBe(before.quotes.fresh + 1);
-    expect((await tab(f.purchase, '/p/supply')).pending).toBe(before.pill.pending + 1);
+    expect((await pill(f.purchase, '/p/supply')).pending).toBe(before.pill.pending + 1);
     // Sales has no such tab
     expect((await tabs(f.sales)).some((t) => t.key.startsWith('/p/'))).toBe(false);
 
@@ -61,6 +64,11 @@ describe('New sales enquiry -> Purchase bell alert + "Quotes to price" badge', (
     // issued -> no longer awaiting a price
     ok(await api('post', `/sales-quote-revisions/${rev.id}/issue`, f.purchase));
     expect((await tab(f.purchase, '/p/supply/quotes')).pending).toBe(before.quotes.pending);
-    expect((await tab(f.purchase, '/p/supply')).pending).toBe(before.pill.pending);
+    expect((await pill(f.purchase, '/p/supply')).pending).toBe(before.pill.pending);
+    // ...and the bell alert is resolved (051), so bell, sub-tab and pill agree
+    const after = ok<{ rows: any[] }>(await api('get', '/notifications?page_size=100', f.purchase)).rows
+      .find((n) => n.notif_type === 'ENQUIRY_TO_QUOTE' && n.entity_id === enq.id);
+    expect(after).toMatchObject({ resolved_reason: 'Handled' });
+    expect(after.read_at).not.toBeNull();
   });
 });
