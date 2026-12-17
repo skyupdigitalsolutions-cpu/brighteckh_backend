@@ -1234,6 +1234,14 @@ values frozen for legal reasons: an issued invoice keeps its own GSTIN / place o
   BR-12 return lines from the order, BR-13 lines from the GRN. Still searched again (minor): BR-12 / BR-13 drawers open from the list,
   not from the order / GRN page.
 
+## 4u. Engineer running timer (17 Dec 2026, no migration)
+
+`GET /engineer/active-sessions` (ENGINEER only, read-only; `src/modules/purchase-desk/engineer-sessions-desk.controller.ts`): the
+caller's ACTIVE / PAUSED BR-03 inspection and BR-07 repair sessions with `active_seconds` / `paused_seconds` summed from the
+segment tables by the database up to `server_now`, the open pause reason, job number; running first, then newest. Feeds the UI's
+always-visible timer bar (engineer shell), so elapsed time survives reloads and screen changes. Test:
+`test/engineer-active-sessions.e2e-spec.ts`.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch
