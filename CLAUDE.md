@@ -1304,6 +1304,36 @@ UI `e2e/notifications.spec.ts` (pill = sum of sub-tabs, mocked nested test).
 -> Stores (nothing to receive until the supplier acknowledges; external notice kept), BR-13 replacement GRN -> Stores (no Stores screen
 for supplier-return replacement GRNs yet). Informational alerts (decided / on hold / resumed / CN fulfilled) carry no badge.
 
+## 4x. Send a repair job to an external vendor (outsourcing) — migration 052, src/modules/outsourcing (20 Dec 2026)
+
+When in-house workload is exceeded PURCHASE sends a job to an external vendor; there is NO External Coordinator role or panel.
+MANAGEMENT reads without money. Tests: `test/outsourcing.e2e-spec.ts`. Decisions B-122..B-129.
+- **Vendor** = an ACTIVE `fdn_suppliers` row with `is_service_subcontractor` (052; set on create or
+  `POST /suppliers/:id/service-subcontractor`, PURCHASE, audit `MDM_SUPPLIER_SUBCONTRACTOR_SET`; `GET /suppliers?service_subcontractor=true`).
+- **`br02_job_outsourcings`**: PLANNED -> SENT -> IN_PROGRESS -> RECEIVED_BACK (CANCELLED only from PLANNED); one live send-out per
+  job; vendor / reason / expected return date / agreed cost immutable; guard trigger = Purchase only + legal transitions.
+  `br02_job_outsource_blocker(job)` says why a job can't be sent (on hold, closed, dispatch-released, invoiced, open session / test run).
+- **Ship** (`br02_outsource_ship`): job-work delivery challan to the vendor on the SAME BR-08 DC series (`br08_next_doc_number 'DC'`;
+  consignor / consignee / line snapshots stored on the row, print `/print/vendor-challan/:id`), status SENT, job -> new status
+  **OUTSOURCED** (`previous_job_status` kept). **Receive back** (`br02_outsource_receive`) -> RECEIVED_BACK, job -> previous status.
+  Only these two functions move a job into / out of OUTSOURCED (tx flag `jms.job_outsource`, `br02_guard_job_status`). While
+  OUTSOURCED: no hold / cancel / reassign, and `br02_job_work_blocker` refuses inspection / repair sessions, test runs, material issue.
+- **Normal flow after the receipt:** `br07_guard_repair_report_version` (re-created) accepts a RECEIVED_BACK send-out instead of a
+  completed in-house repair session; then test -> handoff -> dispatch release -> dispatch -> invoice unchanged.
+- **Cost:** `br02_job_external_cost_paise(job)` = per shipped send-out, the vendor invoice amount (recorded once,
+  `POST /outsourcings/:id/vendor-invoice`) else the agreed cost. In `GET /jobs/:id/cost` (PURCHASE: PO cost + external cost, provisional
+  margin) and BR-10 JOB_PROFITABILITY (`external_vendor_cost_paise`, subtracted from the provisional margin).
+- API: `POST /jobs/:id/outsourcing`, `GET /jobs/:id/outsourcing`, `GET /outsourcings` (register: status csv, overdue, search,
+  counts_by_status incl. OVERDUE), `GET /outsourcings/:id`, `POST /outsourcings/:id/ship|in-progress|receive|vendor-invoice|cancel`.
+  Audit `BR02_OUTSOURCE_*` (entity `br02_job_outsourcings`, after_state.job_id) + `job_status_history` rows.
+- **Alerts / badges:** own trigger `trg_ntf_on_outsource_audit` (ntf_on_audit untouched). 052 WRAPS the 051 task rules:
+  `ntf_task_pending` / `ntf_task_role` were renamed `*_051`; the new functions handle OUTSOURCE_TO_SHIP / OUTSOURCE_AT_VENDOR /
+  OUTSOURCE_COST_TO_RECORD (Purchase, link `/p/jobs/<job>/outsourcing`), OUTSOURCE_RETURNED (engineer, `/jobs/<job>`, until a test run
+  starts) and JOB_TO_ASSIGN (false while OUTSOURCED), else delegate. To change a 051 rule, CREATE OR REPLACE `ntf_task_pending_051`.
+  Leaf `/p/jobs/outsourced` (parent `/p/jobs`); engineer `/jobs` leaf includes OUTSOURCE_RETURNED.
+- UI: job tab "External vendor" (`/p/jobs/:id/outsourcing`), Jobs sub-tabs All jobs · Outsourced (`/p/jobs/outsourced`,
+  `/mg/jobs/outsourced` read-only), supplier "Service subcontractor" flag (Stock › Suppliers).
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

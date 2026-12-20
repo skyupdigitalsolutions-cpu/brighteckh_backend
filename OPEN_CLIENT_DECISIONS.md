@@ -266,6 +266,19 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-120 | Repair quote lines from the material request | — | Purchase → job → Quote | **DEFAULT**: a new repair quote starts with one MATERIAL line per line of the job's latest sent material request (part, qty, UoM); Purchase adds prices and any labour / service lines. Nothing is priced automatically | Should labour / inspection lines also be suggested? From what? |
 | B-121 | Engineers and customer contact details | — | Engineer → job | **DEFAULT**: unchanged, engineers see no customer details (the BR-10 engineer scope excludes customer fields). The live customer card is shown to Purchase, Sales, Finance and Management | Should engineers see the customer's contact person / phone (e.g. for site visits)? |
 
+### Sending repair jobs to an external vendor (added 20 December 2026)
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-122 | Who can send a job out, and is there an approval | — | Purchase → job → External vendor | **DEFAULT**: any Purchase user can plan, ship, receive back and cost a send-out. There is no approval step and no value limit. Management sees the list read-only. There is no separate External Coordinator role, as requested | Should a send-out above some amount, or any send-out, need Management approval? |
+| B-123 | Which suppliers can do outside repairs | — | Purchase → Stock → Suppliers | **DEFAULT**: Purchase marks a supplier as a "service subcontractor" (Yes / No on the supplier). Only those suppliers can be picked. Changing the flag is recorded with who and when | Is a simple Yes / No enough, or do you need the repair categories / equipment types each vendor handles? |
+| B-124 | Challan numbering for units sent to a vendor | — | External vendor → Ship → Print challan | **DEFAULT**: the job-work delivery challan to the vendor uses the SAME challan number series as customer dispatches (e.g. 418/BIAPL/NA/2026-27). It says "customer-owned equipment sent to a job worker for repair and return. Not a sale" | Do you want a separate series for vendor challans? Does your CA need extra job-work details on it (e.g. ITC-04 fields, a return-by date under GST rules)? |
+| B-125 | What counts as the external cost of a job | — | External vendor → Job cost; Management → Reports → Job profitability | **DEFAULT**: the vendor invoice amount (before tax) once Purchase records it, otherwise the agreed cost. It is added to the job's cost and taken off the provisional margin. GST on the vendor invoice and freight to and from the vendor are not included. The vendor invoice is recorded once and cannot be edited | Confirm the cost basis. Should freight be included? Who corrects a wrongly entered vendor invoice? Should the vendor invoice also go to Finance as a payable? (There is no supplier-payables module for repair vendors today.) |
+| B-126 | Management seeing vendor costs | — | Management → Jobs → Outsourced | **DEFAULT**: Management sees each send-out (vendor, stage, dates, challan) but not the agreed or invoiced cost, following the existing rule that Management does not see supplier prices on purchase orders. The cost reaches Management only through the governed Job profitability report | Should Management see the external vendor cost on the Outsourced list? |
+| B-127 | What happens when the unit comes back | — | Engineer → job | **DEFAULT**: the job returns to the status it had before it was shipped. The engineer writes the repair report without starting an in-house repair timer ("repaired by external vendor"), tests it, and hands it off as usual. If no engineer is assigned, Purchase is asked to assign one | Is an in-house test always required after a vendor repair, or can a vendor's test report be accepted instead? |
+| B-128 | Late returns | — | Purchase → Jobs → Outsourced (Overdue) | **DEFAULT**: a unit still at the vendor after its expected return date is marked Overdue on the list and the job tab. No automatic reminder is sent to the vendor or to Purchase | Do you want a reminder (to whom, after how many days) and a way to change the expected return date? |
+| B-129 | Work and changes while the unit is with the vendor | — | Job header (hold / cancel), Engineer screens | **DEFAULT**: while a job is with a vendor nothing can move it. It cannot be put on hold, cancelled or reassigned, and no inspection, repair, test or parts issue can start. A send-out can be cancelled only before it ships | Should Purchase be able to recall a unit from the vendor (cancel after shipping), and with what record? |
+
 ### Sign-in and passwords
 
 | # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
@@ -294,4 +307,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 119 open decisions (section 3) and 11 items of information to supply (section 4).**
+**Totals: 127 open decisions (section 3) and 11 items of information to supply (section 4).**

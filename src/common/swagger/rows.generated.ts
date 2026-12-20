@@ -302,7 +302,7 @@ export class ServiceJobsRow {
   unit_id!: string;
   @ApiProperty({ type: "string" })
   job_number!: string;
-  @ApiProperty({ enum: ["JOB_CREATED","AWAITING_ASSIGNMENT","ASSIGNED","ACCEPTED","INSPECTION","ON_HOLD","CANCELLED","CLOSED"] })
+  @ApiProperty({ enum: ["JOB_CREATED","AWAITING_ASSIGNMENT","ASSIGNED","ACCEPTED","INSPECTION","ON_HOLD","CANCELLED","CLOSED","OUTSOURCED"] })
   status!: string;
   @ApiProperty({ enum: ["NORMAL","URGENT","CRITICAL"] })
   priority!: string;

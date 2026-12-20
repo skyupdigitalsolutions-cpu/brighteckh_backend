@@ -296,9 +296,9 @@ async function receivableStatus(q: Q, ent: Entitlement, p: unknown[]): Promise<R
 async function profitability(q: Q, ent: Entitlement, p: unknown[]): Promise<ReportResult> {
   const rows = await q(
     `SELECT x.*, CASE WHEN x.invoiced_taxable_paise IS NOT NULL
-                      THEN x.invoiced_taxable_paise - round(x.supplier_po_cost * 100)::bigint END AS provisional_margin_paise,
+                      THEN x.invoiced_taxable_paise - round(x.supplier_po_cost * 100)::bigint - x.external_vendor_cost_paise END AS provisional_margin_paise,
             CASE WHEN x.invoiced_taxable_paise > 0
-                 THEN round(((x.invoiced_taxable_paise - x.supplier_po_cost * 100) * 100.0 / x.invoiced_taxable_paise)::numeric, 2) END AS provisional_margin_pct
+                 THEN round(((x.invoiced_taxable_paise - x.supplier_po_cost * 100 - x.external_vendor_cost_paise) * 100.0 / x.invoiced_taxable_paise)::numeric, 2) END AS provisional_margin_pct
        FROM (
          SELECT le.entity_code AS company, sj.id AS job_id, sj.job_number, c.customer_name,
                 (SELECT a.authorised_amount_pre_tax FROM br05_job_authorisations a
@@ -307,7 +307,8 @@ async function profitability(q: Q, ent: Entitlement, p: unknown[]): Promise<Repo
                     ON ij.invoice_id=l.invoice_id AND ij.job_id=l.job_id AND ij.is_live WHERE l.job_id=sj.id) AS invoiced_taxable_paise,
                 COALESCE((SELECT sum(pl.quantity * pl.unit_price) FROM br06_po_lines pl
                     JOIN br06_supplier_purchase_orders po ON po.id=pl.po_id
-                   WHERE po.job_id=sj.id AND po.po_status NOT IN ('DRAFT','CANCELLED')), 0) AS supplier_po_cost
+                   WHERE po.job_id=sj.id AND po.po_status NOT IN ('DRAFT','CANCELLED')), 0) AS supplier_po_cost,
+                br02_job_external_cost_paise(sj.id) AS external_vendor_cost_paise
            FROM service_jobs sj
            JOIN legal_entities le ON le.id=sj.company_id
            JOIN inward_receipts r ON r.id=sj.inward_id
@@ -322,13 +323,14 @@ async function profitability(q: Q, ent: Entitlement, p: unknown[]): Promise<Repo
       jobs: rows.length, invoiced_jobs: inv.length,
       invoiced_taxable_paise: inv.reduce((a, r) => a + Number(r.invoiced_taxable_paise), 0),
       supplier_po_cost: inv.reduce((a, r) => a + Number(r.supplier_po_cost), 0),
+      external_vendor_cost_paise: inv.reduce((a, r) => a + Number(r.external_vendor_cost_paise), 0),
       provisional_margin_paise: inv.reduce((a, r) => a + Number(r.provisional_margin_paise), 0),
       kpi_status: 'UNVERIFIED',
     },
     rows,
     readiness: [{ item: 'Margin basis', status: 'UNVERIFIED', note: 'Provisional: the margin basis is still to be confirmed. Labour, stock issued and freight costs are not included.' }],
     formulas: {
-      provisional_margin_paise: 'Invoiced value before tax (live invoice lines for the job) − supplier PO cost for the job (quantity × unit price on its released purchase orders)',
+      provisional_margin_paise: 'Invoiced value before tax (live invoice lines for the job) − supplier PO cost for the job (quantity × unit price on its released purchase orders) − external vendor cost (vendor invoice amount, else the agreed cost, for each send-out shipped to an external vendor)',
       provisional_margin_pct: 'Provisional margin ÷ invoiced value before tax × 100',
     },
   };

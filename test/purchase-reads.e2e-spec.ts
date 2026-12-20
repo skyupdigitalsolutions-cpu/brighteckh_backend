@@ -433,7 +433,7 @@ describe('Purchase desk reads (G14-G22, B-1..B-3, C1-1, C2-1/2)', () => {
         `SELECT count(*)::int n FROM br03_inspection_reports WHERE company_id=$1 AND status='SUBMITTED'`));
       expect(o.review_reports.returned).toBe(await one(
         `SELECT count(*)::int n FROM br03_inspection_reports WHERE company_id=$1 AND status='RETURNED'`));
-      expect(o.jobs_by_status.map((x: any) => x.status)).toEqual(['JOB_CREATED', 'AWAITING_ASSIGNMENT', 'ASSIGNED', 'ACCEPTED', 'INSPECTION', 'ON_HOLD']);
+      expect(o.jobs_by_status.map((x: any) => x.status)).toEqual(['JOB_CREATED', 'AWAITING_ASSIGNMENT', 'ASSIGNED', 'ACCEPTED', 'INSPECTION', 'ON_HOLD', 'OUTSOURCED']);
       expect(o.jobs_by_status.reduce((a: number, x: any) => a + x.count, 0)).toBe(await one(
         `SELECT count(*)::int n FROM service_jobs WHERE company_id=$1 AND status NOT IN ('CLOSED','CANCELLED')`));
       expect(o.verify_units.verified_today).toBeGreaterThanOrEqual(2);       // u1 + u2 this run

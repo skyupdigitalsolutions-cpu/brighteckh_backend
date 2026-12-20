@@ -107,6 +107,8 @@ class SupplierFields {
   @ApiPropertyOptional({ maxLength: 300, description: 'Material / service scope' })
   @IsOptional() @optText() @IsString() @MaxLength(300) material_scope?: string;
   @ApiPropertyOptional({ minimum: 0, maximum: 365 }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(365) lead_time_days?: number;
+  @ApiPropertyOptional({ default: false, description: 'Service subcontractor: Purchase can send repair jobs to this supplier (052)' })
+  @IsOptional() @IsBoolean() is_service_subcontractor?: boolean;
 }
 
 export class CreateSupplierDto extends SupplierFields {
@@ -131,6 +133,14 @@ export class SupplierDuplicateCheckDto {
 export class SupplierListQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ type: String, description: `One or more of ${SUPPLIER_STATUSES.join(', ')}` })
   @IsOptional() @csv() @IsArray() @ArrayMaxSize(4) @IsIn(SUPPLIER_STATUSES, { each: true }) status?: string[];
+  @ApiPropertyOptional({ description: 'true = only service subcontractors (external repair vendors), false = only the others' })
+  @IsOptional() @Transform(({ value }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value))
+  @IsBoolean() service_subcontractor?: boolean;
+}
+
+export class SetServiceSubcontractorDto {
+  @ApiProperty({ description: 'true = Purchase may send repair jobs to this supplier as an external vendor' })
+  @IsBoolean() is_service_subcontractor!: boolean;
 }
 
 // ------------------------------------------------------------------ equipment models (`assemblies`)

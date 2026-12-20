@@ -10,7 +10,7 @@ import { MasterDataService } from './master-data.service';
 import {
   ApproveMasterDto, CreateCustomerDto, CreateEquipmentModelDto, CreateSupplierDto, CustomerDuplicateCheckDto, CustomerListQueryDto,
   DuplicateCheckResponse, EquipmentModelListQueryDto, MasterDataConfigResponse, NameDuplicateCheckDto, RejectMasterDto,
-  SupplierDuplicateCheckDto, SupplierListQueryDto, UpdateCustomerDto,
+  SetServiceSubcontractorDto, SupplierDuplicateCheckDto, SupplierListQueryDto, UpdateCustomerDto,
 } from './dto/master-data.dto';
 
 /** Every desk role that may see master lists (approvers are configurable, so any of them may need the queue). */
@@ -115,6 +115,14 @@ export class MasterDataController {
     description: 'Mandatory: legal_name, duplicate_review_note. Same GSTIN = 409 DUPLICATE; same name = 409 DUPLICATE_SUSPECTED '
       + 'unless confirm_not_duplicate. approved_by / approved_at = the creator / now (BR-13 formal claims need ACTIVE).' })
   createSupplier(@Body() dto: CreateSupplierDto, @CurrentActor() a: Actor) { return this.svc.createSupplier(dto, a); }
+
+  @Post('suppliers/:id/service-subcontractor')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: 'Mark / unmark a supplier as a service subcontractor (PURCHASE, 052)',
+    description: 'Only service subcontractors can be picked as the external vendor of a repair job sent out. Audit MDM_SUPPLIER_SUBCONTRACTOR_SET.' })
+  setServiceSubcontractor(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SetServiceSubcontractorDto, @CurrentActor() a: Actor) {
+    return this.svc.setServiceSubcontractor(id, dto.is_service_subcontractor, a);
+  }
 
   // ------------------------------------------------------------ equipment models
   @Get('equipment-models')

@@ -328,13 +328,14 @@ export class MasterDataService {
     const { page, pageSize, offset } = paging(q);
     const like = likeTerm(q.search);
     const where = `($1::text IS NULL OR s.legal_name ILIKE $1 OR s.supplier_code ILIKE $1 OR s.display_name ILIKE $1 OR s.gstin ILIKE $1
-                    OR s.mobile ILIKE $1 OR s.email ILIKE $1 OR s.material_scope ILIKE $1)`;
+                    OR s.mobile ILIKE $1 OR s.email ILIKE $1 OR s.material_scope ILIKE $1)
+                   AND (${q.service_subcontractor === undefined ? 'true' : `s.is_service_subcontractor = ${q.service_subcontractor ? 'true' : 'false'}`})`;
     const st = q.status?.length ? q.status : null;
     const [rows, total, counts] = await Promise.all([
       this.pg.query(
         `SELECT s.id, s.supplier_code, s.legal_name, s.display_name, s.supplier_role, s.gstin, s.state_code, s.contact_person,
                 s.mobile, s.whatsapp, s.email, s.material_scope, s.payment_terms, s.lead_time_days, s.status, s.created_at,
-                s.decided_at, s.decision_note, cb.full_name AS created_by_name, db.full_name AS decided_by_name
+                s.is_service_subcontractor, s.decided_at, s.decision_note, cb.full_name AS created_by_name, db.full_name AS decided_by_name
            FROM fdn_suppliers s
            LEFT JOIN employees cb ON cb.id = s.created_by_id
            LEFT JOIN employees db ON db.id = s.decided_by_id
@@ -370,13 +371,27 @@ export class MasterDataService {
       const row = (await c.query(
         `INSERT INTO fdn_suppliers(supplier_code,legal_name,display_name,supplier_role,gstin,state_code,pan,payment_terms,
             contact_person,mobile,whatsapp,email,address,material_scope,lead_time_days,duplicate_review_note,created_by_id,status,
-            approved_by_id,approved_at)
-         VALUES ($1,$2,$3,COALESCE($4,'SUPPLIER'),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'ACTIVE',$17,now()) RETURNING *`,
+            approved_by_id,approved_at,is_service_subcontractor)
+         VALUES ($1,$2,$3,COALESCE($4,'SUPPLIER'),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'ACTIVE',$17,now(),$18) RETURNING *`,
         [code, dto.legal_name.trim(), dto.display_name ?? null, dto.supplier_role ?? null, dto.gstin ?? null, state, dto.pan ?? null,
           dto.payment_terms ?? null, dto.contact_person ?? null, dto.mobile ?? null, dto.whatsapp ?? null, dto.email ?? null,
-          dto.address ?? null, dto.material_scope ?? null, dto.lead_time_days ?? null, dto.duplicate_review_note.trim(), actor.id])).rows[0];
+          dto.address ?? null, dto.material_scope ?? null, dto.lead_time_days ?? null, dto.duplicate_review_note.trim(), actor.id,
+          dto.is_service_subcontractor ?? false])).rows[0];
       await this.audit(c, actor, 'fdn_suppliers', row.id, 'MDM_SUPPLIER_CREATED', null, row);
       return row.id as string;
+    });
+    return this.getSupplier(id);
+  }
+
+  /** Purchase marks / unmarks a supplier as a service subcontractor (external repair vendor, 052). Audited. */
+  async setServiceSubcontractor(id: string, on: boolean, actor: Actor) {
+    await this.tx(async (c) => {
+      const before = (await c.query(`SELECT id, is_service_subcontractor FROM fdn_suppliers WHERE id=$1 FOR UPDATE`, [id])).rows[0];
+      if (!before) throw new NotFoundException('Supplier not found.');
+      if (before.is_service_subcontractor === on) return;
+      await c.query(`UPDATE fdn_suppliers SET is_service_subcontractor=$2 WHERE id=$1`, [id, on]);
+      await this.audit(c, actor, 'fdn_suppliers', id, 'MDM_SUPPLIER_SUBCONTRACTOR_SET',
+        { is_service_subcontractor: before.is_service_subcontractor }, { is_service_subcontractor: on });
     });
     return this.getSupplier(id);
   }

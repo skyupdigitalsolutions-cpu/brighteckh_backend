@@ -60,7 +60,7 @@ export class JobStatusReasonDto {
   @IsNotBlank() @IsString() reason!: string;
 }
 
-export const JOB_STATUSES = ['JOB_CREATED', 'AWAITING_ASSIGNMENT', 'ASSIGNED', 'ACCEPTED', 'INSPECTION', 'ON_HOLD', 'CANCELLED', 'CLOSED'];
+export const JOB_STATUSES = ['JOB_CREATED', 'AWAITING_ASSIGNMENT', 'ASSIGNED', 'ACCEPTED', 'INSPECTION', 'ON_HOLD', 'CANCELLED', 'CLOSED', 'OUTSOURCED'];
 
 /** GET /my-jobs (G1) */
 export class MyJobsQueryDto {
