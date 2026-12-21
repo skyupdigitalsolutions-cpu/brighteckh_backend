@@ -219,11 +219,17 @@ export class OutsourcingService {
 
   async forJob(jobId: string, actor: Actor) {
     await this.jobOf(this.pg, jobId, actor);
-    const [rows, blocker] = await Promise.all([
+    const [rows, blocker, auth] = await Promise.all([
       this.pg.query(`${ROW_SQL} ${FROM_SQL} WHERE o.job_id=$1 ORDER BY o.created_at DESC, o.id`, [jobId]),
       this.pg.query(`SELECT br02_job_outsource_blocker($1) AS b`, [jobId]),
+      // Same rule as the job progress AUTHORISATION stage: the current BR-05 authorisation is AUTHORISED.
+      this.pg.query(`SELECT EXISTS (SELECT 1 FROM br05_job_authorisations WHERE job_id=$1 AND is_current
+                       AND authorisation_status='AUTHORISED') AS a`, [jobId]),
     ]);
-    return { rows: rows.rows.map((r) => this.strip(r, actor)), outsource_blocker: blocker.rows[0].b, money_visible: this.moneyVisible(actor) };
+    return {
+      rows: rows.rows.map((r) => this.strip(r, actor)), outsource_blocker: blocker.rows[0].b, money_visible: this.moneyVisible(actor),
+      authorised: auth.rows[0].a as boolean,
+    };
   }
 
   /** Job cost incl. the external vendor cost (PURCHASE). Same basis as the BR-10 JOB_PROFITABILITY report (provisional). */

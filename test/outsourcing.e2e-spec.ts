@@ -80,9 +80,9 @@ describe('052 outsourcing: send a job to an external vendor and back into the no
     expect(await alert(f.purchase2, 'OUTSOURCE_TO_SHIP', s.o.id)).toMatchObject({
       link: `/p/jobs/${s.job.id}/outsourcing`, body: `${s.job.job_number} · ${customer} · IT Outsource V ${RUN}`, resolved_at: null });
     const n = await nav(f.purchase);
-    expect(leaf(n, '/p/jobs/outsourced').parent).toBe('/p/jobs');
-    expect(leaf(n, '/p/jobs/outsourced').pending).toBe(leaf(before, '/p/jobs/outsourced').pending + 1);
-    expect(group(n, '/p/jobs').pending).toBe(group(before, '/p/jobs').pending + 1);
+    expect(leaf(n, '/p/outsourced').parent).toBe('/p/outsourced');   // own top-nav pill, next to Dispatch
+    expect(leaf(n, '/p/outsourced').pending).toBe(leaf(before, '/p/outsourced').pending + 1);
+    expect(group(n, '/p/outsourced').pending).toBe(group(before, '/p/outsourced').pending + 1);
   });
 
   it('ship: job-work challan to the vendor on the DC series; job OUTSOURCED; work and hold are refused; engineer told', async () => {
@@ -166,7 +166,7 @@ describe('052 outsourcing: send a job to an external vendor and back into the no
     fails(await api('post', `/outsourcings/${s.o.id}/vendor-invoice`, f.purchase, { invoice_number: 'VI-2', invoice_date: s.today, amount_paise: 1 }), 400, /already recorded/);
     expect(await audits('BR02_OUTSOURCE_VENDOR_INVOICE')).toHaveLength(1);
     expect((await alert(f.purchase, 'OUTSOURCE_COST_TO_RECORD', s.o.id)).resolved_at).not.toBeNull();
-    expect(leaf(await nav(f.purchase), '/p/jobs/outsourced').pending).toBe(leaf(before, '/p/jobs/outsourced').pending - 1);
+    expect(leaf(await nav(f.purchase), '/p/outsourced').pending).toBe(leaf(before, '/p/outsourced').pending - 1);
 
     const cost = ok(await api('get', `/jobs/${s.job.id}/cost`, f.purchase));
     expect(cost).toMatchObject({ external_vendor_cost_paise: '480000' });
@@ -190,6 +190,8 @@ describe('052 outsourcing: send a job to an external vendor and back into the no
     expect(ok(await api('post', `/outsourcings/${o.id}/cancel`, f.purchase, { reason: 'Engineer freed up' })).status).toBe('CANCELLED');
     fails(await api('post', `/outsourcings/${o.id}/ship`, f.purchase, { carrier_name: 'x' }), 400, /already been shipped or cancelled/);
     expect((await alert(f.purchase2, 'OUTSOURCE_TO_SHIP', o.id)).resolved_at).not.toBeNull();
-    expect(ok(await api('get', `/jobs/${job.id}/outsourcing`, f.purchase)).outsource_blocker).toBeNull();
+    const st = ok(await api('get', `/jobs/${job.id}/outsourcing`, f.purchase));
+    expect(st.outsource_blocker).toBeNull();
+    expect(st.authorised).toBe(false);   // no customer authorisation yet: the UI hides "Send to external vendor" (B-130)
   });
 });

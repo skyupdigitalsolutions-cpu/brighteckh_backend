@@ -277,6 +277,7 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-126 | Management seeing vendor costs | — | Management → Jobs → Outsourced | **DEFAULT**: Management sees each send-out (vendor, stage, dates, challan) but not the agreed or invoiced cost, following the existing rule that Management does not see supplier prices on purchase orders. The cost reaches Management only through the governed Job profitability report | Should Management see the external vendor cost on the Outsourced list? |
 | B-127 | What happens when the unit comes back | — | Engineer → job | **DEFAULT**: the job returns to the status it had before it was shipped. The engineer writes the repair report without starting an in-house repair timer ("repaired by external vendor"), tests it, and hands it off as usual. If no engineer is assigned, Purchase is asked to assign one | Is an in-house test always required after a vendor repair, or can a vendor's test report be accepted instead? |
 | B-128 | Late returns | — | Purchase → Jobs → Outsourced (Overdue) | **DEFAULT**: a unit still at the vendor after its expected return date is marked Overdue on the list and the job tab. No automatic reminder is sent to the vendor or to Purchase | Do you want a reminder (to whom, after how many days) and a way to change the expected return date? |
+| B-130 | Sending a job out before the customer has authorised it | — | Job page header, Repair & test tab | **DEFAULT**: "Send to external vendor" appears only once the job's customer authorisation is recorded (as requested). The server itself does not refuse an earlier send-out, so a job could still be sent for diagnosis before a quote if the screens allow it later | Should sending out before authorisation be refused outright, or allowed for diagnosis-only work? |
 | B-129 | Work and changes while the unit is with the vendor | — | Job header (hold / cancel), Engineer screens | **DEFAULT**: while a job is with a vendor nothing can move it. It cannot be put on hold, cancelled or reassigned, and no inspection, repair, test or parts issue can start. A send-out can be cancelled only before it ships | Should Purchase be able to recall a unit from the vendor (cancel after shipping), and with what record? |
 
 ### Sign-in and passwords
@@ -307,4 +308,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 127 open decisions (section 3) and 11 items of information to supply (section 4).**
+**Totals: 128 open decisions (section 3) and 11 items of information to supply (section 4).**

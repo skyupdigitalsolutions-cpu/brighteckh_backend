@@ -61,7 +61,7 @@ export const SOURCES: Record<string, Source[]> = {
       sql: JOB_TASKS(['JOB_TO_ASSIGN', 'INSPECTION_REVIEW', 'QUOTE_ACCEPTED', 'PARTS_TO_ISSUE', 'PARTS_RETURN_TO_VERIFY',
         'TEST_REVIEW', 'DISPATCH_RELEASE_DUE'], "x.status NOT IN ('CLOSED','CANCELLED')") },
     // 052: jobs sent to an external vendor: to ship, at the vendor (receive back), vendor invoice to record
-    { key: '/p/jobs/outsourced', parent: '/p/jobs', label: 'Outsourced jobs to ship, receive back or cost', sql:
+    { key: '/p/outsourced', parent: '/p/outsourced', label: 'Outsourced jobs to ship, receive back or cost', sql:
       tasks('br02_job_outsourcings', 'br02_job_outsourcings x', 'x.created_at',
         ['OUTSOURCE_TO_SHIP', 'OUTSOURCE_AT_VENDOR', 'OUTSOURCE_COST_TO_RECORD'], "x.status IN ('PLANNED','SENT','IN_PROGRESS','RECEIVED_BACK')") },
     { key: '/p/requests', parent: '/p/requests', label: 'Material requests', sql:

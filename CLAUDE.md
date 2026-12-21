@@ -1330,9 +1330,13 @@ MANAGEMENT reads without money. Tests: `test/outsourcing.e2e-spec.ts`. Decisions
   `ntf_task_pending` / `ntf_task_role` were renamed `*_051`; the new functions handle OUTSOURCE_TO_SHIP / OUTSOURCE_AT_VENDOR /
   OUTSOURCE_COST_TO_RECORD (Purchase, link `/p/jobs/<job>/outsourcing`), OUTSOURCE_RETURNED (engineer, `/jobs/<job>`, until a test run
   starts) and JOB_TO_ASSIGN (false while OUTSOURCED), else delegate. To change a 051 rule, CREATE OR REPLACE `ntf_task_pending_051`.
-  Leaf `/p/jobs/outsourced` (parent `/p/jobs`); engineer `/jobs` leaf includes OUTSOURCE_RETURNED.
-- UI: job tab "External vendor" (`/p/jobs/:id/outsourcing`), Jobs sub-tabs All jobs · Outsourced (`/p/jobs/outsourced`,
-  `/mg/jobs/outsourced` read-only), supplier "Service subcontractor" flag (Stock › Suppliers).
+  Leaf `/p/outsourced` (its own pill); engineer `/jobs` leaf includes OUTSOURCE_RETURNED.
+- `GET /jobs/:id/outsourcing` also returns `authorised` (current BR-05 authorisation AUTHORISED, same rule as job progress). The
+  UI offers "Send to external vendor" only then; the server does NOT refuse an earlier send-out (B-130).
+- UI placement (product owner, 21 Dec 2026): job page header action ("Send to external vendor" / "External vendor · <stage>") +
+  an "External vendor" card on the Repair & test tab; Purchase top-nav pill **Outsourced** (`/p/outsourced`, after Dispatch:
+  register, next-step button per row, detail drawer `?id=`); `/mg/jobs/outsourced` read-only (no money); supplier "Service
+  subcontractor" flag (Stock › Suppliers). Alert links `/p/jobs/<job>/outsourcing` redirect to the Repair & test tab.
 
 ## 4e. Working calendar — migration 012, src/modules/calendar
 

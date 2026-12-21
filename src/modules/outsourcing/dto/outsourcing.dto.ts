@@ -136,6 +136,8 @@ export class JobOutsourcingState {
   @ApiPropertyOptional({ nullable: true, type: String, description: 'Why a new send-out cannot be planned now (null = it can)' })
   outsource_blocker!: string | null;
   @ApiProperty() money_visible!: boolean;
+  @ApiProperty({ description: "The job's current customer authorisation is AUTHORISED (the UI shows \"Send to external vendor\" only then)" })
+  authorised!: boolean;
 }
 
 export class JobCostSummary {
