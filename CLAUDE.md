@@ -1338,6 +1338,41 @@ MANAGEMENT reads without money. Tests: `test/outsourcing.e2e-spec.ts`. Decisions
   register, next-step button per row, detail drawer `?id=`); `/mg/jobs/outsourced` read-only (no money); supplier "Service
   subcontractor" flag (Stock › Suppliers). Alert links `/p/jobs/<job>/outsourcing` redirect to the Repair & test tab.
 
+## 4y. Client-demo feedback: buy-to-order sourcing, new parts, external engineers — migrations 053/054/055, src/modules/sales-sourcing (23 Dec 2026)
+
+Tests: `test/buy-to-order.e2e-spec.ts` (A1 / B1-B5 / A2 / C1 / C2), `test/enquiry-purchase-alert.e2e-spec.ts` + `test/nav-counts.e2e-spec.ts`
+(enquiries leaf). Decisions B-131..B-139. All sourcing routes are PURCHASE only (supplier cost never reaches Sales).
+- **A1 new parts:** `br11_enquiry_lines.part_number` / `manufacturer`; `item_id` may stay NULL (Sales types the part). Purchase links it once:
+  `POST /enquiry-lines/:id/formalise {item_id}` -> `br11_enquiry_line_items` (append-only, Purchase, only for an item_id-NULL line; audit
+  `BR11_ENQUIRY_LINE_FORMALISED`). `br11_enquiry_line_item(line)` = typed item else linked item. Only Purchase creates Item Master items.
+- **B1 supplier enquiry = BR-04 RFQ reused:** `POST /sales-enquiries/:id/supplier-rfq {supplier_ids[]}` creates ONE `br04_rfqs` per enquiry
+  (`br11_enquiry_rfqs`), adds the linked lines (`br11_enquiry_rfq_lines`; bridge via `br03_item_catalog_bridge.br01_item_id`) and invites ACTIVE
+  `fdn_suppliers` (trigger `trg_br11_sales_rfq_invite`: Supplier Master only, no duplicates); re-callable to add suppliers / lines. Not emailed.
+  Sales RFQs are excluded from `GET /rfqs` and the `/p/sourcing` badge.
+- **B2 quotes:** recorded with the existing `POST /rfqs/:id/offers` + `/offer-lines/:id/mark-validity`. View `br11_v_sales_rfq_offers`: latest
+  RECEIVED header per invite, newest version; `unit_cost_paise` = landed cost / qty x 100; `eligible` = INR and not NONCOMPLIANT;
+  `price_rank` per enquiry line (cost, then delivery days). `is_lowest` = rank 1.
+- **B3 margin:** `POST /sales-quote-revisions/:id/costed-lines {lines[{enquiry_line_id, offer_line_id?, margin_kind PERCENT|AMOUNT, margin_percent |
+  margin_amount_paise, not_lowest_reason?}]}` (DRAFT revision; offer defaults to the lowest eligible). Inserts the `br11_quote_lines` row priced by
+  `br11_costed_price()` + a `br11_quote_line_costings` row whose trigger re-derives supplier / cost / lowest and refuses a price that is not cost +
+  margin, a non-lowest pick without a reason, a non-compliant offer; immutable (deleted with the draft line). Manual lines still allowed.
+- **B5 acceptance gate:** `br11_order_customer_accepted(order)` = newest `br11_customer_quote_responses` row on the SO's quote revision is ACCEPTED /
+  PART_ACCEPTED. `trg_br11_sourcing_accepted` (sales sourcing authorisation) and `trg_br11_sales_po_accepted` (SALES_ORDER PO) refuse before it.
+  `GET /sales-orders/:id` adds `customer_accepted`; `GET /sales-orders/:id/sourcing-plan` pre-fills supplier / cost / rank per SO line.
+- Reads: `GET /sales-sourcing/enquiries` (stage NEW_PARTS / TO_SEND / AWAITING_QUOTES / READY_TO_PRICE / PRICING / QUOTED / CANCELLED, overdue = 48 h,
+  `counts_by_stage`), `GET /sales-sourcing/enquiries/:id` (lines + ranked offers, RFQ invites, quotes + costings).
+- **A2 reminder:** `ntf_run_enquiry_reminders(company)` (called by the notification scheduler / `POST /notifications/run`): enquiry still pending
+  ENQUIRY_TO_QUOTE 2+ days after registration -> task `ENQUIRY_UNQUOTED` to PURCHASE, dedupe per day, link `/p/supply/enquiries/<id>`, resolved
+  by the shared pending rule. Nav: leaf `/p/supply/enquiries` (no quotation yet) + `/p/supply/quotes` (quotation started, not issued).
+- **C1 external engineers:** `br02_external_engineers` (`XENG-<CODE>-0001`, mobile unique per company, vendor = ACTIVE service subcontractor;
+  PURCHASE writes, MANAGEMENT reads; audit `BR02_EXTERNAL_ENGINEER_*`): `GET|POST /external-engineers`, `GET|PATCH /external-engineers/:id`.
+  Assigning one = `POST /jobs/:id/outsourcing {external_engineer_id, reason, expected_return_date, agreed_cost_paise}` (vendor = the engineer's;
+  `br02_job_outsourcings.external_engineer_id`, immutable). `JOB_TO_ASSIGN` is not pending while a live send-out exists.
+- **C2:** `trg_ntf_on_053_audit` on `BR03_INSPECTION_VERSION_SUBMITTED` -> every active SALES user, `INSPECTION_SUBMITTED_INFO` (informational,
+  no badge), link `/s/jobs/<job>` (read-only Sales job page; `GET /jobs/:id` + `/inspection-report` are already open to any role).
+- Task wrappers: 053 renamed `ntf_task_pending` / `ntf_task_role` to `*_052` and wraps them (pattern of 052). 054 fixes the RFQ-line guard's
+  bridge column; 055 adds the composite unique Prisma needs on `br11_enquiry_rfqs`.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

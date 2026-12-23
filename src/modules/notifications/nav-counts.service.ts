@@ -34,6 +34,15 @@ function tasks(table: string, from: string, tsExpr: string, types: string[], fil
 }
 const union = (...q: string[]) => q.join('\n  UNION ALL\n');
 
+/** Enquiries waiting for a quote (051 ENQUIRY_TO_QUOTE), split by whether a quotation is started (`EXISTS` / `NOT EXISTS`). */
+const ENQUIRY_TASKS = (quotation: 'EXISTS' | 'NOT EXISTS') => `
+    SELECT COALESCE((SELECT max(n.created_at) FROM user_notifications n
+                      WHERE n.employee_id=$2 AND n.entity_id=x.id AND n.notif_type IN ('ENQUIRY_TO_QUOTE','ENQUIRY_UNQUOTED')), x.created_at) AS ts
+      FROM br11_sales_enquiries x
+     WHERE x.company_id=$1 AND x.status<>'CANCELLED' AND ${ME_ROLE}='PURCHASE'
+       AND ${quotation} (SELECT 1 FROM br11_sale_quotations q WHERE q.enquiry_id=x.id)
+       AND ntf_task_pending('ENQUIRY_TO_QUOTE', 'br11_sales_enquiries', x.id, $2)`;
+
 const JOB_TASKS = (types: string[], filter = "x.status NOT IN ('CLOSED','CANCELLED')") =>
   tasks('service_jobs', 'service_jobs x', 'x.created_at', types, filter);
 const RETURN_TASKS = (types: string[]) => tasks('br12_return_cases', 'br12_return_cases x', 'x.registered_at', types, "x.status IN ('REGISTERED','AUTHORISED','REJECTED','ON_HOLD')");
@@ -68,13 +77,18 @@ export const SOURCES: Record<string, Source[]> = {
       tasks('br03_material_requests', 'br03_material_requests x', 'COALESCE(x.submitted_at, x.created_at)',
         ['MATERIAL_REQUEST', 'MATERIAL_CHANGE_REQUEST'], "x.status IN ('SUBMITTED','CHANGE_REQUESTED')") },
     { key: '/p/sourcing', parent: '/p/sourcing', label: 'RFQs not sent yet', sql: `
-      SELECT q.created_at AS ts FROM br04_rfqs q WHERE q.company_id=$1 AND q.rfq_status='DRAFT'` },
+      SELECT q.created_at AS ts FROM br04_rfqs q WHERE q.company_id=$1 AND q.rfq_status='DRAFT'
+         AND NOT EXISTS (SELECT 1 FROM br11_enquiry_rfqs er WHERE er.rfq_id = q.id)` },
     { key: '/p/quotes', parent: '/p/quotes', label: 'Customer counter-offers / questions on repair quotes', sql:
       tasks('br04_customer_quotes', 'br04_customer_quotes x', 'x.created_at', ['QUOTE_QUERY']) },
     { key: '/p/orders', parent: '/p/orders', label: 'Supplier POs to release', sql:
       tasks('br06_supplier_purchase_orders', 'br06_supplier_purchase_orders x', 'x.created_at', ['PO_TO_RELEASE'], "x.po_status='DRAFT'") },
-    { key: '/p/supply/quotes', parent: '/p/supply', label: 'Enquiries awaiting a quote', sql:
-      tasks('br11_sales_enquiries', 'br11_sales_enquiries x', 'x.created_at', ['ENQUIRY_TO_QUOTE'], "x.status<>'CANCELLED'") },
+    // 053: the enquiry waits on the Enquiries sub-tab (source from suppliers, price) until a quotation is started, then on
+    // Quotes to price until it is issued. Same ENQUIRY_TO_QUOTE rule split by "quotation exists", so nothing counts twice;
+    // the 2-day reminder (ENQUIRY_UNQUOTED) refreshes `fresh`.
+    { key: '/p/supply/enquiries', parent: '/p/supply', label: 'Enquiries to source from suppliers and price', sql:
+      ENQUIRY_TASKS('NOT EXISTS') },
+    { key: '/p/supply/quotes', parent: '/p/supply', label: 'Quotes started, not issued yet', sql: ENQUIRY_TASKS('EXISTS') },
     { key: '/p/supply/orders', parent: '/p/supply', label: 'Orders to verify, reserve / source, or change', sql:
       tasks('br11_sales_orders', 'br11_sales_orders x', 'x.created_at', ['ORDER_TO_VERIFY', 'ORDER_TO_FULFIL', 'ORDER_CHANGE_REQUEST'], "x.status IN ('DRAFT','VERIFIED','PART_DELIVERED','DELIVERED')") },
     { key: '/p/stock/customers', parent: '/p/stock', label: 'Customers to approve', sql: CUSTOMER_APPROVALS },

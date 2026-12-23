@@ -117,10 +117,11 @@ export class Br11Service {
       let n = 1;
       for (const l of dto.lines) {
         await c.query(
-          `INSERT INTO br11_enquiry_lines(company_id,enquiry_id,line_no,product_description,item_id,requested_qty,uom,desired_condition,notes)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          `INSERT INTO br11_enquiry_lines(company_id,enquiry_id,line_no,product_description,item_id,requested_qty,uom,desired_condition,notes,
+             part_number,manufacturer)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
           [actor.companyId, e.id, n++, l.product_description, l.item_id ?? null, l.requested_qty, l.uom,
-            l.desired_condition ?? null, l.notes ?? null]);
+            l.desired_condition ?? null, l.notes ?? null, l.part_number?.trim() || null, l.manufacturer?.trim() || null]);
       }
       await this.audit(c, actor, 'br11_sales_enquiries', e.id, 'BR11_ENQUIRY_REGISTERED', null, { ...e, lines: dto.lines });
       return e.id;
@@ -131,7 +132,15 @@ export class Br11Service {
   async getEnquiry(id: string, actor: Actor) {
     const e = await this.owned(this.pg, 'br11_sales_enquiries', id, actor);
     const [lines, quotes] = await Promise.all([
-      this.pg.query(`SELECT * FROM br11_enquiry_lines WHERE enquiry_id=$1 ORDER BY line_no`, [id]),
+      // 053: a line without an Item Master item is a NEW PART (provisional) until Purchase links it (formalised_item_id).
+      this.pg.query(
+        `SELECT l.*, li.item_id AS formalised_item_id, COALESCE(l.item_id, li.item_id) AS resolved_item_id,
+                (COALESCE(l.item_id, li.item_id) IS NULL) AS provisional,
+                i.item_code AS resolved_item_code, i.standard_name AS resolved_item_name, i.status AS resolved_item_status
+           FROM br11_enquiry_lines l
+           LEFT JOIN br11_enquiry_line_items li ON li.enquiry_line_id = l.id
+           LEFT JOIN fdn_item_master i ON i.id = COALESCE(l.item_id, li.item_id)
+          WHERE l.enquiry_id=$1 ORDER BY l.line_no`, [id]),
       this.pg.query(`SELECT * FROM br11_sale_quotations WHERE enquiry_id=$1 ORDER BY created_at`, [id]),
     ]);
     return { ...e, lines: lines.rows, quotes: quotes.rows };
@@ -267,9 +276,13 @@ export class Br11Service {
       customerContext(this.pg, q.customer_id, actor.companyId),
       this.pg.query(`SELECT id, enquiry_number, enquiry_channel, enquiry_details, sales_owner_id, created_at FROM br11_sales_enquiries WHERE id=$1`, [q.enquiry_id]),
       this.pg.query(
-        `SELECT l.id, l.line_no, l.product_description, l.item_id, i.item_code, i.standard_name AS item_name, i.status AS item_status,
-                i.base_uom AS item_uom, l.requested_qty, l.uom, l.desired_condition, l.notes
-           FROM br11_enquiry_lines l LEFT JOIN fdn_item_master i ON i.id = l.item_id
+        // item_id = the line's Item Master item: typed by Sales, or linked later by Purchase (053 new parts).
+        `SELECT l.id, l.line_no, l.product_description, COALESCE(l.item_id, li.item_id) AS item_id, i.item_code,
+                i.standard_name AS item_name, i.status AS item_status, i.base_uom AS item_uom, l.requested_qty, l.uom,
+                l.desired_condition, l.notes, l.part_number, l.manufacturer, (COALESCE(l.item_id, li.item_id) IS NULL) AS provisional
+           FROM br11_enquiry_lines l
+           LEFT JOIN br11_enquiry_line_items li ON li.enquiry_line_id = l.id
+           LEFT JOIN fdn_item_master i ON i.id = COALESCE(l.item_id, li.item_id)
           WHERE l.enquiry_id=$1 ORDER BY l.line_no`, [q.enquiry_id]),
     ]);
     return {
@@ -403,8 +416,10 @@ export class Br11Service {
            FROM br08_sales_invoice_sources s JOIN br08_invoices i ON i.id=s.invoice_id
           WHERE s.sales_order_id=$1 ORDER BY i.issued_at`, [orderId]),
     ]);
+    // 053 (B5): a supplier PO for this order is refused until the customer's newest response on the quote revision is an acceptance.
+    const accepted = (await this.pg.query(`SELECT br11_order_customer_accepted($1) AS a`, [orderId])).rows[0].a as boolean;
     return {
-      ...so, customer: await customerContext(this.pg, so.customer_id, actor.companyId),
+      ...so, customer: await customerContext(this.pg, so.customer_id, actor.companyId), customer_accepted: accepted,
       lines: lines.rows, authorisations: auths.rows, payment_terms: terms.rows[0] ?? null,
       reservations: resv.rows, outward_batches: outward.rows, change_requests: changes.rows,
       closure_review: closure.rows[0] ?? null, invoices: invoices.rows,

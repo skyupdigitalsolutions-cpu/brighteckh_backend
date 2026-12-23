@@ -21,7 +21,8 @@ describe('New sales enquiry -> Purchase bell alert + "Quotes to price" badge', (
 
   it('alert + badge on raise; a draft quote keeps it; issuing the quote clears it', async () => {
     const item = await createItem(f.purchase, true, 'enq-alert');
-    const before = { quotes: await tab(f.purchase, '/p/supply/quotes'), pill: await pill(f.purchase, '/p/supply') };
+    const before = { enquiries: await tab(f.purchase, '/p/supply/enquiries'), quotes: await tab(f.purchase, '/p/supply/quotes'),
+      pill: await pill(f.purchase, '/p/supply') };
 
     const enq = ok(await api('post', '/sales-enquiries', f.sales, {
       customer_id: f.customerId, enquiry_channel: 'EMAIL', enquiry_details: 'enquiry alert suite',
@@ -38,21 +39,22 @@ describe('New sales enquiry -> Purchase bell alert + "Quotes to price" badge', (
       expect(ok<{ rows: any[] }>(await api('get', '/notifications?page_size=100', who)).rows.some((n) => n.entity_id === enq.id)).toBe(false);
     }
 
-    // badge: sub-tab + pill go up by one, fresh too
-    let q = await tab(f.purchase, '/p/supply/quotes');
-    expect(q.pending).toBe(before.quotes.pending + 1);
-    expect(q.fresh).toBe(before.quotes.fresh + 1);
+    // badge (053): a new enquiry waits on "Enquiries" (source supplier prices) until a quotation is started; pill + 1, fresh too
+    let q = await tab(f.purchase, '/p/supply/enquiries');
+    expect(q.pending).toBe(before.enquiries.pending + 1);
+    expect(q.fresh).toBe(before.enquiries.fresh + 1);
+    expect((await tab(f.purchase, '/p/supply/quotes')).pending).toBe(before.quotes.pending);
     expect((await pill(f.purchase, '/p/supply')).pending).toBe(before.pill.pending + 1);
     // Sales has no such tab
     expect((await tabs(f.sales)).some((t) => t.key.startsWith('/p/'))).toBe(false);
 
-    // opening "Quotes to price" clears fresh, not pending
-    ok(await api('post', '/notifications/nav-seen', f.purchase, { nav_key: '/p/supply/quotes' }));
-    q = await tab(f.purchase, '/p/supply/quotes');
+    // opening "Enquiries" clears fresh, not pending
+    ok(await api('post', '/notifications/nav-seen', f.purchase, { nav_key: '/p/supply/enquiries' }));
+    q = await tab(f.purchase, '/p/supply/enquiries');
     expect(q.fresh).toBe(0);
-    expect(q.pending).toBe(before.quotes.pending + 1);
+    expect(q.pending).toBe(before.enquiries.pending + 1);
 
-    // Purchase starts pricing: a DRAFT quote is still waiting
+    // Purchase starts pricing: a DRAFT quote is still waiting, now under "Quotes to price" (never counted twice)
     const validity = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
     const quote = ok(await api('post', '/sales-quotes', f.purchase, { enquiry_id: enq.id, validity_until: validity,
       payment_terms: '30 days', delivery_terms: 'Ex-works', warranty_terms: '3 months', tax_terms: 'GST extra' }));
@@ -60,6 +62,8 @@ describe('New sales enquiry -> Purchase bell alert + "Quotes to price" badge', (
     ok(await api('post', `/sales-quote-revisions/${rev.id}/lines`, f.purchase, { item_id: item, product_condition: 'NEW', qty: 3,
       unit_price_paise: 40000, list_unit_price_paise: 40000, manufacturer: 'IT', part_number: 'EA-1' }));
     expect((await tab(f.purchase, '/p/supply/quotes')).pending).toBe(before.quotes.pending + 1);
+    expect((await tab(f.purchase, '/p/supply/enquiries')).pending).toBe(before.enquiries.pending);
+    expect((await pill(f.purchase, '/p/supply')).pending).toBe(before.pill.pending + 1);
 
     // issued -> no longer awaiting a price
     ok(await api('post', `/sales-quote-revisions/${rev.id}/issue`, f.purchase));

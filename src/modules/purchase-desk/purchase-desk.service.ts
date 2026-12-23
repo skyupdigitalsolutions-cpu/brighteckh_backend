@@ -132,6 +132,8 @@ export class PurchaseDeskService {
       LEFT JOIN inward_receipts ir ON ir.id = j.inward_id
       LEFT JOIN customers c        ON c.id = ir.customer_id AND c.company_id = ir.company_id
      WHERE r.company_id = $1
+       -- 053: supplier enquiries for customer (product) enquiries live under Sales & Supply, not in the repair RFQ register
+       AND NOT EXISTS (SELECT 1 FROM br11_enquiry_rfqs er WHERE er.rfq_id = r.id)
        AND ($2::text[] IS NULL OR r.rfq_status = ANY($2))
        AND ($3::uuid IS NULL OR jl.job_id = $3)
        AND ($4::text IS NULL OR r.rfq_number ILIKE $4 OR j.job_number ILIKE $4 OR c.customer_name ILIKE $4

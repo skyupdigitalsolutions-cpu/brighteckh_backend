@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ApiAuth, ApiStdErrors } from '../../common/swagger/api-docs';
 import { RolesGuard } from '../../common/auth/roles.guard';
@@ -7,8 +7,9 @@ import { Role } from '../../common/auth/roles.enum';
 import { CurrentActor } from '../../common/auth/current-actor.decorator';
 import { OutsourcingService } from './outsourcing.service';
 import {
-  CancelOutsourcingDto, CreateOutsourcingDto, JobCostSummary, JobOutsourcingState, OutsourcingDetail, OutsourcingListQueryDto,
-  OutsourcingPage, OutsourcingProgressDto, ReceiveOutsourcingDto, ShipOutsourcingDto, VendorInvoiceDto,
+  CancelOutsourcingDto, CreateExternalEngineerDto, CreateOutsourcingDto, ExternalEngineerListQueryDto, ExternalEngineerPage,
+  ExternalEngineerRow, JobCostSummary, JobOutsourcingState, OutsourcingDetail, OutsourcingListQueryDto,
+  OutsourcingPage, OutsourcingProgressDto, ReceiveOutsourcingDto, ShipOutsourcingDto, UpdateExternalEngineerDto, VendorInvoiceDto,
 } from './dto/outsourcing.dto';
 
 interface Actor { id: string; role: string; companyId: string }
@@ -29,10 +30,36 @@ export class OutsourcingController {
 
   @Post('jobs/:id/outsourcing')
   @Roles(Role.PURCHASE)
-  @ApiOperation({ summary: 'Plan sending a job to an external vendor (vendor = service subcontractor, reason, expected return date, agreed cost)' })
+  @ApiOperation({ summary: 'Plan sending a job to an external vendor (vendor = service subcontractor, reason, expected return date, agreed cost). With external_engineer_id = assign the job to that external engineer (their vendor).' })
   @ApiCreatedResponse({ type: OutsourcingDetail })
   plan(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateOutsourcingDto, @CurrentActor() a: Actor) {
     return this.svc.plan(id, dto, a);
+  }
+
+  // ---------------------------------------------------------------- external engineers (053)
+  @Get('external-engineers')
+  @Roles(Role.PURCHASE, Role.MANAGEMENT)
+  @ApiOperation({ summary: 'External / subcontract engineers (Purchase-managed): active, vendor_id, search (name, code, mobile, vendor, skills), paging' })
+  @ApiOkResponse({ type: ExternalEngineerPage })
+  listEngineers(@Query() q: ExternalEngineerListQueryDto, @CurrentActor() a: Actor) { return this.svc.listEngineers(q, a); }
+
+  @Get('external-engineers/:id')
+  @Roles(Role.PURCHASE, Role.MANAGEMENT)
+  @ApiOkResponse({ type: ExternalEngineerRow })
+  getEngineer(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() a: Actor) { return this.svc.getEngineer(id, a); }
+
+  @Post('external-engineers')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: 'Add an external engineer (name, mobile, email, linked vendor = active service subcontractor, skills)' })
+  @ApiCreatedResponse({ type: ExternalEngineerRow })
+  createEngineer(@Body() dto: CreateExternalEngineerDto, @CurrentActor() a: Actor) { return this.svc.createEngineer(dto, a); }
+
+  @Patch('external-engineers/:id')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: 'Edit an external engineer or mark them inactive (omitted fields unchanged)' })
+  @ApiOkResponse({ type: ExternalEngineerRow })
+  updateEngineer(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateExternalEngineerDto, @CurrentActor() a: Actor) {
+    return this.svc.updateEngineer(id, dto, a);
   }
 
   @Get('jobs/:id/outsourcing')

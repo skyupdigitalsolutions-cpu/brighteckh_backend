@@ -145,6 +145,8 @@ export class NotificationsService {
     let added = 0;
     for (const id of companies) {
       added += (await this.pg.query(`SELECT ntf_run_reminders($1) AS n`, [id])).rows[0].n ?? 0;
+      // 053: customer enquiries still unquoted 2 days after registration -> Purchase, refreshed daily until quoted
+      added += (await this.pg.query(`SELECT ntf_run_enquiry_reminders($1) AS n`, [id])).rows[0].n ?? 0;
       // invoice task alerts (050): create / resolve them from the same rules as the Finance invoice queues
       await this.pg.query(`SELECT ntf_reconcile_invoice_due($1)`, [id]);
       // every other task alert (051): resolved once its work is done, whoever did it

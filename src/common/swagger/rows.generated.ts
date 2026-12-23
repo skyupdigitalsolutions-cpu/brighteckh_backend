@@ -3800,6 +3800,10 @@ export class Br11EnquiryLinesRow {
   desired_condition!: string | null;
   @ApiProperty({ type: "string", nullable: true })
   notes!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  part_number!: string | null;
+  @ApiProperty({ type: "string", nullable: true })
+  manufacturer!: string | null;
 }
 
 /** Row of `br11_sale_quotations` as returned by SELECT * */

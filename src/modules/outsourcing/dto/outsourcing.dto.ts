@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsIndianMobile } from '../../../common/validation/indian-mobile';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 import { PageQueryDto } from '../../purchase-desk/dto/purchase-desk.dto';
 
@@ -14,8 +15,11 @@ const bool = () => Transform(({ value }) => (value === 'true' || value === true 
 
 // ------------------------------------------------------------------ inputs
 export class CreateOutsourcingDto {
-  @ApiProperty({ format: 'uuid', description: 'External vendor: an ACTIVE supplier marked as a service subcontractor' })
-  @IsNotBlank({ message: 'External vendor is required.' }) @IsUUID('4', { message: 'External vendor is required.' }) vendor_id!: string;
+  @ApiPropertyOptional({ format: 'uuid', description: 'External engineer (053): the send-out goes to their linked vendor' })
+  @IsOptional() @IsUUID('4', { message: 'External engineer is not valid.' }) external_engineer_id?: string;
+  @ApiPropertyOptional({ format: 'uuid', description: "External vendor: an ACTIVE supplier marked as a service subcontractor. Required unless external_engineer_id is given (then it defaults to, and must equal, that engineer's vendor)." })
+  @ValidateIf((o) => !o.external_engineer_id)
+  @IsNotBlank({ message: 'External vendor is required.' }) @IsUUID('4', { message: 'External vendor is required.' }) vendor_id?: string;
   @ApiProperty({ maxLength: 1000, example: 'In-house workload exceeded: two engineers on leave this week' })
   @IsNotBlank({ message: 'Reason is required.' }) @IsString() @MaxLength(1000) reason!: string;
   @ApiProperty({ example: '2027-01-10', description: 'Expected return date (YYYY-MM-DD), today or later' })
@@ -77,6 +81,9 @@ export class OutsourcingRow {
   @ApiPropertyOptional({ nullable: true, type: String }) serial_number!: string | null;
   @ApiProperty({ format: 'uuid' }) vendor_id!: string;
   @ApiProperty() vendor_name!: string;
+  @ApiPropertyOptional({ nullable: true, type: String, format: 'uuid', description: 'External engineer the job was assigned to (053)' })
+  external_engineer_id!: string | null;
+  @ApiPropertyOptional({ nullable: true, type: String }) external_engineer_name!: string | null;
   @ApiPropertyOptional({ nullable: true, type: String }) vendor_code!: string | null;
   @ApiProperty() reason!: string;
   @ApiProperty({ example: '2027-01-10' }) expected_return_date!: string;
@@ -153,4 +160,54 @@ export class JobCostSummary {
   provisional_margin_paise!: string | null;
   @ApiProperty({ enum: ['INVOICED', 'AUTHORISED', 'NONE'] }) margin_basis!: string;
   @ApiProperty() formula!: string;
+}
+
+// ------------------------------------------------------------------ external engineers (053)
+export class CreateExternalEngineerDto {
+  @ApiProperty({ maxLength: 160 }) @IsNotBlank({ message: 'Name is required.' }) @IsString() @MaxLength(160) full_name!: string;
+  @ApiProperty({ example: '9876543210' }) @IsNotBlank({ message: 'Mobile is required.' }) @IsIndianMobile() mobile!: string;
+  @ApiPropertyOptional({ maxLength: 254 }) @IsOptional() @IsEmail({}, { message: 'Email: enter a valid email address.' }) @MaxLength(254) email?: string;
+  @ApiProperty({ format: 'uuid', description: 'Linked vendor: an ACTIVE supplier marked as a service subcontractor' })
+  @IsNotBlank({ message: 'Linked vendor is required.' }) @IsUUID('4', { message: 'Linked vendor is required.' }) vendor_id!: string;
+  @ApiPropertyOptional({ maxLength: 1000, description: 'Skills / equipment they handle' }) @IsOptional() @IsString() @MaxLength(1000) skills?: string;
+}
+
+export class UpdateExternalEngineerDto {
+  @ApiPropertyOptional({ maxLength: 160 }) @IsOptional() @IsNotBlank({ message: 'Name is required.' }) @IsString() @MaxLength(160) full_name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsNotBlank({ message: 'Mobile is required.' }) @IsIndianMobile() mobile?: string;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsEmail({}, { message: 'Email: enter a valid email address.' }) @MaxLength(254) email?: string;
+  @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID('4', { message: 'Linked vendor is not valid.' }) vendor_id?: string;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(1000) skills?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() is_active?: boolean;
+}
+
+export class ExternalEngineerListQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ description: 'true = active only, false = inactive only; omitted = both' })
+  @IsOptional() @bool() @IsBoolean() active?: boolean;
+  @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() vendor_id?: string;
+}
+
+export class ExternalEngineerRow {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() engineer_code!: string;
+  @ApiProperty() full_name!: string;
+  @ApiProperty() mobile!: string;
+  @ApiPropertyOptional({ nullable: true, type: String }) email!: string | null;
+  @ApiProperty({ format: 'uuid' }) vendor_id!: string;
+  @ApiProperty() vendor_name!: string;
+  @ApiPropertyOptional({ nullable: true, type: String }) vendor_code!: string | null;
+  @ApiProperty({ description: 'The vendor is still an active service subcontractor (else the engineer cannot be assigned)' }) vendor_ok!: boolean;
+  @ApiPropertyOptional({ nullable: true, type: String }) skills!: string | null;
+  @ApiProperty() is_active!: boolean;
+  @ApiProperty({ description: 'Send-outs to this engineer still at the vendor (planned / sent / in progress)' }) open_jobs!: number;
+  @ApiProperty() created_at!: string;
+  @ApiPropertyOptional({ nullable: true, type: String }) created_by_name!: string | null;
+  @ApiPropertyOptional({ nullable: true, type: String }) updated_at!: string | null;
+}
+
+export class ExternalEngineerPage {
+  @ApiProperty({ type: [ExternalEngineerRow] }) rows!: ExternalEngineerRow[];
+  @ApiProperty() total!: number;
+  @ApiProperty() page!: number;
+  @ApiProperty() page_size!: number;
 }

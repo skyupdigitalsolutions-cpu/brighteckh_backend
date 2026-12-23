@@ -24,8 +24,18 @@ export class SalesConfigResponse {
   @ApiProperty() note!: string;
 }
 
+export class EnquiryLineDetail extends Br11EnquiryLinesRow {
+  @ApiProperty({ type: String, nullable: true, format: 'uuid', description: 'Item Master item Purchase linked a new part to (053)' })
+  formalised_item_id!: string | null;
+  @ApiProperty({ type: String, nullable: true, format: 'uuid', description: 'item_id, else formalised_item_id' }) resolved_item_id!: string | null;
+  @ApiProperty({ description: 'true = a new part not in the Item Master yet (Purchase links it)' }) provisional!: boolean;
+  @ApiProperty({ type: String, nullable: true }) resolved_item_code!: string | null;
+  @ApiProperty({ type: String, nullable: true }) resolved_item_name!: string | null;
+  @ApiProperty({ type: String, nullable: true }) resolved_item_status!: string | null;
+}
+
 export class EnquiryDetail extends Br11SalesEnquiriesRow {
-  @ApiProperty({ type: [Br11EnquiryLinesRow] }) lines!: Br11EnquiryLinesRow[];
+  @ApiProperty({ type: [EnquiryLineDetail] }) lines!: EnquiryLineDetail[];
   @ApiProperty({ type: [Br11SaleQuotationsRow] }) quotes!: Br11SaleQuotationsRow[];
 }
 
@@ -53,6 +63,9 @@ export class QuoteEnquiryLine {
   @ApiProperty() uom!: string;
   @ApiProperty({ type: String, nullable: true, enum: ['NEW', 'REFURBISHED', 'REPAIRED', 'OTHER'] }) desired_condition!: string | null;
   @ApiProperty({ type: String, nullable: true }) notes!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Part number Sales typed (new parts)' }) part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Make Sales typed (new parts)' }) manufacturer!: string | null;
+  @ApiProperty({ description: 'true = a new part Purchase has not linked to the Item Master yet' }) provisional!: boolean;
   @ApiProperty({ description: 'the latest revision already has a line for this item' }) priced!: boolean;
 }
 
@@ -87,6 +100,8 @@ export class OrderInvoiceRef {
 export class SalesOrderDetail extends Br11SalesOrdersRow {
   @ApiProperty({ type: CustomerContext, nullable: true, description: 'The customer as the master holds it now (live, not a copy)' })
   customer!: CustomerContext | null;
+  @ApiProperty({ description: "053: the customer's newest response on the quote revision is ACCEPTED / PART_ACCEPTED (a supplier PO needs it)" })
+  customer_accepted!: boolean;
   @ApiProperty({ type: [Br11VSalesOrderLinesRow], description: 'Per line: accepted / reserved / sourced / shipped / delivered / invoiced' })
   lines!: Br11VSalesOrderLinesRow[];
   @ApiProperty({ type: [Br11OrderAuthorisationEventsRow] }) authorisations!: Br11OrderAuthorisationEventsRow[];

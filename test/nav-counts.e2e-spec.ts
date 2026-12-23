@@ -23,7 +23,7 @@ describe('Nav tab badges (047)', () => {
   it('each role sees only its own tabs', async () => {
     const keys = async (who: string) => (await counts(who)).tabs.map((t: { key: string }) => t.key).sort();
     expect(await keys(f.purchase)).toEqual(['/p/dispatch', '/p/inward', '/p/jobs', '/p/orders', '/p/outsourced', '/p/quotes', '/p/requests', '/p/returns',
-      '/p/returns/supplier', '/p/sourcing', '/p/stock/customers', '/p/supply/orders', '/p/supply/quotes', '/p/warranty']);
+      '/p/returns/supplier', '/p/sourcing', '/p/stock/customers', '/p/supply/enquiries', '/p/supply/orders', '/p/supply/quotes', '/p/warranty']);
     expect(await keys(f.sales)).toEqual(['/s/customers', '/s/product-quotes', '/s/returns', '/s/to-send', '/s/warranty']);
     expect(await keys(f.stores)).toEqual(['/st/grns', '/st/receive']);
     expect(await keys(f.finance)).toEqual(['/f', '/f/advances', '/f/masters/customers', '/f/receipts', '/f/repair-invoices', '/f/returns',

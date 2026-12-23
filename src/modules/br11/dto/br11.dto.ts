@@ -54,7 +54,12 @@ export class SalesPolicyDto {
 
 export class EnquiryLineDto {
   @ApiProperty() @IsNotBlank() @IsString() @MaxLength(500) product_description!: string;
-  @ApiPropertyOptional({ description: 'Item Master id if already identified' }) @IsOptional() @IsUUID() item_id?: string;
+  @ApiPropertyOptional({ description: 'Item Master id if already identified. Leave it out for a NEW PART: Purchase links it to the Item Master later.' })
+  @IsOptional() @IsUUID() item_id?: string;
+  @ApiPropertyOptional({ maxLength: 140, description: 'Part number as the customer gave it (new parts)' })
+  @IsOptional() @IsString() @MaxLength(140) part_number?: string;
+  @ApiPropertyOptional({ maxLength: 140, description: 'Make / manufacturer (new parts)' })
+  @IsOptional() @IsString() @MaxLength(140) manufacturer?: string;
   @ApiProperty({ example: 5 }) @IsNumber() @Min(0.0001) requested_qty!: number;
   @ApiProperty({ example: 'NOS' }) @IsNotBlank({ message: 'Unit (UOM) is required.' }) @IsString() @MaxLength(16) uom!: string;
   @ApiPropertyOptional({ enum: CONDITIONS }) @IsOptional() @IsIn(CONDITIONS) desired_condition?: string;

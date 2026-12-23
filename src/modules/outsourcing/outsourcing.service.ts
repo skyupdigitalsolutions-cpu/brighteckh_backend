@@ -3,8 +3,8 @@ import type { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import { likeTerm, paging } from '../purchase-desk/purchase-desk.service';
 import {
-  CancelOutsourcingDto, CreateOutsourcingDto, OUTSOURCE_STATUSES, OutsourcingListQueryDto, OutsourcingProgressDto,
-  ReceiveOutsourcingDto, ShipOutsourcingDto, VendorInvoiceDto,
+  CancelOutsourcingDto, CreateExternalEngineerDto, CreateOutsourcingDto, ExternalEngineerListQueryDto, OUTSOURCE_STATUSES,
+  OutsourcingListQueryDto, OutsourcingProgressDto, ReceiveOutsourcingDto, ShipOutsourcingDto, UpdateExternalEngineerDto, VendorInvoiceDto,
 } from './dto/outsourcing.dto';
 
 interface Actor { id: string; role: string; companyId: string }
@@ -14,7 +14,8 @@ const MONEY = ['agreed_cost_paise', 'vendor_invoice_amount_paise', 'external_cos
 /** One row per send-out with job / customer / equipment / vendor and actor names. `o` = br02_job_outsourcings. */
 const ROW_SQL = `
   SELECT o.id, o.job_id, sj.job_number, sj.status AS job_status, c.customer_name, a.assembly_name, u.serial_number,
-         o.vendor_id, o.vendor_name_snapshot AS vendor_name, s.supplier_code AS vendor_code, o.reason,
+         o.vendor_id, o.vendor_name_snapshot AS vendor_name, s.supplier_code AS vendor_code,
+         o.external_engineer_id, xe.full_name AS external_engineer_name, o.reason,
          to_char(o.expected_return_date, 'YYYY-MM-DD') AS expected_return_date, o.status,
          (o.status IN ('SENT','IN_PROGRESS') AND o.expected_return_date < br08_local_today(o.company_id)) AS overdue,
          o.challan_number, to_char(o.challan_date, 'YYYY-MM-DD') AS challan_date, o.carrier_name, o.carrier_reference,
@@ -34,6 +35,7 @@ const FROM_SQL = `
     LEFT JOIN inward_equipment_groups g ON g.id = u.group_id
     LEFT JOIN assemblies a ON a.id = g.assembly_id
     LEFT JOIN fdn_suppliers s ON s.id = o.vendor_id
+    LEFT JOIN br02_external_engineers xe ON xe.id = o.external_engineer_id
     LEFT JOIN employees cb ON cb.id = o.created_by_id
     LEFT JOIN employees db ON db.id = o.dispatched_by_id
     LEFT JOIN employees rb ON rb.id = o.received_by_id`;
@@ -101,7 +103,19 @@ export class OutsourcingService {
       await c.query(`SELECT 1 FROM service_jobs WHERE id=$1 FOR UPDATE`, [jobId]);
       const today = (await c.query(`SELECT br08_local_today($1)::text AS d`, [actor.companyId])).rows[0].d;
       if (dto.expected_return_date < today) throw new BadRequestException('Expected return date cannot be in the past.');
-      const vendor = (await c.query(`SELECT id, legal_name, status, is_service_subcontractor FROM fdn_suppliers WHERE id=$1`, [dto.vendor_id])).rows[0];
+      // 053: assigning the job to an external engineer = a send-out to that engineer's vendor.
+      let engineer: { id: string; vendor_id: string; full_name: string; is_active: boolean } | undefined;
+      if (dto.external_engineer_id) {
+        engineer = (await c.query(`SELECT id, vendor_id, full_name, is_active FROM br02_external_engineers WHERE id=$1 AND company_id=$2`,
+          [dto.external_engineer_id, actor.companyId])).rows[0];
+        if (!engineer) throw new BadRequestException('External engineer not found.');
+        if (!engineer.is_active) throw new BadRequestException('This external engineer is inactive.');
+        if (dto.vendor_id && dto.vendor_id !== engineer.vendor_id) {
+          throw new BadRequestException("The send-out must go to the external engineer's own vendor.");
+        }
+      }
+      const vendorId = engineer?.vendor_id ?? dto.vendor_id;
+      const vendor = (await c.query(`SELECT id, legal_name, status, is_service_subcontractor FROM fdn_suppliers WHERE id=$1`, [vendorId])).rows[0];
       if (!vendor) throw new BadRequestException('External vendor not found.');
       if (vendor.status !== 'ACTIVE' || !vendor.is_service_subcontractor) {
         throw new BadRequestException('The vendor must be an active supplier marked as a service subcontractor.');
@@ -110,10 +124,14 @@ export class OutsourcingService {
       if (blocker) throw new BadRequestException(blocker);
       const row = (await c.query(
         `INSERT INTO br02_job_outsourcings(company_id, job_id, vendor_id, vendor_name_snapshot, reason, expected_return_date,
-                                           agreed_cost_paise, created_by_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [actor.companyId, job.id, vendor.id, vendor.legal_name, dto.reason.trim(), dto.expected_return_date, dto.agreed_cost_paise, actor.id])).rows[0];
-      await this.audit(c, actor, row.id, 'BR02_OUTSOURCE_PLANNED', null, { ...this.snap(row), reason: row.reason });
+                                           agreed_cost_paise, created_by_id, external_engineer_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+        [actor.companyId, job.id, vendor.id, vendor.legal_name, dto.reason.trim(), dto.expected_return_date, dto.agreed_cost_paise, actor.id,
+          engineer?.id ?? null])).rows[0];
+      await this.audit(c, actor, row.id, 'BR02_OUTSOURCE_PLANNED', null, {
+        ...this.snap(row), reason: row.reason,
+        ...(engineer ? { external_engineer_id: engineer.id, external_engineer_name: engineer.full_name } : {}),
+      });
       return row.id as string;
     });
     return this.get(id, actor);
@@ -176,6 +194,91 @@ export class OutsourcingService {
       await this.audit(c, actor, id, 'BR02_OUTSOURCE_CANCELLED', this.snap(before), { ...this.snap(after), reason: after.cancel_reason });
     });
     return this.get(id, actor);
+  }
+
+  // ---------------------------------------------------------------- external engineers (053)
+  private engineerSelect = `
+    SELECT x.id, x.engineer_code, x.full_name, x.mobile, x.email, x.vendor_id, s.legal_name AS vendor_name, s.supplier_code AS vendor_code,
+           (s.status = 'ACTIVE' AND s.is_service_subcontractor) AS vendor_ok, x.skills, x.is_active,
+           (SELECT count(*)::int FROM br02_job_outsourcings o WHERE o.external_engineer_id = x.id
+             AND o.status IN ('PLANNED','SENT','IN_PROGRESS')) AS open_jobs,
+           x.created_at, cb.full_name AS created_by_name, x.updated_at
+      FROM br02_external_engineers x
+      JOIN fdn_suppliers s ON s.id = x.vendor_id
+      LEFT JOIN employees cb ON cb.id = x.created_by_id`;
+
+  private engineerAudit(c: PoolClient, actor: Actor, id: string, action: string, before: unknown, after: unknown) {
+    return c.query(
+      `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+       VALUES ($1,$2,'br02_external_engineers',$3,$4,$5,$6)`, [actor.companyId, actor.id, id, action, before ?? null, after ?? null]);
+  }
+
+  private mapEngineerErr(e: unknown): never {
+    if ((e as { code?: string }).code === '23505') {
+      throw new BadRequestException('An external engineer with this mobile number already exists.');
+    }
+    throw e;
+  }
+
+  async listEngineers(q: ExternalEngineerListQueryDto, actor: Actor) {
+    const { page, pageSize, offset } = paging(q);
+    const where = `x.company_id=$1 AND ($2::text IS NULL OR x.full_name ILIKE $2 OR x.engineer_code ILIKE $2 OR x.mobile ILIKE $2
+                     OR s.legal_name ILIKE $2 OR x.skills ILIKE $2)
+                   AND ($3::boolean IS NULL OR x.is_active = $3) AND ($4::uuid IS NULL OR x.vendor_id = $4)`;
+    const args = [actor.companyId, likeTerm(q.search), q.active ?? null, q.vendor_id ?? null];
+    const [rows, total] = await Promise.all([
+      this.pg.query(`${this.engineerSelect} WHERE ${where} ORDER BY x.is_active DESC, x.full_name, x.id LIMIT $5 OFFSET $6`,
+        [...args, pageSize, offset]),
+      this.pg.query(`SELECT count(*)::int AS n FROM br02_external_engineers x JOIN fdn_suppliers s ON s.id = x.vendor_id WHERE ${where}`, args),
+    ]);
+    return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize };
+  }
+
+  async getEngineer(id: string, actor: Actor) {
+    const r = (await this.pg.query(`${this.engineerSelect} WHERE x.id=$1 AND x.company_id=$2`, [id, actor.companyId])).rows[0];
+    if (!r) throw new NotFoundException('External engineer not found.');
+    return r;
+  }
+
+  async createEngineer(dto: CreateExternalEngineerDto, actor: Actor) {
+    const id = await this.tx(async (c) => {
+      try {
+        const row = (await c.query(
+          `INSERT INTO br02_external_engineers(company_id, engineer_code, full_name, mobile, email, vendor_id, skills, created_by_id)
+           VALUES ($1,'pending',$2,$3,$4,$5,$6,$7) RETURNING *`,
+          [actor.companyId, dto.full_name.trim(), dto.mobile.trim(), dto.email?.trim() || null, dto.vendor_id, dto.skills?.trim() || null, actor.id])).rows[0];
+        await this.engineerAudit(c, actor, row.id, 'BR02_EXTERNAL_ENGINEER_CREATED', null, row);
+        return row.id as string;
+      } catch (e) { this.mapEngineerErr(e); }
+    });
+    return this.getEngineer(id, actor);
+  }
+
+  async updateEngineer(id: string, dto: UpdateExternalEngineerDto, actor: Actor) {
+    await this.tx(async (c) => {
+      const before = (await c.query(`SELECT * FROM br02_external_engineers WHERE id=$1 FOR UPDATE`, [id])).rows[0];
+      if (!before || before.company_id !== actor.companyId) throw new NotFoundException('External engineer not found.');
+      const next = {
+        full_name: dto.full_name !== undefined ? dto.full_name.trim() : before.full_name,
+        mobile: dto.mobile !== undefined ? dto.mobile.trim() : before.mobile,
+        email: dto.email !== undefined ? (dto.email?.trim() || null) : before.email,
+        vendor_id: dto.vendor_id ?? before.vendor_id,
+        skills: dto.skills !== undefined ? (dto.skills?.trim() || null) : before.skills,
+        is_active: dto.is_active ?? before.is_active,
+      };
+      try {
+        const after = (await c.query(
+          `UPDATE br02_external_engineers SET full_name=$2, mobile=$3, email=$4, vendor_id=$5, skills=$6, is_active=$7, updated_by_id=$8
+            WHERE id=$1 RETURNING *`,
+          [id, next.full_name, next.mobile, next.email, next.vendor_id, next.skills, next.is_active, actor.id])).rows[0];
+        const changed = Object.keys(next).filter((k) => String((before as any)[k]) !== String((after as any)[k]));
+        if (changed.length) {
+          await this.engineerAudit(c, actor, id, 'BR02_EXTERNAL_ENGINEER_UPDATED',
+            Object.fromEntries(changed.map((k) => [k, (before as any)[k]])), Object.fromEntries(changed.map((k) => [k, (after as any)[k]])));
+        }
+      } catch (e) { this.mapEngineerErr(e); }
+    });
+    return this.getEngineer(id, actor);
   }
 
   // ---------------------------------------------------------------- reads
