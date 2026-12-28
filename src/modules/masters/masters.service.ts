@@ -55,7 +55,7 @@ export class MastersService {
     throw new ConflictException({
       statusCode: 409, error: 'DUPLICATE_SUSPECTED', duplicates: matches,
       message: `An ${kind} with the same name already exists (${same.map((m) => m.code).join(', ')}). Reuse it, or confirm this is a `
-        + `technically different ${kind} (say why in the duplicate review note) and save again.`,
+        + `technically different ${kind} and save again.`,
     });
   }
 
@@ -87,7 +87,7 @@ export class MastersService {
          dto.cc, dto.ss, dto.tt, dto.detailed_spec ?? {}, dto.base_uom, dto.use_case,
          dto.package_footprint ?? null, dto.electrical_ratings ?? null, dto.material_grade ?? null,
          dto.stock_flag, dto.batch_tracking ?? null, dto.serial_tracking ?? null,
-         dto.duplicate_review_note, actorId, dto.hsn_tax ?? null],
+         dto.duplicate_review_note?.trim() || null, actorId, dto.hsn_tax ?? null],
       );
       if (companyId) await this.audit(c, companyId, actorId, 'fdn_item_master', r.rows[0].id, 'FDN_ITEM_CREATED', null, r.rows[0]);
       return r.rows[0];

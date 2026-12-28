@@ -4252,7 +4252,7 @@ model fdn_item_master {
   lead_time_days                                           Int?
   hsn_tax                                                  String?                       @db.VarChar(20)
   status                                                   String                        @default("DRAFT") @db.VarChar(14)
-  duplicate_review_note                                    String
+  duplicate_review_note                                    String?
   created_by_id                                            String                        @db.Uuid
   created_at                                               DateTime                      @default(now()) @db.Timestamptz(6)
   tech_approved_by_id                                      String?                       @db.Uuid

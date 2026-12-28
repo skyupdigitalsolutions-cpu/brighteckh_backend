@@ -30,7 +30,8 @@ export class CreateItemDto {
   @IsIn(['STOCK', 'NON_STOCK', 'CONSUMABLE']) stock_flag!: string;
   @IsOptional() @IsBoolean() batch_tracking?: boolean;
   @IsOptional() @IsBoolean() serial_tracking?: boolean;
-  @IsNotBlank() @IsString() duplicate_review_note!: string; // IM-030 mandatory
+  /** Optional since 28 Dec 2026 (product owner): the same-name check (409 DUPLICATE_SUSPECTED) replaces the manual note (IM-030). */
+  @IsOptional() @IsString() @MaxLength(1000) duplicate_review_note?: string;
   @IsOptional() @optText() @Matches(HSN_RE, { message: 'HSN code must be 4 to 8 digits.' }) hsn_tax?: string; // IM-026
   /** true = the user saw the same-name matches and confirms this is a distinct item (BR-01B exception "similar ratings, incompatible design"). */
   @IsOptional() @IsBoolean() confirm_not_duplicate?: boolean;

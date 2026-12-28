@@ -164,7 +164,7 @@ describe('Mandatory fields: service intake, inspection, material', () => {
   // ---------------------------------------------------------------- Masters
 
   describe('Masters (DTO level)', () => {
-    it('item: name, UOM, use case, duplicate review note (+ type / class / stock flag)', async () => {
+    it('item: name, UOM, use case (+ type / class / stock flag); duplicate review note optional since 056', async () => {
       await eachMissing('/masters/items', f.purchase, {
         item_code: '999999999999', record_type: 'ITEM', standard_name: 'Capacitor', cc: '01', ss: '01', tt: '01',
         base_uom: 'NOS', use_case: 'DC bus', stock_flag: 'STOCK', duplicate_review_note: 'checked',
@@ -174,7 +174,6 @@ describe('Mandatory fields: service intake, inspection, material', () => {
         ['base_uom', /Base UOM is required/, true],
         ['use_case', /Use case is required/, true],
         ['stock_flag', /Stock flag is required/],
-        ['duplicate_review_note', /Duplicate review note is required/, true],
       ]);
     });
 

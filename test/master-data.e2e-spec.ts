@@ -61,9 +61,8 @@ describe('Master data onboarding (036)', () => {
       expect(ok(await api('get', '/master-data/config', f.finance))).toMatchObject({ can_edit_hsn: true, can_create_items: false });
     });
 
-    it('mandatory: name + duplicate review note + mobile (missing or blank)', async () => {
-      for (const [field, re] of [['customer_name', /Customer name is required/], ['duplicate_review_note', /Duplicate review note is required/],
-        ['mobile', /Mobile is required/]] as const) {
+    it('mandatory: name + mobile (missing or blank)', async () => {
+      for (const [field, re] of [['customer_name', /Customer name is required/], ['mobile', /Mobile is required/]] as const) {
         const without: Record<string, unknown> = { ...base() };
         delete without[field];
         fails(await api('post', '/customers', f.sales, without), 400, re);
@@ -125,6 +124,22 @@ describe('Master data onboarding (036)', () => {
       expect(dupName.body).toMatchObject({ error: 'DUPLICATE_SUSPECTED', duplicates: expect.arrayContaining([expect.objectContaining({ id: cust.id })]) });
       const branch = ok(await api('post', '/customers', f.sales, { ...base(), customer_name: `IT ACME DRIVES ${RUN}.`, confirm_not_duplicate: true }));
       expect(branch.status).toBe('PENDING_APPROVAL');
+    });
+
+    it('28 Dec 2026: no duplicate review note needed; the automatic check still refuses the same phone / GSTIN', async () => {
+      const mobile = uniqueMobile('cust-nonote');
+      const { duplicate_review_note: _n, ...noNote } = base();
+      void _n;
+      const saved = ok(await api('post', '/customers', f.sales, { ...noNote, customer_name: name('No Note Traders'), mobile, gstin: gst('29', 'N') }));
+      expect(saved).toMatchObject({ status: 'PENDING_APPROVAL', duplicate_review_note: null });
+      const samePhone = await api('post', '/customers', f.sales, { ...noNote, customer_name: name('Phone Twin'), mobile });
+      fails(samePhone, 409, /phone number is already registered to customer/);
+      expect(samePhone.body.error).toBe('DUPLICATE');
+      const sameGst = await api('post', '/customers', f.sales, { ...noNote, customer_name: name('Gst Twin'), gstin: gst('29', 'N') });
+      fails(sameGst, 409, /GSTIN is already registered to customer/);
+      expect(sameGst.body.error).toBe('DUPLICATE');
+      const sameName = await api('post', '/customers', f.sales, { ...noNote, customer_name: name('No Note Traders') });
+      expect(sameName.body.error).toBe('DUPLICATE_SUSPECTED');
     });
 
     it('040: the same phone number (mobile or WhatsApp, any format) is a hard block naming the existing customer', async () => {
@@ -211,8 +226,7 @@ describe('Master data onboarding (036)', () => {
     let sup: any;
 
     it('mandatory + role', async () => {
-      for (const [field, re] of [['legal_name', /Legal name is required/], ['duplicate_review_note', /Duplicate review note is required/],
-        ['mobile', /Mobile is required/]] as const) {
+      for (const [field, re] of [['legal_name', /Legal name is required/], ['mobile', /Mobile is required/]] as const) {
         const without: Record<string, unknown> = { ...base() };
         delete without[field];
         fails(await api('post', '/suppliers', f.purchase, without), 400, re);
@@ -233,6 +247,19 @@ describe('Master data onboarding (036)', () => {
       fails(await api('post', '/suppliers', f.purchase, { ...base() }), 409, /same name already exists/);
       const chk = ok(await api('post', '/suppliers/duplicate-check', f.purchase, { legal_name: base().legal_name }));
       expect(chk.matches[0]).toMatchObject({ id: sup.id, reasons: ['SAME_NAME'] });
+    });
+
+    it('28 Dec 2026: no duplicate review note needed; the same GSTIN is still refused, the same name still needs confirming', async () => {
+      const { duplicate_review_note: _n, ...noNote } = base();
+      void _n;
+      const saved = ok(await api('post', '/suppliers', f.purchase, { ...noNote, legal_name: name('No Note Spares'), gstin: gst('29', 'P') }));
+      expect(saved).toMatchObject({ status: 'ACTIVE', duplicate_review_note: null });
+      const sameGst = await api('post', '/suppliers', f.purchase, { ...noNote, legal_name: name('Gst Twin Spares'), gstin: gst('29', 'P') });
+      fails(sameGst, 409, /GSTIN is already registered to supplier/);
+      expect(sameGst.body.error).toBe('DUPLICATE');
+      const sameName = await api('post', '/suppliers', f.purchase, { ...noNote, legal_name: name('No Note Spares') });
+      fails(sameName, 409, /same name already exists/);
+      expect(sameName.body.error).toBe('DUPLICATE_SUSPECTED');
     });
 
     it('no approval or edit path: approve / reject / patch routes are gone; usable on a BR-13 formal-claim check (ACTIVE)', async () => {
@@ -300,6 +327,17 @@ describe('Master data onboarding (036)', () => {
         duplicate_review_note: `integrity run ${RUN}` }));
       const chk = ok(await api('post', '/masters/duplicate-check', f.purchase, { name: itemBase().standard_name }));
       expect(chk.matches.some((m: any) => m.id === item.id)).toBe(true);
+    });
+
+    it('28 Dec 2026 (056): an item saves without a duplicate review note; the same name is still caught', async () => {
+      const { duplicate_review_note: _n, ...noNote } = itemBase();
+      void _n;
+      const saved = ok(await api('post', '/masters/items', f.purchase, { ...noNote, standard_name: name('Relay 24V no note') }));
+      expect(saved).toMatchObject({ status: 'DRAFT', duplicate_review_note: null });
+      const twin = await api('post', '/masters/items', f.purchase, { ...noNote, standard_name: name('Relay 24V no note') });
+      fails(twin, 409, /same name already exists/);
+      expect(twin.body.error).toBe('DUPLICATE_SUSPECTED');
+      expect(twin.body.message).not.toMatch(/review note/);
     });
 
     it('HSN edit: Purchase + Finance (Finance HSN only), format checked, audited; HSN list', async () => {

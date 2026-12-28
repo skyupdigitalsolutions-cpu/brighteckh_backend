@@ -62,7 +62,7 @@ export class MasterDataController {
   @Post('customers')
   @Roles(Role.SALES)
   @ApiOperation({ summary: 'Create a customer (SALES): PENDING_APPROVAL, code CUST-<CODE>-000001',
-    description: 'Mandatory: customer_name, duplicate_review_note. GSTIN (if given) sets the state. Same GSTIN in the company = 409 '
+    description: 'Mandatory: customer_name, mobile (duplicate_review_note optional since 28 Dec 2026). GSTIN (if given) sets the state. Same GSTIN in the company = 409 '
       + 'DUPLICATE; same name = 409 DUPLICATE_SUSPECTED unless confirm_not_duplicate. A pending customer can be used on a JIN or '
       + 'enquiry; a product quote, sales order or invoice needs APPROVED.' })
   createCustomer(@Body() dto: CreateCustomerDto, @CurrentActor() a: Actor) { return this.svc.createCustomer(dto, a); }
@@ -112,7 +112,7 @@ export class MasterDataController {
   @Post('suppliers')
   @Roles(Role.PURCHASE)
   @ApiOperation({ summary: 'Create a supplier (PURCHASE): ACTIVE at once (no approval step, migration 037), code SUP-00001',
-    description: 'Mandatory: legal_name, duplicate_review_note. Same GSTIN = 409 DUPLICATE; same name = 409 DUPLICATE_SUSPECTED '
+    description: 'Mandatory: legal_name, mobile (duplicate_review_note optional since 28 Dec 2026). Same GSTIN = 409 DUPLICATE; same name = 409 DUPLICATE_SUSPECTED '
       + 'unless confirm_not_duplicate. approved_by / approved_at = the creator / now (BR-13 formal claims need ACTIVE).' })
   createSupplier(@Body() dto: CreateSupplierDto, @CurrentActor() a: Actor) { return this.svc.createSupplier(dto, a); }
 

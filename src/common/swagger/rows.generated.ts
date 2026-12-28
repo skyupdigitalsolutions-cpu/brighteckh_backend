@@ -58,8 +58,8 @@ export class FdnItemMasterRow {
   hsn_tax!: string | null;
   @ApiProperty({ enum: ["DRAFT","UNDER_REVIEW","APPROVED","ACTIVE","ON_HOLD","INACTIVE","SUPERSEDED"] })
   status!: string;
-  @ApiProperty({ type: "string" })
-  duplicate_review_note!: string;
+  @ApiProperty({ type: "string", nullable: true })
+  duplicate_review_note!: string | null;
   @ApiProperty({ type: "string", format: "uuid" })
   created_by_id!: string;
   @ApiProperty({ type: "string", format: "date-time" })

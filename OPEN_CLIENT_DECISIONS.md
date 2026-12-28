@@ -231,6 +231,7 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-95 | Who maintains HSN codes | — | Masters › HSN codes (Finance), Stock › HSN codes (Purchase) | **DEFAULT**: Finance and Purchase can enter or correct the HSN code of any item, at any status | Confirm, or keep it to Finance only |
 | B-96 | Pending customer on a product enquiry | 11A-03 | New enquiry | **DEFAULT**: the screen offers approved customers only; the server also accepts a pending customer on an enquiry (as on a repair inward). Quote issue, orders and invoices refuse a pending customer | Confirm, or refuse pending customers on enquiries too |
 | B-97 | Code dictionary (item / assembly classes) | BR-01A | New item / New assembly | **BLOCKED for new classes**: only 4 item classes and 1 assembly class are loaded, so new parts can only use those | Send the approved BR-01A code dictionary to load |
+| B-140 | Manual duplicate review note (BR-01B IM-030 / AM-024, BR-01C) | BR-01B | New customer, New supplier, Stock › New item | **PRODUCT OWNER, 28 Dec 2026**: the typed "duplicate review note" is no longer asked for or required on customers, suppliers and items (migration 056 lets new items store none). The automatic check replaces it: same GSTIN (customers + suppliers) or same mobile / WhatsApp (customers) is refused; the same name needs "This is a different …" ticked (customers, suppliers, items). Existing notes are kept. New assembly (Assembly Master) and New equipment model still require the note | Confirm dropping the note (the BR-01B workbook made it mandatory). Should New assembly and New equipment model drop it too? Should a supplier with the same mobile number also be blocked (today it is only a warning)? |
 
 ### Repair, sales delivery, job control and notifications (added 9 December 2026)
 
@@ -322,4 +323,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 137 open decisions (section 3) and 11 items of information to supply (section 4).**
+**Totals: 138 open decisions (section 3) and 11 items of information to supply (section 4).**

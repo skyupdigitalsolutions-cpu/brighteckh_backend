@@ -55,9 +55,9 @@ export class CreateCustomerDto extends CustomerFields {
   @optText() @IsNotBlank({ message: 'Mobile is required.' }) @IsIndianMobile() mobile!: string;
   @ApiProperty({ maxLength: 200, description: 'Legal / registered name' })
   @IsNotBlank({ message: 'Customer name is required.' }) @IsString() @MaxLength(200) customer_name!: string;
-  @ApiProperty({ description: 'Duplicate review (BR-01): what was searched and why this is not an existing customer' })
-  @IsNotBlank({ message: 'Duplicate review note is required: say what you checked and why this is a new customer.' })
-  @IsString() @MaxLength(1000) duplicate_review_note!: string;
+  @ApiPropertyOptional({ maxLength: 1000, description: 'Optional since 28 Dec 2026 (product owner): duplicates are detected automatically '
+    + '(same GSTIN / mobile = 409 DUPLICATE, same name = 409 DUPLICATE_SUSPECTED). Free text if the user wants to add a note.' })
+  @IsOptional() @IsString() @MaxLength(1000) duplicate_review_note?: string;
   @ApiPropertyOptional({ description: 'true = the user has seen the similar-name matches and confirms this is a different customer' })
   @IsOptional() @IsBoolean() confirm_not_duplicate?: boolean;
 }
@@ -67,8 +67,8 @@ export class UpdateCustomerDto extends CustomerFields {
   @IsOptional() @optText() @IsIndianMobile() mobile?: string;
   @ApiPropertyOptional({ maxLength: 200 })
   @IsOptional() @IsNotBlank({ message: 'Customer name cannot be blank.' }) @IsString() @MaxLength(200) customer_name?: string;
-  @ApiPropertyOptional()
-  @IsOptional() @IsNotBlank({ message: 'Duplicate review note cannot be blank.' }) @IsString() @MaxLength(1000) duplicate_review_note?: string;
+  @ApiPropertyOptional({ maxLength: 1000, description: 'Optional; blank clears it' })
+  @IsOptional() @IsString() @MaxLength(1000) duplicate_review_note?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() confirm_not_duplicate?: boolean;
   @ApiPropertyOptional({ description: 'true = clear the GSTIN (customer is not GST-registered)' })
   @IsOptional() @IsBoolean() clear_gstin?: boolean;
@@ -116,9 +116,9 @@ export class CreateSupplierDto extends SupplierFields {
   @optText() @IsNotBlank({ message: 'Mobile is required.' }) @IsIndianMobile() mobile!: string;
   @ApiProperty({ maxLength: 200, description: 'Registered legal name' })
   @IsNotBlank({ message: 'Legal name is required.' }) @IsString() @MaxLength(200) legal_name!: string;
-  @ApiProperty()
-  @IsNotBlank({ message: 'Duplicate review note is required: say what you checked and why this is a new supplier.' })
-  @IsString() @MaxLength(1000) duplicate_review_note!: string;
+  @ApiPropertyOptional({ maxLength: 1000, description: 'Optional since 28 Dec 2026 (product owner): duplicates are detected automatically '
+    + '(same GSTIN = 409 DUPLICATE, same name = 409 DUPLICATE_SUSPECTED).' })
+  @IsOptional() @IsString() @MaxLength(1000) duplicate_review_note?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() confirm_not_duplicate?: boolean;
 }
 

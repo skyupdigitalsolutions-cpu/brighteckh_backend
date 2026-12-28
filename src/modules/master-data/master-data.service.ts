@@ -224,7 +224,7 @@ export class MasterDataService {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13,30),$14,$15,'PENDING_APPROVAL') RETURNING *`,
         [actor.companyId, code, dto.customer_name.trim(), dto.trade_name ?? null, dto.contact_person ?? null, dto.mobile ?? null,
           dto.whatsapp ?? null, dto.primary_email ?? null, dto.billing_address ?? null, dto.gstin ?? null, state, dto.pan ?? null,
-          dto.credit_days ?? null, dto.duplicate_review_note.trim(), actor.id])).rows[0];
+          dto.credit_days ?? null, dto.duplicate_review_note?.trim() || null, actor.id])).rows[0];
       await this.audit(c, actor, 'customers', row.id, 'MDM_CUSTOMER_CREATED', null, row);
       return row.id as string;
     });
@@ -375,7 +375,7 @@ export class MasterDataService {
          VALUES ($1,$2,$3,COALESCE($4,'SUPPLIER'),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'ACTIVE',$17,now(),$18) RETURNING *`,
         [code, dto.legal_name.trim(), dto.display_name ?? null, dto.supplier_role ?? null, dto.gstin ?? null, state, dto.pan ?? null,
           dto.payment_terms ?? null, dto.contact_person ?? null, dto.mobile ?? null, dto.whatsapp ?? null, dto.email ?? null,
-          dto.address ?? null, dto.material_scope ?? null, dto.lead_time_days ?? null, dto.duplicate_review_note.trim(), actor.id,
+          dto.address ?? null, dto.material_scope ?? null, dto.lead_time_days ?? null, dto.duplicate_review_note?.trim() || null, actor.id,
           dto.is_service_subcontractor ?? false])).rows[0];
       await this.audit(c, actor, 'fdn_suppliers', row.id, 'MDM_SUPPLIER_CREATED', null, row);
       return row.id as string;

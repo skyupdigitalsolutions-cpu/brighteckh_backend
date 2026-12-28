@@ -1078,7 +1078,8 @@ had an HSN code, which blocks product invoicing). Sources: BR-01B workbook (IM /
 - **Items / assemblies** (Masters API): `item_code` / `assembly_code` optional (server-issued); `POST /masters/items|assemblies`
   are now `@Roles(PURCHASE)`; `hsn_tax` on create; `PATCH /masters/items/:id` (PURCHASE all operational fields, FINANCE
   `hsn_tax` only); `GET /masters/items-hsn` (+ `live_items_missing_hsn`), `GET /masters/code-dictionary`, `POST /masters/duplicate-check`.
-- **Duplicate review** (all four): `duplicate_review_note` mandatory; same GSTIN = 409 `DUPLICATE` (blocking); same normalised name
+- **Duplicate review** (all four): `duplicate_review_note` mandatory (since 28 Dec 2026 / migration 056: OPTIONAL on customers,
+  suppliers and items, product owner, B-140; still required on equipment models + Assembly Master); same GSTIN = 409 `DUPLICATE` (blocking); same normalised name
   = 409 `DUPLICATE_SUSPECTED` unless `confirm_not_duplicate: true`; similar name / same phone / email / alias = advisory
   (`POST …/duplicate-check` returns them while the user types). Audit `MDM_*` / `FDN_ITEM_*` rows on every write.
 - `GET /master-data/config` (any role): approver roles + `can_create_*` / `can_approve_*` / `can_edit_hsn` for the caller.
