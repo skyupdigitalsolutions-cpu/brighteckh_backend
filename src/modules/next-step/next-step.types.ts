@@ -75,17 +75,23 @@ export class NextStepResponse {
 export type BlockerIn = { reason: string; fix: string; fix_role?: ActRole | null; fix_key?: string | null; fix_label?: string | null; fix_href?: string | null };
 export type TaskIn = {
   key: string; title: string; detail?: string | null; role: ActRole; label: string; href?: string | null; blocker?: BlockerIn | null;
+  /** Only this employee can act (e.g. the engineer holding the job, the Sales person a quote was released to). */
+  only_employee_id?: string | null;
 };
 
-export function task(viewer: string, t: TaskIn): NextStepTask {
+/** `viewer` = the caller's role, or { role, id } when a task can be limited to one employee. */
+export function task(viewer: string | { role: string; id: string }, t: TaskIn): NextStepTask {
   const b = t.blocker;
+  const role = typeof viewer === 'string' ? viewer : viewer.role;
+  const id = typeof viewer === 'string' ? null : viewer.id;
+  const isEmployee = !t.only_employee_id || t.only_employee_id === id;
   return {
     key: t.key, title: t.title, detail: t.detail ?? null, role: t.role, role_label: ROLE_LABEL[t.role], label: t.label,
-    href: t.href ?? null, viewer_can_act: viewer === t.role && !b,
+    href: t.href ?? null, viewer_can_act: role === t.role && isEmployee && !b,
     blocker: b ? {
       reason: b.reason, fix: b.fix, fix_role: b.fix_role ?? null, fix_role_label: b.fix_role ? ROLE_LABEL[b.fix_role] : null,
       fix_key: b.fix_key ?? null, fix_label: b.fix_label ?? null, fix_href: b.fix_href ?? null,
-      viewer_can_fix: !!b.fix_role && viewer === b.fix_role,
+      viewer_can_fix: !!b.fix_role && role === b.fix_role,
     } : null,
   };
 }

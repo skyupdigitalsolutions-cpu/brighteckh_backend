@@ -1404,6 +1404,20 @@ Tests: `test/br11.e2e-spec.ts` (next-step assertions at every stage enquiry -> c
   invoices gained "Record payment" (balance pre-filled).
 - DbErrorFilter also turns unique (409) / foreign-key / too-long / bad-uuid / number errors into plain sentences (no generic text).
 
+- **JOB kind (Service / Repair, 29 Dec 2026)** (`job-next-step.ts`, one read of the job + every BR-02..BR-08 row it needs in one SQL
+  round trip): assign -> custody (only the assigned engineer can act: `task(viewer, {only_employee_id})`) -> inspection timer (047 gate)
+  -> submit / review / revise report -> MR (engineer) -> Purchase processes it / change requests -> stock check -> RFQ -> supplier quotes ->
+  quote -> release -> send (only the assigned Sales person; take-over when the assignee is inactive) -> response -> authority / allocation
+  / authorise (expired quote = blocked, fix revise) -> recheck + release -> reserve, or PO release / ack / Stores receive + post -> issue ->
+  engineer ack -> repair (`br07_repair_start_blocker` mapped to a fix) -> report -> test (2nd+ fail -> Purchase review) -> handoff ->
+  dispatch release -> batch / dispatch -> invoice (Finance; blocked reasons in `br08_build_invoice` order: not authorised, company profile,
+  customer / equipment model not APPROVED) -> payment -> CLOSED. Side steps: hold -> resume, external vendor (ship / receive back),
+  waiver (Sales, NFF / not repairable), send to vendor (EXTERNAL_REPAIR_REQUIRED). Parts count as covered when reserved OR already issued.
+  Tests: `test/flow.e2e-spec.ts` (assertions at each stage). UI: card above every Purchase / Management job tab, engineer job page,
+  Sales job + repair quote pages, repair invoice page. Card links carry `?step=KEY`; the target screen's `useStepFocus(actions)` opens the
+  bound drawer (assign, start quote, create RFQ, record response / payment) or scrolls to `data-step-anchor` (kit `TabCard` /
+  `SectionCard` / Sales `Card` take `anchor`). Decisions B-143 (labour-only repair before authorisation), B-144 (return unrepaired).
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

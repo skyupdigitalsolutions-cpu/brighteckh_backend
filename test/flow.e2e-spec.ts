@@ -22,6 +22,9 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
   const P = () => f.purchase;
   const E = () => f.engineer;
+  /** GET /next-step/JOB/:id (§4z) as `actor`; `keys` = primary + also action keys. */
+  const ns = async (actor = f.purchase, id = s.job) => ok(await api('get', `/next-step/JOB/${id}`, actor));
+  const keys = (n: any) => [n.primary?.key, ...n.also.map((t: any) => t.key)].filter(Boolean);
 
   beforeAll(async () => {
     c = await db();
@@ -77,6 +80,11 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/equipment-units/${s.unit1}/verify`, P()), 400, /already verified/);
       const jobs = await c.query(`SELECT count(*)::int n FROM service_jobs WHERE unit_id=$1`, [s.unit1]);
       expect(jobs.rows[0].n).toBe(1);
+      // next step: Purchase assigns an engineer; the stepper starts at ASSIGN
+      const n0 = await ns();
+      expect(n0).toMatchObject({ kind: 'JOB', record_number: v1.job.job_number, done: false });
+      expect(n0.primary).toMatchObject({ key: 'ASSIGN_ENGINEER', role: 'PURCHASE', viewer_can_act: true, href: `/p/jobs/${s.job}/overview` });
+      expect(n0.steps[0]).toMatchObject({ key: 'ASSIGN', state: 'current' });
 
       // DB layer too: a second Job ID for the same unit violates the schema.
       const msg = await dbRejects(c,
@@ -89,6 +97,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/jobs/${s.job}/assign`, E(), { engineer_id: f.engineer }), 403);
       const a = ok(await api('post', `/jobs/${s.job}/assign`, P(), { engineer_id: f.engineer }));
       expect(a.engineer_id).toBe(f.engineer);
+      // the assigned engineer acknowledges custody: their step (only theirs), Purchase waits; Admin has no job access
+      expect((await ns(E())).primary).toMatchObject({ key: 'ACK_CUSTODY', role: 'ENGINEER', viewer_can_act: true, href: `/jobs/${s.job}` });
+      expect((await ns()).primary).toMatchObject({ key: 'ACK_CUSTODY', viewer_can_act: false });
+      fails(await api('get', `/next-step/JOB/${s.job}`, f.admin), 403);
     });
 
     it('role comes from the server, not the request (forged PURCHASE token is 401)', async () => {
@@ -105,6 +117,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       ok(await api('post', `/jobs/${s.job}/custody-ack`, E(), { condition_note: 'ok' }));
       fails(await api('post', `/jobs/${s.job}/material-requests`, E(), { priority: 'NORMAL' }),
         400, /accepted inspection/i);
+    });
+
+    it('next step after custody: the engineer starts the inspection timer first (047 gate)', async () => {
+      expect((await ns(E())).primary).toMatchObject({ key: 'START_INSPECTION', role: 'ENGINEER', href: `/jobs/${s.job}/inspect` });
     });
 
     it('inspection session -> report -> Purchase ACCEPT', async () => {
@@ -128,8 +144,13 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       ok(await api('post', `/inspection-reports/${rep.id}/submit`, E(), {
         inspection_description: 'DC bus capacitor failed', outcome: 'REPAIR_REQUIRED',
       }));
+      expect((await ns()).primary).toMatchObject({ key: 'REVIEW_INSPECTION', role: 'PURCHASE', viewer_can_act: true, href: `/p/jobs/${s.job}/inspection` });
       const rv = ok(await api('post', `/inspection-reports/${rep.id}/review`, P(), { decision: 'ACCEPT' }));
       expect(rv.version.version_status).toBe('ACCEPTED');
+      // accepted as REPAIR_REQUIRED: the engineer requests parts (051 INSPECTION_ACCEPTED)
+      const n = await ns(E());
+      expect(n.primary).toMatchObject({ key: 'SUBMIT_MR', role: 'ENGINEER', viewer_can_act: true, href: `/jobs/${s.job}/material` });
+      expect(n.steps.find((x: any) => x.key === 'REVIEW').state).toBe('done');
     });
 
     it('APPROVED items only: a PENDING_APPROVAL item line is rejected', async () => {
@@ -158,6 +179,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(inbox.map((r: any) => r.id)).toContain(s.mr);
       // There is no approve endpoint to call.
       fails(await api('post', `/material-requests/${s.mr}/approve`, P()), 404);
+      expect((await ns()).primary).toMatchObject({ key: 'PROCESS_MR', role: 'PURCHASE', href: `/p/requests?mr=${s.mr}&job=${s.job}` });
     });
 
     it('edit-lock deadline = 1 WORKING hour after submit (working calendar)', async () => {
@@ -199,6 +221,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(j.rows[0].n).toBe(0);
     });
 
+    it('next step after the stock check: ask suppliers for the shortage', async () => {
+      expect((await ns()).primary).toMatchObject({ key: 'CREATE_RFQ', role: 'PURCHASE', href: `/p/jobs/${s.job}/sourcing` });
+    });
+
     it('RFQ + supplier offer, marked valid manually', async () => {
       const sh = ok(await api('get', `/jobs/${s.job}/shortages`, P()));
       const rfq = ok(await api('post', `/jobs/${s.job}/rfqs`, P(), {
@@ -212,6 +238,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       const full = ok(await api('get', `/rfqs/${rfq.id}`, P()));
       s.offerLine = full.offers[0].lines[0].id;
       ok(await api('post', `/offer-lines/${s.offerLine}/mark-validity`, P(), { valid: true }));
+    });
+
+    it('next step with the supplier offer in: prepare the customer quote', async () => {
+      expect((await ns()).primary).toMatchObject({ key: 'CREATE_QUOTE', role: 'PURCHASE', href: `/p/jobs/${s.job}/quote` });
     });
 
     it('manual price: total is exactly the typed prices, even below supplier cost', async () => {
@@ -319,8 +349,11 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
     it('after release-to-sales + send, the email authority authorises the job', async () => {
       fails(await api('post', `/quotes/${s.quote}/send`, f.sales), 400, /released to Sales/);
+      expect((await ns()).primary).toMatchObject({ key: 'RELEASE_QUOTE', role: 'PURCHASE' });
       ok(await api('post', `/quotes/${s.quote}/release-to-sales`, P(), { assigned_sales_id: f.sales }));
+      expect((await ns(f.sales)).primary).toMatchObject({ key: 'SEND_QUOTE', role: 'SALES', viewer_can_act: true, href: `/s/quotes/${s.quote}` });
       ok(await api('post', `/quotes/${s.quote}/send`, f.sales));
+      expect((await ns(f.sales)).primary).toMatchObject({ key: 'RECORD_RESPONSE', role: 'SALES', viewer_can_act: true });
       const resp = ok(await api('post', `/jobs/${s.job}/quote-responses`, f.sales, {
         br04_quote_revision_id: s.quoteRevision, response_type: 'ACCEPTED', response_channel: 'EMAIL',
       }));
@@ -329,14 +362,20 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       const accepted = async () => ok<{ rows: any[] }>(await api('get', '/notifications?page_size=100', P())).rows
         .find((n) => n.notif_type === 'QUOTE_ACCEPTED' && n.entity_id === s.job);
       expect(await accepted()).toMatchObject({ link: `/p/jobs/${s.job}/authorisation`, resolved_at: null });
+      // the customer's email authority was verified earlier: the next step is allocating it to this job
+      expect((await ns()).primary).toMatchObject({ key: 'ALLOCATE_ORDER', role: 'PURCHASE', href: `/p/jobs/${s.job}/authorisation` });
       const alloc = ok(await api('post', `/jobs/${s.job}/order-allocations`, P(), {
         order_id: s.order, quote_revision_ref_id: s.quoteRef, allocated_pre_tax: 900,
       }));
       s.alloc = alloc.id;
       ok(await api('post', `/order-allocations/${s.alloc}/verify`, P()));
+      expect((await ns()).primary).toMatchObject({ key: 'AUTHORISE_JOB', blocker: null });
       const a = ok(await api('post', `/jobs/${s.job}/authorisations`, P(), { order_job_allocation_id: s.alloc }));
       expect(a.authorisation_kind).toBe('EMAIL_AUTHORISATION');
       expect((await accepted()).resolved_reason).toBe('Handled');
+      const nA = await ns();
+      expect(nA.primary).toMatchObject({ key: 'RECHECK_STOCK', role: 'PURCHASE' });
+      expect(nA.steps.find((x: any) => x.key === 'AUTHORISATION').state).toBe('done');
     });
 
     it('quote-response + allocation reads name the BR-04 revision behind the BR-05 ref', async () => {
@@ -368,6 +407,8 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       const rc = ok(await api('post', `/jobs/${s.job}/stock-rechecks`, P(), { material_request_id: s.mr }));
       s.recheckLine = rc.lines[0].id;
       ok(await api('post', `/jobs/${s.job}/release`, P(), { release_notes: 'integrity' }));
+      // no stock (pre-GRN) and no PO yet: raise a supplier PO
+      expect(keys(await ns())).toContain('RAISE_PO');
     });
   });
 
@@ -376,8 +417,10 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
     it('PO released, acknowledged; GRN of 10 created by Stores', async () => {
       const po = ok(await api('post', `/jobs/${s.job}/purchase-orders`, P(), { offer_line_ids: [s.offerLine] }));
       ok(await api('post', `/purchase-orders/${po.id}/release`, P()));
+      expect((await ns()).primary).toMatchObject({ key: 'RECORD_PO_ACK', href: `/p/orders/${po.id}` });
       ok(await api('post', `/purchase-orders/${po.id}/acknowledge`, P(), { supplier_reference: `SO-${RUN}` }));
       fails(await api('post', `/purchase-orders/${po.id}/grns`, P(), { lines: [] }), 403); // Purchase isn't Stores
+      expect((await ns(f.stores)).primary).toMatchObject({ key: 'RECEIVE_PO', role: 'STORES_QUALITY', viewer_can_act: true, href: `/st/receive/${po.id}` });
       const grn = ok(await api('post', `/purchase-orders/${po.id}/grns`, f.stores, {
         lines: [{ po_line_id: po.lines[0].id, received_quantity: 10 }],
       }));
@@ -392,6 +435,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('get', `/jobs/${s.job}/purchase-orders`, f.sales), 403);
       expect(ok(await api('get', `/purchase-orders/${po.id}/grns`, P())).map((x: any) => x.id)).toEqual([grn.id]);
       expect(ok(await api('get', `/grns/${grn.id}`, f.stores)).lines.map((l: any) => l.id)).toEqual([grn.lines[0].id]);
+      expect((await ns(f.stores)).primary).toMatchObject({ key: 'POST_GRN', href: `/st/grns/${grn.id}` });
     });
 
     // Stores desk reads (CLAUDE.md §4i "Stores desk reads"): what the Stores screens need, quantities only.
@@ -733,6 +777,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       }));
       expect(r.reservation_status).toBe('COMMITTED');
       s.reservation = r.id;
+      expect((await ns()).primary).toMatchObject({ key: 'ISSUE_PARTS', role: 'PURCHASE', href: `/p/jobs/${s.job}/repair-test` });
       const b = await balances(f.companyId, s.item, P());
       expect(b).toMatchObject({ main: 8, quarantine: 2, allocatable: 0 }); // on-hand unchanged
 
@@ -763,6 +808,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
     it('issuing reserved stock does not double-count allocatable', async () => {
       const iss = ok(await api('post', `/jobs/${s.job}/material-issues`, P(), { br05_material_reservation_id: s.reservation }));
       expect(iss.issue_status).toBe('ISSUED');
+      expect((await ns(E())).primary).toMatchObject({ key: 'ACK_PARTS', role: 'ENGINEER', viewer_can_act: true, href: `/jobs/${s.job}/repair/material` });
       expect(iss.ledger_reservation_status).toBe('CONSUMED');
       s.issue = iss.id;
       const b = await balances(f.companyId, s.item, P());
@@ -788,6 +834,8 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       const ret = ok(await api('post', `/material-issues/${s.issue}/returns`, E(), { quantity: 3 }));
       fails(await api('post', `/material-returns/${ret.id}/verify`, E(), { decision: 'VERIFY' }), 403);
       ok(await api('post', `/material-returns/${ret.id}/verify`, P(), { decision: 'VERIFY' }));
+      // parts with the engineer and confirmed: the repair can start (br07_repair_start_blocker is clear)
+      expect((await ns(E())).primary).toMatchObject({ key: 'START_REPAIR', role: 'ENGINEER', viewer_can_act: true, blocker: null });
 
       const b = await balances(f.companyId, s.item, P());
       expect(b).toMatchObject({ main: 3, held: 0, consumed: 5, quarantine: 2, allocatable: 3 });
@@ -857,6 +905,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(ok(await api('post', `/repair-sessions/${rs.id}/pause`, E(), { pause_reason: 'part on order' })).status).toBe('PAUSED');
       expect(ok(await api('post', `/repair-sessions/${rs.id}/resume`, E())).status).toBe('ACTIVE');
       ok(await api('post', `/repair-sessions/${rs.id}/stop`, E()));
+      expect((await ns(E())).primary).toMatchObject({ key: 'SUBMIT_REPAIR_REPORT', href: `/jobs/${s.job}/repair/report` });
       const rep = ok(await api('post', `/jobs/${s.job}/repair-report`, E(), { work_performed: 'Replaced DC bus caps' }));
       expect(rep.test_sla.due_at).toBeTruthy();
       expect(rep.test_sla.due_at_reason).toBeNull();
@@ -865,6 +914,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
         `SELECT due_at, cal_add_working_days(company_id, started_at, 1) AS expected FROM sla_instances WHERE id=$1`,
         [rep.test_sla.sla_instance_id])).rows[0];
       expect(r.due_at.getTime()).toBe(r.expected.getTime());
+      expect((await ns(E())).primary).toMatchObject({ key: 'START_TEST', title: 'Test the repaired unit' });
     });
 
     it('engineer cannot turn a FAIL into a PASS (API and DB)', async () => {
@@ -892,6 +942,8 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
       fails(await api('post', `/jobs/${s.job}/test-runs`, E(), { test_procedure: 'retry' }), 400, /Purchase review/);
       fails(await api('post', `/jobs/${s.job}/test-failure-reviews`, E(), { decision: 'CONTINUE', comment: 'x' }), 403);
+      // 051 TEST_REVIEW: Purchase decides before cycle 3; the engineer sees whose step it is
+      expect((await ns(E())).primary).toMatchObject({ key: 'REVIEW_TEST_FAILURE', role: 'PURCHASE', viewer_can_act: false });
       ok(await api('post', `/jobs/${s.job}/test-failure-reviews`, P(), { decision: 'CONTINUE', comment: 'retest after rework' }));
 
       s.t3 = await startCycle();
@@ -918,9 +970,11 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
       fails(await api('post', `/jobs/${s.job}/dispatch-release`, E(), {}), 403);
       const h = ok(await api('post', `/jobs/${s.job}/technical-handoff`, E(), { note: 'ready' }));
+      expect((await ns()).primary).toMatchObject({ key: 'RELEASE_FOR_DISPATCH', role: 'PURCHASE' });
       expect(h.test_run_id).toBe(t5);
       ok(await api('post', `/jobs/${s.job}/dispatch-release`, P(), { note: 'release' }));
       fails(await api('post', `/jobs/${s.job}/dispatch-release`, P(), {}), 400, /already dispatch-released/);
+      expect((await ns()).primary).toMatchObject({ key: 'ADD_TO_DISPATCH', href: '/p/dispatch' });
     });
 
     it('BR-07 reads: repair status / sessions / report / test runs / material issues reflect the cycle (coverage audit)', async () => {
@@ -1028,6 +1082,8 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(d.delivery_challan.lines_snapshot).toHaveLength(1);
       expect(d.batch.batch_status).toBe('DISPATCHED');
       s.challan = d.delivery_challan;
+      // next step: Finance raises the repair invoice from the batch (link = that batch's preview)
+      expect((await ns(F())).primary).toMatchObject({ key: 'RAISE_INVOICE', role: 'FINANCE', viewer_can_act: true, href: `/f/repair-invoices/new/${s.batch}` });
       expect(await journal()).toBe(before); // customer-owned equipment: no ledger movement
       // 050: Finance gets ONE repair reminder for the batch: customer · DC · jobs, opening that batch's invoice preview
       const who = (await c.query(`SELECT c.customer_name, j.job_number FROM service_jobs j JOIN inward_receipts ir ON ir.id = j.inward_id
@@ -1119,6 +1175,11 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       await c.query(`UPDATE customers SET status='PENDING_APPROVAL' WHERE id=$1`, [f.customerId]);
       try {
         fails(await api('post', '/invoices', F(), { job_ids: [s.job] }), 400, /D6/);
+        // the job's next step says why, and who fixes it (the configured customer approver), before Finance tries
+        const blocked = (await ns(F())).primary;
+        expect(blocked).toMatchObject({ key: 'RAISE_INVOICE', viewer_can_act: false });
+        expect(blocked.blocker.reason).toMatch(/not approved yet/);
+        expect(blocked.blocker.fix_role).toBeTruthy();
       } finally {
         await c.query(`UPDATE customers SET status='APPROVED' WHERE id=$1`, [f.customerId]);
       }
@@ -1297,7 +1358,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/dispatch-batches/${s.batch}/proof-of-delivery`, F(), body), 403);
       const pod = ok(await api('post', `/dispatch-batches/${s.batch}/proof-of-delivery`, P(), body));
       expect(pod.delivered_on).toBeTruthy();
-      fails(await api('post', `/dispatch-batches/${s.batch}/proof-of-delivery`, P(), body), 400, /unique|duplicate/i);
+      fails(await api('post', `/dispatch-batches/${s.batch}/proof-of-delivery`, P(), body), 400, /already exists/i);
       // desk (9 Dec 2026): the batch is now DELIVERED in the register
       const reg = ok(await api('get', `/dispatch-batches?job_id=${s.job}&stage=DELIVERED`, P()));
       expect(reg.rows[0]).toMatchObject({ id: s.batch, stage: 'DELIVERED', received_by_name: 'Customer stores' });
@@ -1312,6 +1373,9 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       });
       const jobStatus = async () => (await c.query(`SELECT status, closed_at FROM service_jobs WHERE id=$1`, [s.job])).rows[0];
 
+      const nP = (await ns(F())).primary;
+      expect(nP).toMatchObject({ key: 'RECORD_PAYMENT', role: 'FINANCE', href: `/f/repair-invoices/${s.invoice.id}` });
+      expect(nP.title).toContain(s.invoice.invoice_number);
       fails(await pay(f.sales, 1000, 1000), 403);
       fails(await pay(P(), 1000, 1000), 403);
 
@@ -1332,6 +1396,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
       const js = await jobStatus();
       expect(js.status).toBe('CLOSED');
+      expect(await ns(F())).toMatchObject({ done: true, title: 'Job closed', primary: null });
       expect(js.closed_at).not.toBeNull();
       const hist = await c.query(
         `SELECT reason FROM job_status_history WHERE job_id=$1 AND new_status='CLOSED'`, [s.job]);
@@ -1397,7 +1462,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/jobs/${s.job2}/waiver`, E(), w), 403);
       const r = ok(await api('post', `/jobs/${s.job2}/waiver`, f.sales, w));
       expect(r.job.status).toBe('CLOSED');
-      fails(await api('post', `/jobs/${s.job2}/waiver`, f.sales, w), 400, /already CLOSED|unique|duplicate/i);
+      fails(await api('post', `/jobs/${s.job2}/waiver`, f.sales, w), 400, /already CLOSED|already exists/i);
       expect(ok(await api('get', `/jobs/${s.job2}/billing`, f.sales)).waiver_id).toBe(r.waiver.id);
       // DB layer: a non-Sales employee cannot insert a waiver directly either.
       expect(await dbRejects(c, `INSERT INTO br08_job_waivers(company_id,job_id,reason,waived_by_id) VALUES ($1,$2,'x',$3)`,
@@ -1765,7 +1830,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
     it('optional customer feedback (Sales, once)', async () => {
       fails(await api('post', `/support-cases/${s.case.id}/feedback`, P(), { rating: 4 }), 403);
       expect(ok(await api('post', `/support-cases/${s.case.id}/feedback`, f.sales, { rating: 4, comment: 'quick credit' })).rating).toBe(4);
-      fails(await api('post', `/support-cases/${s.case.id}/feedback`, f.sales, { rating: 5 }), 400, /unique|duplicate/i);
+      fails(await api('post', `/support-cases/${s.case.id}/feedback`, f.sales, { rating: 5 }), 400, /already exists/i);
     });
 
     it('second return links R02 (previous = R01); GOODWILL needs the separate, configured goodwill authority', async () => {

@@ -3,6 +3,8 @@ import { PgService } from '../../common/database/pg.service';
 import { SalesSupplyDeskService } from '../purchase-desk/sales-supply-desk.service';
 import { ENQUIRY_ROW_SQL } from '../sales-sourcing/sales-sourcing.service';
 import { NEXT_STEP_KINDS, type NextStepKind, type NextStepResponse } from './next-step.types';
+import { jobNextStep } from './job-next-step';
+
 import { salesEnquiryNextStep, salesOrderNextStep, salesQuoteNextStep } from './sales-next-step';
 
 interface Actor { id: string; role: string; companyId: string }
@@ -36,6 +38,7 @@ export class NextStepService {
         case 'SALES_ORDER': return salesOrderNextStep(c, this.desk, id, actor);
         case 'SALES_QUOTE': return salesQuoteNextStep(c, id, actor);
         case 'SALES_ENQUIRY': return salesEnquiryNextStep(c, ENQUIRY_ROW_SQL, id, actor);
+        case 'JOB': return jobNextStep(c, id, actor);
         default: throw new BadRequestException('Next step for this record kind is not available yet.');
       }
     });
