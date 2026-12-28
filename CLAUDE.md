@@ -1374,6 +1374,36 @@ Tests: `test/buy-to-order.e2e-spec.ts` (A1 / B1-B5 / A2 / C1 / C2), `test/enquir
 - Task wrappers: 053 renamed `ntf_task_pending` / `ntf_task_role` to `*_052` and wraps them (pattern of 052). 054 fixes the RFQ-line guard's
   bridge column; 055 adds the composite unique Prisma needs on `br11_enquiry_rfqs`.
 
+## 4z. Guided workflow: "Next step" on every record + dashboard task inboxes (29 Dec 2026, no migration), src/modules/next-step
+
+UX pass (product owner): every record shows what to do next, who does it, one button, and (if blocked) the plain reason + the fix.
+Tests: `test/br11.e2e-spec.ts` (next-step assertions at every stage enquiry -> closure); UI `e2e/next-step.spec.ts`.
+- `GET /next-step/:kind/:id` (kinds `SALES_ENQUIRY | SALES_QUOTE | SALES_ORDER | JOB | RETURN_CASE | SUPPLIER_RETURN | SUPPORT_CASE`;
+  roles per kind = the record's own detail read, `KIND_ROLES` in next-step.service.ts; company from the token, other company 403,
+  unknown 404, bad kind / id 400). READ ONLY transaction. Response: `title` / `detail` (headline), `primary` (first open step),
+  `also[]` (other steps open at the same time, often another role), `steps[]` (stepper: done / current / pending / blocked /
+  skipped), `done`, `continues_at` (e.g. quote -> its order, per-role hrefs). A task = `key` (stable action key), `role`, `label`,
+  `href` (the doing role's screen), `viewer_can_act`, `blocker` {reason, fix, fix_role, fix_key, fix_label, fix_href, viewer_can_fix}.
+- **Rules are never new:** each step mirrors the DB guard that would refuse the action (cited in sales-next-step.ts):
+  `br11_assert_advance_cleared` (terms / advance), `br11_order_customer_accepted` (053 sourcing gate), `fdn_allocatable`,
+  `br11_order_invoice_pending` + the Finance invoice queue's blocked reason (re-used via `SalesSupplyDeskService.invoiceQueue`),
+  closure flags of `br11_guard_closure_review`, quote validity / latest-revision rule (BR-11 decision 8).
+- Sales order order of steps: authorisation (Sales) -> verify (Purchase) -> payment terms (Purchase, "Record payment terms to
+  continue", only when the company advance policy is not NONE) -> advance (Finance) -> reserve (stock available) / raise PO /
+  release / acknowledge PO (Purchase) / receive PO (Stores) / buy from a supplier (blocked until the customer's acceptance is
+  recorded: fix = Sales) -> outward -> POD -> invoice (Finance; blocked reasons -> admin / Purchase / Finance fix) -> payment
+  (Finance) -> close (Purchase; payment-policy blockers). Pending change requests are an `also` task.
+- To add a kind: a `<flow>-next-step.ts` returning `respond(...)` with `task()` / `stages()` from next-step.types.ts, a case in
+  NextStepService, roles in KIND_ROLES; the UI card needs no change (bind page drawers by `key`).
+- UI: kit `NextStepCard kind id actions={{ KEY: () => openDrawer() }}` (an unbound key on the same page scrolls to the section
+  marked `data-step-anchor="KEY"`; otherwise the button links to `href`; refetches after every save). `TaskInbox` on every landing
+  page = `GET /notifications/nav-counts` leaves with pending > 0, grouped by pill, each row links to its sub-tab (same source as the
+  badges, so a task with a badge always shows on the dashboard).
+- Order verify chains straight into the payment-terms drawer when terms are needed (no failing later at reserve / source); the terms
+  drawer shows the order value + the quote's terms and can reuse the customer PO already attached as the terms evidence. Product
+  invoices gained "Record payment" (balance pre-filled).
+- DbErrorFilter also turns unique (409) / foreign-key / too-long / bad-uuid / number errors into plain sentences (no generic text).
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

@@ -10,6 +10,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { Br02Module } from './modules/br02/br02.module';
 import { OutsourcingModule } from './modules/outsourcing/outsourcing.module';
 import { SalesSourcingModule } from './modules/sales-sourcing/sales-sourcing.module';
+import { NextStepModule } from './modules/next-step/next-step.module';
 import { Br03Module } from './modules/br03/br03.module';
 import { Br04Module } from './modules/br04/br04.module';
 import { Br05Module } from './modules/br05/br05.module';
@@ -41,6 +42,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     Br02Module,
     OutsourcingModule,
     SalesSourcingModule,
+    NextStepModule,
     Br03Module,
     Br04Module,
     Br05Module,

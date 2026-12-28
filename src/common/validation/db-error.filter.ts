@@ -1,4 +1,4 @@
-import { ArgumentsHost, BadRequestException, Catch, HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ArgumentsHost, BadRequestException, Catch, ConflictException, HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { PgService } from '../database/pg.service';
 import { fieldLabel } from './field-label';
@@ -62,6 +62,19 @@ export function translateDbMessage(message: string, columnsFor: (c: string) => s
       ? `Required for this step: ${cols.map(fieldLabel).join(', ')}. Fill in the missing details and try again.`
       : 'A value entered is not allowed for this step. Check the details and try again.';
   }
+  if (/duplicate key value violates unique constraint/.test(message)) {
+    return 'This already exists: another record uses the same value. Open the existing one instead of adding it again.';
+  }
+  if (/violates foreign key constraint/.test(message)) {
+    return /is still referenced/.test(message)
+      ? 'This is still used by other records, so it cannot be removed.'
+      : 'Something this refers to no longer exists or belongs to another company. Pick it again from the list and retry.';
+  }
+  const tooLong = /value too long for type character varying\((\d+)\)/.exec(message);
+  if (tooLong) return `A value is too long: keep it to ${tooLong[1]} characters or fewer.`;
+  if (/invalid input syntax for type uuid/.test(message)) return 'A record reference in the request is not valid. Pick the record again from the list.';
+  if (/numeric field overflow|out of range for type/.test(message)) return 'A number entered is too large for this field.';
+  if (/invalid input syntax for type (?:numeric|integer|bigint)/.test(message)) return 'A number entered is not valid. Use digits only (e.g. 1250 or 1250.50).';
   return null;
 }
 
@@ -81,9 +94,9 @@ export class DbErrorFilter extends BaseExceptionFilter {
       return super.catch(exception, host);
     }
     const pgCode = (exception as { code?: string } | null)?.code;
-    if (pgCode === '23502' || pgCode === '23514') {
+    if (pgCode && ['23502', '23514', '23505', '23503', '22001', '22P02', '22003'].includes(pgCode)) {
       const t = translateDbMessage((exception as Error).message ?? '', columnsFor);
-      if (t) return super.catch(new BadRequestException(t), host);
+      if (t) return super.catch(pgCode === '23505' ? new ConflictException(t) : new BadRequestException(t), host);
     }
     return super.catch(exception, host);
   }

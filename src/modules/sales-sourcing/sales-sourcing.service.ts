@@ -12,7 +12,7 @@ interface Actor { id: string; role: string; companyId: string }
  * not linked to the Item Master and no RFQ is out) > TO_SEND (no RFQ / no supplier asked) > AWAITING_QUOTES (no supplier quote
  * recorded) > READY_TO_PRICE. `overdue` = the 2-day reminder rule (not quoted 48 h after registration).
  */
-const ROW_SQL = `
+export const ENQUIRY_ROW_SQL = `
   SELECT b.*,
          CASE WHEN b.status = 'CANCELLED' THEN 'CANCELLED'
               WHEN b.quoted THEN 'QUOTED'
@@ -89,12 +89,12 @@ export class SalesSourcingService {
     const args = [actor.companyId, like, q.stage?.length ? q.stage : null];
     const [rows, total, counts] = await Promise.all([
       this.pg.query(
-        `SELECT x.* FROM (${ROW_SQL}) x WHERE ${filt}
+        `SELECT x.* FROM (${ENQUIRY_ROW_SQL}) x WHERE ${filt}
           ORDER BY (x.stage IN ('QUOTED','CANCELLED')), x.overdue DESC,
                    CASE WHEN x.stage IN ('QUOTED','CANCELLED') THEN NULL ELSE x.created_at END ASC NULLS LAST, x.created_at DESC, x.id
           LIMIT $4 OFFSET $5`, [...args, pageSize, offset]),
-      this.pg.query(`SELECT count(*)::int AS n FROM (${ROW_SQL}) x WHERE ${filt}`, args),
-      this.pg.query(`SELECT x.stage, count(*)::int AS n FROM (${ROW_SQL}) x WHERE ${search} GROUP BY x.stage`, [actor.companyId, like]),
+      this.pg.query(`SELECT count(*)::int AS n FROM (${ENQUIRY_ROW_SQL}) x WHERE ${filt}`, args),
+      this.pg.query(`SELECT x.stage, count(*)::int AS n FROM (${ENQUIRY_ROW_SQL}) x WHERE ${search} GROUP BY x.stage`, [actor.companyId, like]),
     ]);
     const by: Record<string, number> = Object.fromEntries(SOURCING_STAGES.map((s) => [s, 0]));
     for (const r of counts.rows) by[r.stage] = r.n;
@@ -105,7 +105,7 @@ export class SalesSourcingService {
 
   async detail(id: string, actor: Actor) {
     await this.enquiryOf(this.pg as any, id, actor);
-    const head = (await this.pg.query(`SELECT x.* FROM (${ROW_SQL}) x WHERE x.id = $2`, [actor.companyId, id])).rows[0];
+    const head = (await this.pg.query(`SELECT x.* FROM (${ENQUIRY_ROW_SQL}) x WHERE x.id = $2`, [actor.companyId, id])).rows[0];
     const [lines, offers, invites, quotes] = await Promise.all([
       this.pg.query(
         `SELECT l.id, l.line_no, l.product_description, l.part_number, l.manufacturer, l.requested_qty::text AS requested_qty, l.uom,

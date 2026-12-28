@@ -42,6 +42,9 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
   const S = () => f.sales;
   const F = () => f.finance;
   const PRICE = 125000;
+  /** GET /next-step/:kind/:id (§4z) as `actor`; `keys` = primary + also action keys in order. */
+  const ns = async (kind: string, id: string, actor = f.purchase) => ok(await api('get', `/next-step/${kind}/${id}`, actor));
+  const keys = (n: any) => [n.primary?.key, ...n.also.map((t: any) => t.key)].filter(Boolean);
 
   beforeAll(async () => {
     c = await db();
@@ -123,6 +126,16 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       expect(row).toMatchObject({ id: s.enq.id, status: 'RECEIVED', customer_id: f.customerId, line_count: 1, quote_count: 0, latest_quote_id: null });
       expect(row.customer_name).toBe(`IT Customer ${RUN}`);
       expect(row).toHaveProperty('sales_owner_name');
+      // next step: Purchase asks suppliers / prices it; Sales sees whose step it is, cannot act
+      const nE = await ns('SALES_ENQUIRY', s.enq.id, S());
+      expect(nE).toMatchObject({ kind: 'SALES_ENQUIRY', record_number: s.enq.enquiry_number, done: false });
+      expect(nE.primary).toMatchObject({ key: 'SEND_RFQ', role: 'PURCHASE', role_label: 'Purchase', viewer_can_act: false, blocker: null });
+      expect((await ns('SALES_ENQUIRY', s.enq.id)).primary).toMatchObject({ key: 'SEND_RFQ', viewer_can_act: true, href: `/p/supply/enquiries/${s.enq.id}` });
+      fails(await api('get', `/next-step/SALES_ENQUIRY/${s.enq.id}`, f.stores), 403);
+      fails(await api('get', `/next-step/SALES_ENQUIRY/${s.enq.id}`, s.bPurchase), 403);
+      fails(await api('get', `/next-step/NOPE/${s.enq.id}`, P()), 400);
+      fails(await api('get', `/next-step/SALES_ENQUIRY/not-a-uuid`, P()), 400);
+      fails(await api('get', `/next-step/SALES_ENQUIRY/${randomUUID()}`, P()), 404);
     });
 
     it('only PURCHASE prices a quote (SALES 403); quote numbered SQ-<CODE>-000001, separate from the BR-04 QT series', async () => {
@@ -141,6 +154,10 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         total_paise: '0', enquiry_number: s.enq.enquiry_number, last_sent_at: null, latest_response_kind: null, sales_order_count: 0,
       });
       expect(await deskRow('enquiries', s.enq.enquiry_number)).toMatchObject({ status: 'QUOTED', quote_count: 1, latest_quote_id: s.quote.id });
+      expect((await ns('SALES_ENQUIRY', s.enq.id)).primary).toMatchObject({ key: 'ISSUE_QUOTE', role: 'PURCHASE', href: `/p/supply/quotes/${s.quote.id}` });
+      const nQ = await ns('SALES_QUOTE', s.quote.id, S());
+      expect(nQ.primary).toMatchObject({ key: 'ISSUE_QUOTE', role: 'PURCHASE', viewer_can_act: false });
+      expect(nQ.steps.map((x: any) => [x.key, x.state])).toEqual([['PRICE', 'current'], ['ISSUE', 'pending'], ['SEND', 'pending'], ['RESPONSE', 'pending'], ['ORDER', 'pending']]);
     });
 
     it('A02: an unapproved Item Master item blocks quotation issue', async () => {
@@ -178,13 +195,20 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         stage: 'ISSUED', revision_no: 1, revision_status: 'ISSUED', revisions_count: 2, line_count: 1, total_paise: String(6 * PRICE),
       });
       fails(await api('post', `/sales-quote-revisions/${s.rev1.id}/dispatch`, P(), { channel: 'EMAIL', recipient: 'buyer@it.example' }), 403);
+      expect((await ns('SALES_QUOTE', s.quote.id, S())).primary).toMatchObject({ key: 'SEND_QUOTE', role: 'SALES', viewer_can_act: true, href: `/s/product-quotes/${s.quote.id}` });
       ok(await api('post', `/sales-quote-revisions/${s.rev1.id}/dispatch`, S(), { channel: 'EMAIL', recipient: 'buyer@it.example' }));
       expect(await deskRow('quotes', s.quote.quote_number)).toMatchObject({ stage: 'WITH_CUSTOMER', last_sent_channel: 'EMAIL' });
+      expect((await ns('SALES_QUOTE', s.quote.id, S())).primary).toMatchObject({ key: 'RECORD_RESPONSE', role: 'SALES' });
       ok(await api('post', `/sales-quote-revisions/${s.rev1.id}/responses`, S(), { response_kind: 'ACCEPTED' }));
       const accepted = await desk('quotes', `stage=ACCEPTED&search=${encodeURIComponent(s.quote.quote_number)}`);
       expect(accepted.rows.map((r: any) => r.quote_id)).toEqual([s.quote.id]);
       expect(accepted.rows[0]).toMatchObject({ latest_response_kind: 'ACCEPTED' });
       expect((await desk('quotes', `stage=TO_PRICE&search=${encodeURIComponent(s.quote.quote_number)}`)).total).toBe(0);
+      expect((await ns('SALES_QUOTE', s.quote.id, S())).primary).toMatchObject({ key: 'CREATE_ORDER', role: 'SALES', viewer_can_act: true });
+      // the enquiry is finished and points at the issued quote
+      const nE = await ns('SALES_ENQUIRY', s.enq.id, S());
+      expect(nE).toMatchObject({ done: true, primary: null, continues_at: { kind: 'SALES_QUOTE', id: s.quote.id, label: s.quote.quote_number } });
+      expect(nE.continues_at.href_by_role.SALES).toBe(`/s/product-quotes/${s.quote.id}`);
     });
 
     it('Sales & Supply desk: desk roles only, company-scoped, filters validated, no supplier cost anywhere', async () => {
@@ -221,6 +245,11 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       expect(s.so).toMatchObject({ status: 'DRAFT', sales_order_number: null });
       expect(s.so.lines[0]).toMatchObject({ unit_price_paise: String(PRICE) });
       s.sol = s.so.lines[0].sales_order_line_id;
+      const nO = await ns('SALES_ORDER', s.so.id, S());
+      expect(nO.primary).toMatchObject({ key: 'ATTACH_AUTHORISATION', role: 'SALES', viewer_can_act: true, blocker: null });
+      expect(nO.steps[0]).toMatchObject({ key: 'AUTHORISATION', state: 'current' });
+      // the quote is done: the flow continues on the order
+      expect(await ns('SALES_QUOTE', s.quote.id, S())).toMatchObject({ done: true, continues_at: { kind: 'SALES_ORDER', id: s.so.id } });
     });
 
     it('verification: PURCHASE only, needs verified customer evidence; assigns SO-<CODE>-000001', async () => {
@@ -229,6 +258,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       const ev = ok(await api('post', `/sales-orders/${s.so.id}/authorisations`, S(), {
         source_kind: 'CUSTOMER_PO', source_reference: `PO-${RUN}`, received_at: pastIso(), evidence_uri: `s3://it/po-${RUN}.pdf` }));
       fails(await api('post', `/sales-orders/${s.so.id}/verify`, S(), { authorisation_event_id: ev.id }), 403);
+      expect((await ns('SALES_ORDER', s.so.id, S())).primary).toMatchObject({ key: 'VERIFY_ORDER', role: 'PURCHASE', viewer_can_act: false });
       const v = ok(await api('post', `/sales-orders/${s.so.id}/verify`, P(), { authorisation_event_id: ev.id }));
       expect(v.status).toBe('VERIFIED');
       expect(v.sales_order_number).toMatch(/^SO-BLR-\d{6}$/);
@@ -237,6 +267,11 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
     });
 
     it('11B-02: no blanket advance -- reservation waits for THIS order\'s recorded terms; a required advance needs Finance', async () => {
+      // up-front: the order's next step says terms are needed BEFORE any reservation is attempted
+      const nT = await ns('SALES_ORDER', s.so.id);
+      expect(nT).toMatchObject({ title: 'Record payment terms to continue' });
+      expect(nT.primary).toMatchObject({ key: 'RECORD_PAYMENT_TERMS', role: 'PURCHASE', viewer_can_act: true, href: `/p/supply/orders/${s.so.id}` });
+      expect(nT.steps.find((x: any) => x.key === 'TERMS').state).toBe('current');
       fails(await api('post', `/sales-order-lines/${s.sol}/reservations`, P(), { qty: 2 }, { 'Idempotency-Key': idem() }),
         400, /payment terms .* not recorded/);
       fails(await api('post', `/sales-orders/${s.so.id}/payment-terms`, S(), {
@@ -245,6 +280,9 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         advance_kind: 'FIXED_AMOUNT', required_amount_paise: 50000, accepted_terms_evidence_uri: 's3://it/terms.pdf' }));
       fails(await api('post', `/sales-order-lines/${s.sol}/reservations`, P(), { qty: 2 }, { 'Idempotency-Key': idem() }),
         400, /require an advance/);
+      const nA = await ns('SALES_ORDER', s.so.id, F());
+      expect(nA.primary).toMatchObject({ key: 'CONFIRM_ADVANCE', role: 'FINANCE', viewer_can_act: true, href: `/f/advances?order=${s.so.id}` });
+      expect(nA.primary.detail).toMatch(/₹500\.00/);
 
       // Finance advances queue: the order's recorded terms need an advance Finance hasn't confirmed yet.
       const pending = await desk('orders', `advance_pending=true&search=${encodeURIComponent(`PO-${RUN}`)}`, F());
@@ -287,6 +325,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       expect(o.sales_order_number).toMatch(/^SO-BLR-\d{6}$/);
       s.soNumber = o.sales_order_number;
       expect((await deskRow('quotes', s.quote.quote_number)).sales_order_count).toBe(1);
+      // advance confirmed, no stock: buy it (the customer accepted, so no blocker)
+      expect((await ns('SALES_ORDER', s.so.id)).primary).toMatchObject({ key: 'SOURCE_LINE', role: 'PURCHASE', blocker: null });
     });
   });
 
@@ -308,6 +348,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       fails(await api('post', `/sales-order-lines/${s.sol}/sourcing-authorisations`, P(), { ...body, quantity: 7 }), 400, /exceeds the accepted/);
       s.sourcing = ok(await api('post', `/sales-order-lines/${s.sol}/sourcing-authorisations`, P(), body));
       fails(await api('get', `/sales-orders/${s.so.id}/sourcing-authorisations`, S()), 403); // supplier cost: never to Sales
+      expect((await ns('SALES_ORDER', s.so.id)).primary).toMatchObject({ key: 'RAISE_PO', role: 'PURCHASE' });
     });
 
     it('B06: SALES_ORDER PO on the same PO series, no repair Job ID; purpose/source CHECKs hold (B08 regression)', async () => {
@@ -324,11 +365,13 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         `INSERT INTO br06_po_lines(po_id,line_no,item_bridge_id,quantity,uom,unit_price) VALUES ($1,9,$2,1,'NOS',1)`,
         [s.po.id, s.bridge])).toMatch(/br06_po_line_source_check|sourcing authorisation/);
       fails(await api('post', `/sales-orders/${s.so.id}/purchase-orders`, P(), { sourcing_authorisation_ids: [s.sourcing.id] }), 400);
+      expect((await ns('SALES_ORDER', s.so.id)).primary).toMatchObject({ key: 'RELEASE_PO', href: `/p/orders/${s.po.id}` });
     });
 
     it('B09: supplier goods become saleable only after the BR-06 GRN posts to the ledger', async () => {
       ok(await api('post', `/purchase-orders/${s.po.id}/release`, P()));
       ok(await api('post', `/purchase-orders/${s.po.id}/acknowledge`, P(), { supplier_reference: `ACK-${RUN}` }));
+      expect((await ns('SALES_ORDER', s.so.id)).primary).toMatchObject({ key: 'RECEIVE_PO', role: 'STORES_QUALITY', href: `/st/receive/${s.po.id}` });
       // shipment (ACKNOWLEDGED -> SHIPPED) so the Purchase PO register's shipment fields are exercised; GRN accepts SHIPPED
       ok(await api('post', `/purchase-orders/${s.po.id}/shipment`, P(), {
         carrier: 'IT Carrier', awb_or_lr_number: `AWB-${RUN}`, expected_arrival_date: '2030-01-15',
@@ -338,6 +381,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       ok(await api('post', `/grn-lines/${grn.lines[0].id}/media`, f.stores, { file_uri: `s3://it/grn-${RUN}.jpg`, file_name: 'grn.jpg' }));
       ok(await api('post', `/grn-lines/${grn.lines[0].id}/post`, f.stores, { accepted_quantity: 6, rejected_quantity: 0, held_quantity: 0 }));
       expect(await balances(f.companyId, s.item, P())).toMatchObject({ main: 6, allocatable: 6 });
+      expect((await ns('SALES_ORDER', s.so.id)).primary).toMatchObject({ key: 'RESERVE_STOCK', role: 'PURCHASE' });
     });
 
     it('Purchase PO register: the SALES_ORDER PO shows its SO number, SO customer, shipment and RECEIVED; no sourcing data', async () => {
@@ -372,6 +416,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       const again = ok(await api('post', `/sales-order-lines/${s.sol}/reservations`, P(), { qty: 4 }, { 'Idempotency-Key': key }));
       expect(again.id).toBe(s.resA.id);
       expect((await balances(f.companyId, s.item, P())).allocatable).toBe(2);
+      expect(keys(await ns('SALES_ORDER', s.so.id))).toEqual(['RESERVE_STOCK', 'CREATE_OUTWARD']);
       const led = (await c.query(`SELECT * FROM fdn_inventory_reservations WHERE id=$1`, [s.resA.ledger_reservation_id])).rows[0];
       expect(led).toMatchObject({ status: 'ACTIVE', reference_kind: 'BR11_SALES_RESERVATION', reference_id: s.resA.id });
       expect(Number(led.qty)).toBe(4);
@@ -392,6 +437,9 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       fails(await api('post', `/sales-order-lines/${s.sol}/reservations`, s.bPurchase, { qty: 1 }, { 'Idempotency-Key': idem() }), 403);
       fails(await api('get', `/sales-orders/${s.so.id}`, s.bPurchase), 403);
       s.resB = ok(await api('post', `/sales-order-lines/${s.sol}/reservations`, P(), { qty: 2 }, { 'Idempotency-Key': idem() }));
+      const nR = await ns('SALES_ORDER', s.so.id);
+      expect(nR.primary).toMatchObject({ key: 'CREATE_OUTWARD', href: `/p/supply/outwards?create=${s.so.id}` });
+      expect(nR.steps.find((x: any) => x.key === 'STOCK').state).toBe('done');
       expect((await balances(f.companyId, s.item, P())).allocatable).toBe(0);
     });
   });
@@ -416,6 +464,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         status: 'DRAFT', outward_number: null, carrier_name: 'IT Courier', lines_total: 1, lines_picked: 1,
         lines_with_packing_evidence: 0, lines_delivered: 0, sales_orders: [{ sales_order_id: s.so.id, sales_order_number: s.soNumber }],
       });
+      expect((await ns('SALES_ORDER', s.so.id)).primary).toMatchObject({ key: 'DISPATCH_OUTWARD', href: `/p/supply/outwards/${s.out1.id}` });
     });
 
     it('C03: dispatch posts a ledger ISSUE out of MAIN, consumes the reservation (no double count), numbers SOUT-<CODE>-000001', async () => {
@@ -435,6 +484,11 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         id: s.out1.id, status: 'DISPATCHED', tracking_reference: `AWB-${RUN}`, lines_with_packing_evidence: 1, customer_name: `IT Customer ${RUN}`,
       });
       expect(await deskRow('orders', s.soNumber)).toMatchObject({ lines_reserved: 1, lines_shipped: 0, outward_count: 1 });
+      // resB still reserved -> create the 2nd outward first; the dispatched one needs its POD
+      const nD = await ns('SALES_ORDER', s.so.id);
+      expect(keys(nD).slice(0, 2)).toEqual(['CREATE_OUTWARD', 'RECORD_POD']);
+      expect(nD.also[0]).toMatchObject({ href: `/p/supply/outwards/${s.out1.id}` });
+      expect(nD.also[0].title).toContain(d.outward_number);
       // Stock desk journal: the sale issue resolves to its SOUT number and sales order; it leaves the company (no destination).
       const sj = ok(await api('get', `/stock/journal?reference_id=${s.oline1}`, P()));
       expect(sj.rows).toEqual([expect.objectContaining({
@@ -490,6 +544,11 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       expect(q0.rows).toHaveLength(1);
       expect(q0.rows[0]).toMatchObject({ sales_order_id: s.so.id, readiness: 'BLOCKED', invoiceable_taxable_paise: '0' });
       expect(q0.rows[0].blocked_reason).toMatch(/11C-07/);
+      // the order's invoice step is BLOCKED with the plain reason and the admin fix (never a generic error)
+      const inv = (await ns('SALES_ORDER', s.so.id, F())).also.find((t: any) => t.key === 'RAISE_INVOICE');
+      expect(inv.blocker).toMatchObject({ fix_role: 'SYSTEM_ADMIN', fix_href: '/a/sales-policy', viewer_can_fix: false });
+      expect(inv.blocker.reason).toMatch(/no invoice trigger/);
+      expect(inv.viewer_can_act).toBe(false);
       fails(await api('put', '/sales-config/policy', P(), { invoice_trigger: 'DELIVERY' }), 403);
       // test-only assignment (restored in afterAll) -- NOT a decision about the trigger
       ok(await api('put', '/sales-config/policy', f.admin, { invoice_trigger: 'DELIVERY', note: `integrity ${RUN}` }));
@@ -521,6 +580,11 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       fails(await api('post', '/sales-invoices/preview', F(), { sales_order_id: s.so.id, lines: [{ sales_order_line_id: s.sol, quantity: 5 }] }),
         400, /exceeds the invoiceable quantity/);
       fails(await api('post', '/sales-invoices', P(), { sales_order_id: s.so.id }, { 'Idempotency-Key': idem() }), 403);
+    });
+
+    it('next step: a READY order asks Finance to raise the invoice (preview link), not blocked', async () => {
+      const t = (await ns('SALES_ORDER', s.so.id, F())).also.find((x: any) => x.key === 'RAISE_INVOICE');
+      expect(t).toMatchObject({ role: 'FINANCE', viewer_can_act: true, blocker: null, href: `/f/invoices/preview/${s.so.id}` });
     });
 
     it('050 reminder: a READY order gets ONE Finance alert naming the customer + order (+ outward) that opens its invoice preview', async () => {
@@ -617,6 +681,9 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         readiness: 'WAITING', invoiceable_taxable_paise: '0', uninvoiced_taxable_paise: String(2 * PRICE), invoices_count: 1,
       });
       expect(waiting.counts_by_readiness).toEqual({ READY: 0, WAITING: 1, BLOCKED: 0 });
+      const pay = (await ns('SALES_ORDER', s.so.id, F())).also.find((x: any) => x.key === 'RECORD_PAYMENT');
+      expect(pay).toMatchObject({ role: 'FINANCE', viewer_can_act: true, href: `/f/invoices/${s.inv1.id}` });
+      expect(pay.title).toContain(s.inv1.invoice_number);
       // 050: invoicing it resolves the reminder (read, 'Invoiced') and its link now opens the issued invoice
       expect(await invoiceReminder(F(), s.so.id)).toMatchObject({ resolved_reason: 'Invoiced', link: `/f/invoices/${s.inv1.id}` });
       expect((await invoiceReminder(F(), s.so.id)).read_at).not.toBeNull();
@@ -687,9 +754,13 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
     it('closure is BLOCKED until payment-before-closure (11C-09) is configured; Purchase only', async () => {
       fails(await api('post', `/sales-orders/${s.so.id}/close`, S(), { closure_reason: 'done' }), 403);
       fails(await api('post', `/sales-orders/${s.so.id}/close`, P(), { closure_reason: 'done' }), 400, /CLIENT-UNCONFIRMED.*full payment/);
+      const cl = (await ns('SALES_ORDER', s.so.id)).also.find((x: any) => x.key === 'CLOSE_ORDER');
+      expect(cl.blocker).toMatchObject({ fix_role: 'SYSTEM_ADMIN', fix_href: '/a/sales-policy' });
       // test-only assignment (restored in afterAll)
       ok(await api('put', '/sales-config/policy', f.admin, { requires_full_payment_for_closure: true }));
       fails(await api('post', `/sales-orders/${s.so.id}/close`, P(), { closure_reason: 'done' }), 400, /not PAID in BR-08/);
+      const cl2 = (await ns('SALES_ORDER', s.so.id)).also.find((x: any) => x.key === 'CLOSE_ORDER');
+      expect(cl2.blocker).toMatchObject({ fix_role: 'FINANCE', fix_key: 'RECORD_PAYMENT', viewer_can_fix: false });
     });
 
     it('C10: once BR-08 receipts settle both invoices, Purchase closes; flags are DB-computed; closed is terminal', async () => {
@@ -698,8 +769,12 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         allocations: [{ invoice_id: s.inv1.id, amount_paise: 540000 }] }));
       ok(await api('post', '/payments', F(), { customer_id: f.customerId, amount_paise: 295000, received_on: s.today, payment_mode: 'NEFT',
         allocations: [{ invoice_id: s.inv2.id, amount_paise: 295000 }] }));
+      expect((await ns('SALES_ORDER', s.so.id)).primary).toMatchObject({ key: 'CLOSE_ORDER', viewer_can_act: true, blocker: null, href: `/p/supply/orders/${s.so.id}/close` });
       const closed = ok(await api('post', `/sales-orders/${s.so.id}/close`, P(), { closure_reason: `delivered, billed and paid ${RUN}` }));
       expect(closed.status).toBe('CLOSED');
+      const nC = await ns('SALES_ORDER', s.so.id, S());
+      expect(nC).toMatchObject({ done: true, title: 'Order closed', primary: null });
+      expect(nC.steps.every((x: any) => x.state === 'done' || x.state === 'skipped')).toBe(true);
       expect(closed.closure_review).toMatchObject({ delivery_verified: true, billing_verified: true, payment_required: true, payment_verified: true });
       expect(closed.closure_review.finance_evidence).toHaveLength(2);
       expect(await deskRow('orders', s.soNumber, F())).toMatchObject({

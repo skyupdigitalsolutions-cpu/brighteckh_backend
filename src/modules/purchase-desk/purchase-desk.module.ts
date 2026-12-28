@@ -33,5 +33,6 @@ import { Br06Module } from '../br06/br06.module';
     ManagementPoController, StoresStockController, EngineerReturnsDeskController, EngineerSessionsDeskController],
   providers: [PurchaseDeskService, JobProgressService, PurchaseOverviewService, SalesQuotesService, StoresDeskService, SalesSupplyDeskService,
     MaterialRequestsDeskService, PurchaseOrdersDeskService, StockDeskService, StoresStockService, EngineerReturnsDeskService, EngineerSessionsDeskService],
+  exports: [SalesSupplyDeskService],
 })
 export class PurchaseDeskModule {}
