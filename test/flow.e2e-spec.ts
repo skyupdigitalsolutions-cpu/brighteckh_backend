@@ -1472,6 +1472,9 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
   // ============================================================== BR-09
   describe('BR-09 complaint -> repeat return -> claim -> credit-note request -> case closure', () => {
+    /** GET /next-step/SUPPORT_CASE/:id (§4z). */
+    const nsc = async (actor: string = f.purchase, id: string = s.case.id) => ok(await api('get', `/next-step/SUPPORT_CASE/${id}`, actor));
+    const keysOf = (n: any) => [n.primary?.key, ...n.also.map((x: any) => x.key)].filter(Boolean);
     const F = () => f.finance;
     let savedAuth: any[] | null = null; // null = never saved: afterAll must not delete the real config
 
@@ -1533,6 +1536,11 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(cs.sla.map((x: any) => x.event_code).sort()).toEqual(['ACKNOWLEDGEMENT', 'INITIAL_ASSESSMENT', 'RESOLUTION']);
       expect(cs.sla.every((x: any) => x.due_at === null && x.state === 'OPEN')).toBe(true);
       s.case = cs;
+      // next step: Purchase starts the review; Sales acknowledges the complaint at the same time
+      const n = await nsc();
+      expect(n).toMatchObject({ kind: 'SUPPORT_CASE', record_number: cs.case_number, primary: { key: 'START_REVIEW', role: 'PURCHASE', href: `/p/warranty/${cs.id}` } });
+      expect(n.also.find((x: any) => x.key === 'ACKNOWLEDGE_CASE')).toMatchObject({ role: 'SALES', viewer_can_act: false });
+      expect((await nsc(f.sales)).also.find((x: any) => x.key === 'ACKNOWLEDGE_CASE').viewer_can_act).toBe(true);
     });
 
     it('desk (9 Dec 2026): case register + customer-job picker; case detail adds names and is role-locked', async () => {
@@ -1610,6 +1618,9 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/support-cases/${s.case.id}/start-review`, f.sales, {}), 403);
       const r = ok(await api('post', `/support-cases/${s.case.id}/start-review`, P(), {}));
       expect(r).toMatchObject({ case_status: 'UNDER_REVIEW', assigned_to_id: f.purchase });
+      const n = await nsc();
+      expect(n.primary).toMatchObject({ key: 'LINK_REPEAT_JOB', role: 'PURCHASE' });
+      expect(keysOf(n)).not.toContain('ACKNOWLEDGE_CASE');
     });
 
     it('ON_HOLD (Purchase only): resumes to the held-from status; no decision while held; evidence + comms still allowed', async () => {
@@ -1687,6 +1698,9 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(cs.repeat_jobs[0]).toMatchObject({ repeat_job_id: s.rep1, repeat_ref: 'R01' });
       expect(cs.original_job.id).toBe(s.job);
       expect(await cand()).toBeUndefined(); // attached jobs leave the candidate list
+      // the returned unit needs an engineer before it can be assessed: the fix is Purchase's
+      const na = (await nsc()).primary;
+      expect(na).toMatchObject({ key: 'ASSESS_RETURNED_UNIT', blocker: { fix_role: 'PURCHASE', fix_href: `/p/jobs/${s.rep1}/overview` } });
     });
 
     it('technical assessment only by the current accepted engineer of the repeat job', async () => {
@@ -1695,6 +1709,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       const body = { repeat_job_id: s.rep1, outcome: 'REPEAT_FAULT', findings: 'Same DC-bus capacitor bank failed',
         root_cause_category: 'Component ageing' };
       fails(await api('post', `/support-cases/${s.case.id}/technical-assessments`, P(), body), 403);
+      expect((await nsc(E())).primary).toMatchObject({ key: 'ASSESS_RETURNED_UNIT', viewer_can_act: true, href: `/jobs/warranty/${s.case.id}/${s.rep1}` });
       const cs = ok(await api('post', `/support-cases/${s.case.id}/technical-assessments`, E(), body));
       expect(cs.technical_assessments[0]).toMatchObject({ outcome: 'REPEAT_FAULT', assessed_by_id: f.engineer });
     });
@@ -1710,12 +1725,14 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
     it('claim decision is BLOCKED while the approver role is CLIENT-UNCONFIRMED; config is SYSTEM_ADMIN only', async () => {
       const cfg = ok(await api('get', '/support-config', P()));
       expect(cfg.authorities.find((a: any) => a.decision_kind === 'CLAIM_DECISION').status).toMatch(/CLIENT-UNCONFIRMED/);
+      expect((await nsc()).primary).toMatchObject({ key: 'DECIDE_CLAIM', viewer_can_act: false, blocker: { fix_role: 'SYSTEM_ADMIN' } });
       fails(await api('post', `/support-cases/${s.case.id}/decision`, P(),
         { resolution: 'REFUND_REVIEW', decision_reason: 'repeat fault in warranty' }), 400, /CLIENT-UNCONFIRMED/);
       fails(await api('put', '/support-config/authorities', P(), { decision_kind: 'CLAIM_DECISION', approver_role_code: 'PURCHASE' }), 403);
       // Test-only assignment (restored in afterAll) -- NOT a decision about who approves.
       const set = ok(await setAuthority('CLAIM_DECISION', 'PURCHASE'));
       expect(set.authorities.find((a: any) => a.decision_kind === 'CLAIM_DECISION').status).toBe('CONFIGURED');
+      expect((await nsc()).primary).toMatchObject({ key: 'DECIDE_CLAIM', role: 'PURCHASE', viewer_can_act: true, blocker: null });
       // Wrong role for the configured authority -> 403 (API) ...
       fails(await api('post', `/support-cases/${s.case.id}/decision`, f.sales,
         { resolution: 'REFUND_REVIEW', decision_reason: 'x' }), 403, /configured approver role/);
@@ -1731,6 +1748,9 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(d.case_status).toBe('DECIDED');
       expect(d.credit_note_requests).toHaveLength(0);                       // no Finance request until the review approves
       expect(d.closure_blocker).toMatch(/refund\/replacement review authority/);
+      const nd = await nsc();
+      expect(nd.primary).toMatchObject({ key: 'REVIEW_REFUND_REPLACEMENT', blocker: { fix_role: 'SYSTEM_ADMIN' } });
+      expect(keysOf(nd)).toContain('SEND_RESOLUTION');
       // hold / cancel are blocked once a decision exists
       fails(await api('post', `/support-cases/${s.case.id}/hold`, P(), { reason: 'x' }), 400, /claim decision exists|REGISTERED or UNDER_REVIEW/);
       fails(await api('post', `/support-cases/${s.case.id}/cancel`, P(), { reason: 'x' }), 400, /cannot be cancelled|claim decision exists/);
@@ -1761,6 +1781,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(ok(await api('get', `/invoices/${s.inv2.id}`, F())).invoice_status).toBe('ISSUED');
       expect(cs.closure_blocker).toMatch(/pending with Finance/);
       s.cnReq = cs.credit_note_requests[0].id;
+      expect((await nsc(F())).primary).toMatchObject({ key: 'FULFIL_CREDIT_NOTE', role: 'FINANCE', viewer_can_act: true, href: '/f/warranty/credit-requests' });
       const inbox = ok(await api('get', '/support-desk/credit-note-requests?status=REQUESTED&page_size=100', F()));
       expect(inbox.rows.find((x: any) => x.id === s.cnReq)).toMatchObject({
         case_id: s.case.id, case_number: s.case.case_number, invoice_id: s.inv2.id, resolution: 'REFUND_REVIEW', credit_note_id: null,
@@ -1799,9 +1820,11 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
     it('case closure is independent of job closure (Purchase only; needs a RESOLUTION communication)', async () => {
       fails(await api('post', `/support-cases/${s.case.id}/close`, P(), { closure_reason: 'credited' }), 400, /RESOLUTION communication/);
+      expect((await nsc(f.sales)).primary).toMatchObject({ key: 'SEND_RESOLUTION', role: 'SALES', viewer_can_act: true, href: `/s/warranty/${s.case.id}` });
       ok(await api('post', `/support-cases/${s.case.id}/communications`, f.sales,
         { comm_type: 'RESOLUTION', channel: 'EMAIL', summary: 'Credit note issued against the original invoice' }));
       fails(await api('post', `/support-cases/${s.case.id}/close`, f.sales, { closure_reason: 'x' }), 403);
+      expect((await nsc()).primary).toMatchObject({ key: 'CLOSE_CASE', blocker: null });
 
       const jobsBefore = (await c.query(
         `SELECT id, status, closed_at FROM service_jobs WHERE id = ANY($1) ORDER BY id`, [[s.job, s.rep1]])).rows;
@@ -1810,6 +1833,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
 
       const cs = ok(await api('post', `/support-cases/${s.case.id}/close`, P(), { closure_reason: 'Credit note issued; customer informed' }));
       expect(cs).toMatchObject({ case_status: 'CLOSED', closure_disposition: 'REFUND_REVIEW', closed_by_id: f.purchase });
+      expect(await nsc()).toMatchObject({ done: true, title: 'Warranty case closed', primary: null });
       expect(cs.sla.find((x: any) => x.event_code === 'RESOLUTION').state).toBe('NO_TARGET');
 
       // Neither the original job nor the repeat job was touched by the case closure.

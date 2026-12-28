@@ -236,6 +236,7 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-142 | Who acts on each step shown in "Next step" and the dashboard task lists | — | Every record page's Next step card, every role dashboard | **DEFAULT**: the card names the role the system already enforces for that step (e.g. Purchase records payment terms, Finance confirms the advance and raises the invoice, Stores receives the supplier PO). No new rule; the card only reads what the database already checks | Confirm the step owners as shown (in particular: Purchase, not Stores, does dispatch / proof of delivery; Purchase, not Sales, records payment terms) |
 | B-143 | Labour-only repair before the customer authorises the job | BR-05 / BR-07 | Job → Next step | **AS BUILT (038)**: a repair that needs no parts can start as soon as the inspection is accepted; nothing waits for the BR-05 authorisation (only parts need it). The job's Next step therefore shows "Start the repair" (engineer) next to "Prepare the customer quote" (Purchase) | Should a labour-only repair wait for the customer's authorisation (quote accepted + PO / Job Order / email), like parts do? |
 | B-144 | Unit that will not be repaired (no fault found, not repairable, quote rejected, repair stopped) | BR-07 #3, BR-08 #7 | Job → Next step | **NOT BUILT**: there is no "return unrepaired" step. The Next step offers what exists today: Sales can waive the job (no-charge closure) or Purchase revises the quote; dispatch still needs a BR-07 dispatch release, which needs a passed test | Define the return-unrepaired path: who decides, is an inspection fee charged, and how does the unit leave (delivery challan without a test)? |
+| B-145 | Stores screen for a supplier's replacement goods (BR-13) | 13C, BR-06 | Supplier return → Next step "Receive the replacement from the supplier" | **NOT BUILT (UI)**: the API exists (`POST /supplier-return-source-lines/:id/replacement-grn`, Stores) but no Stores screen offers it, so the Next step names Stores with no button. Also listed as skipped in the 051 alerts | Should Stores get a "Replacements due" list (receive + post the replacement GRN), or should Purchase record it? |
 
 ### Repair, sales delivery, job control and notifications (added 9 December 2026)
 
@@ -327,4 +328,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 142 open decisions (section 3) and 11 items of information to supply (section 4).**
+**Totals: 143 open decisions (section 3) and 11 items of information to supply (section 4).**

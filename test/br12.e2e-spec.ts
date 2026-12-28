@@ -31,6 +31,9 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
   const E = () => f.engineer;
   const PRICE = 125000;
   const caseOf = async (id: string, actor = P()) => ok(await api('get', `/return-cases/${id}`, actor));
+  /** GET /next-step/RETURN_CASE/:id (§4z); `keys` = primary + also action keys. */
+  const ns = async (id: string, actor = P()) => ok(await api('get', `/next-step/RETURN_CASE/${id}`, actor));
+  const keys = (n: any) => [n.primary?.key, ...n.also.map((x: any) => x.key)].filter(Boolean);
   const restore = async (table: string, where: string, params: unknown[], rows: any[] | undefined) => {
     if (!rows) return; // not saved (beforeAll failed first): never delete the real config
     await c.query(`DELETE FROM ${table} WHERE ${where}`, params);
@@ -163,6 +166,9 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
     });
 
     it('RMA authority is the CONFIGURED role: unset = blocked; other roles 403; unactivated Purchase refused', async () => {
+      // next step says so before anyone tries: blocked, the system admin assigns the authoriser
+      const nb = (await ns(s.A.id)).primary;
+      expect(nb).toMatchObject({ key: 'DECIDE_RETURN', viewer_can_act: false, blocker: { fix_role: 'SYSTEM_ADMIN', fix_href: '/a/settings/authorisers' } });
       fails(await api('post', `/return-cases/${s.A.id}/decision`, P(), { decision: 'APPROVED', reason: 'ok' }), 400, /CLIENT-UNCONFIRMED/);
       await c.query(`UPDATE company_policy_config SET customer_return_authority_role='PURCHASE' WHERE company_id=$1`, [f.companyId]);
       // client value (30 Nov 2026): Sales registers, PURCHASE approves -- Sales can no longer approve
@@ -176,6 +182,9 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
         await c.query(`UPDATE company_policy_config SET customer_return_authority_role='PURCHASE' WHERE company_id=$1`, [f.companyId]);
       }
       expect((await caseOf(s.A.id)).config.rma_authority_role).toBe('PURCHASE');
+      expect((await ns(s.A.id)).primary).toMatchObject({ key: 'DECIDE_RETURN', role: 'PURCHASE', viewer_can_act: true, blocker: null, href: `/p/returns/${s.A.id}` });
+      // the registering Sales person sees whose step it is
+      expect((await ns(s.A.id, S())).primary).toMatchObject({ key: 'DECIDE_RETURN', viewer_can_act: false });
       fails(await api('post', `/return-cases/${s.A.id}/decision`, F(), { decision: 'APPROVED', reason: 'ok' }), 403);
       // an inactive Purchase employee: the API refuses the account, the DB refuses the role
       const inactive = await employeeIn(c, f.companyId, 'PUR', 'PURCHASE', 'R12X');
@@ -199,6 +208,9 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       expect(await dbRejects(c, `SELECT br12_enter(); UPDATE br12_return_lines SET authorised_qty=1 WHERE id='${s.Aline}'`))
         .toMatch(/immutable|cannot be revised/);
       s.rma = a.rma_number;
+      const nr = await ns(s.A.id);
+      expect(nr).toMatchObject({ record_number: s.rma, primary: { key: 'RECEIVE_RETURN', role: 'PURCHASE' } });
+      expect(nr.steps.find((x: any) => x.key === 'DECIDE').state).toBe('done');
     });
 
     it('two concurrent approvals over the remaining quantity: serialised on the SO line, exactly one wins', async () => {
@@ -228,12 +240,15 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       fails(await api('post', `/return-cases/${s.L.id}/receipts`, P(), { lines: [{ return_line_id: s.L.lines[0].id, qty: 1, condition: 'GOOD' }] }),
         400, /AUTHORISED RMA/);
       fails(await api('post', `/return-cases/${s.L.id}/close`, P(), { reason: 'rejected' }), 400, /not communicated the rejection/);
+      expect((await ns(s.L.id, S())).primary).toMatchObject({ key: 'SEND_RETURN_OUTCOME', role: 'SALES', viewer_can_act: true, href: `/s/returns/${s.L.id}` });
       fails(await api('post', `/return-cases/${s.L.id}/communications`, P(), { kind: 'REJECTION', channel: 'EMAIL', recipient: 'buyer@it.example', summary: 'x' }), 403);
       ok(await api('post', `/return-cases/${s.L.id}/communications`, S(), {
         kind: 'REJECTION', channel: 'EMAIL', recipient: 'buyer@it.example', summary: 'Return not accepted: quantity already returned' }));
       fails(await api('post', `/return-cases/${s.L.id}/close`, S(), { reason: 'rejected' }), 403);
+      expect((await ns(s.L.id)).primary).toMatchObject({ key: 'CLOSE_RETURN', blocker: null });
       const closed = ok(await api('post', `/return-cases/${s.L.id}/close`, P(), { reason: 'rejected before receipt' }));
       expect(closed).toMatchObject({ status: 'CLOSED', rma_number: null, receipts: [] });
+      expect(await ns(s.L.id)).toMatchObject({ done: true, title: 'Return closed', primary: null });
       expect((await c.query(`SELECT count(*)::int AS n FROM br12_return_receipts WHERE return_case_id=$1`, [s.L.id])).rows[0].n).toBe(0);
     });
 
@@ -278,6 +293,10 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
 
     it('photo gate: verification blocked without a photo per line; Sales cannot add a receipt photo', async () => {
       fails(await api('post', `/return-receipts/${s.R1.id}/verify`, P()), 400, /no condition photo/);
+      // the photo gate shows up front on the case's next step, with the fix
+      const nv = (await ns(s.A.id)).primary;
+      expect(nv).toMatchObject({ key: 'VERIFY_RETURN_RECEIPT', viewer_can_act: false, blocker: { fix_role: 'PURCHASE', fix_key: 'ADD_RECEIPT_PHOTO' } });
+      expect(nv.blocker.reason).toMatch(/no condition photo/);
       fails(await api('post', `/return-cases/${s.A.id}/evidence`, S(), {
         evidence_kind: 'RECEIPT_PHOTO', file_uri: 's3://it/x.jpg', receipt_line_id: s.R1L.id }), 403);
       const q = (await balances(f.companyId, s.item, P())).quarantine;
@@ -331,6 +350,9 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       fails(await api('post', `/return-receipt-lines/${s.R1L.id}/inspection`, P(), { outcome: 'NO_FAULT', observed_fault: 'none' }), 403);
       // engineer worklist: the quarantined, uninspected line is waiting for an engineer (ENGINEER only)
       fails(await api('get', '/engineer/returns', P()), 403);
+      const ni = await ns(s.A.id, E());
+      expect(ni.primary.key === 'INSPECT_RETURN' || keys(ni).includes('INSPECT_RETURN')).toBe(true);
+      expect([ni.primary, ...ni.also].find((x: any) => x.key === 'INSPECT_RETURN')).toMatchObject({ role: 'ENGINEER', viewer_can_act: true, href: '/jobs/returns' });
       const work = ok(await api('get', `/engineer/returns?kind=BR12_INSPECTION&search=${encodeURIComponent(s.rma)}`, E()));
       expect(work.rows.find((r: any) => r.target_id === s.R1L.id)).toMatchObject({
         kind: 'BR12_INSPECTION', case_id: s.A.id, case_number: s.rma, case_status: 'AUTHORISED', photos: expect.any(Number) });
@@ -338,6 +360,7 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       fails(await api('get', '/engineer/returns?kind=OTHER', E()), 400);
       const a = ok(await api('post', `/return-receipt-lines/${s.R1L.id}/inspection`, E(), { outcome: 'RETURNABLE', observed_fault: 'cosmetic dent only' }));
       expect(a.receipts[0].lines[0].inspection).toMatchObject({ outcome: 'RETURNABLE', inspector_id: f.engineer });
+      expect(keys(await ns(s.A.id))).toContain('DECIDE_DISPOSITION');
       const after = ok(await api('get', `/engineer/returns?search=${encodeURIComponent(s.rma)}`, E()));
       expect(after.rows.map((r: any) => r.target_id)).not.toContain(s.R1L.id);
       fails(await api('post', `/return-receipt-lines/${s.R1L.id}/inspection`, E(), { outcome: 'UNFIT', observed_fault: 'x' }), 400, /already inspected/);
@@ -461,9 +484,11 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
 
     it('closure needs the outcome communicated after the last disposition; it never changes the sales order or invoice', async () => {
       fails(await api('post', `/return-cases/${s.A.id}/close`, P(), { reason: 'done' }), 400, /not communicated the outcome/);
+      expect(keys(await ns(s.A.id))).toContain('SEND_RETURN_OUTCOME');
       ok(await api('post', `/return-cases/${s.A.id}/communications`, S(), {
         kind: 'OUTCOME', channel: 'EMAIL', recipient: 'buyer@it.example', summary: '1 restocked, 1 credited, 1 refunded' }));
       expect((await caseOf(s.A.id)).closure_blocker).toBeNull();
+      expect((await ns(s.A.id)).primary).toMatchObject({ key: 'CLOSE_RETURN', blocker: null });
       fails(await api('post', `/return-cases/${s.A.id}/close`, S(), { reason: 'done' }), 403);
       const closed = ok(await api('post', `/return-cases/${s.A.id}/close`, P(), { reason: 'all lines resolved' }));
       expect(closed).toMatchObject({ status: 'CLOSED', closed_by_id: f.purchase });

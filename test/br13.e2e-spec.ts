@@ -32,6 +32,9 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
     [f.companyId, ...Object.values(cols)]);
   const get = async (id = s.caseA.id, who = P()) => ok(await api('get', `/supplier-returns/${id}`, who));
   const lineOf = (cs: any, no: number) => cs.lines.find((l: any) => l.line_no === no);
+  /** GET /next-step/SUPPLIER_RETURN/:id (§4z); `keys` = primary + also action keys. */
+  const ns = async (id = s.caseA.id, who = P()) => ok(await api('get', `/next-step/SUPPLIER_RETURN/${id}`, who));
+  const keys = (n: any) => [n.primary?.key, ...n.also.map((x: any) => x.key)].filter(Boolean);
   const today = async () => (await c.query(`SELECT to_char(br08_local_today($1),'YYYY-MM-DD') AS d`, [f.companyId])).rows[0].d;
 
   beforeAll(async () => {
@@ -179,17 +182,22 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       const id = s.caseA.id;
       const decide = (who: string) => api('post', `/supplier-returns/${id}/decision`, who, { decision: 'APPROVED', reason: 'claim valid' });
       fails(await decide(P2()), 400, /CLIENT-UNCONFIRMED -- no supplier return authorisation/);
+      expect((await ns(id, P2())).primary).toMatchObject({ key: 'DECIDE_SUPPLIER_RETURN', viewer_can_act: false, blocker: { fix_role: 'SYSTEM_ADMIN' } });
       await setCfg({ supplier_return_authority_role: 'FINANCE' });
       fails(await decide(P2()), 403, /requires the configured role FINANCE/);
       await setCfg({ supplier_return_authority_role: 'PURCHASE' });
       fails(await decide(P()), 403, /maker-checker/);
       fails(await decide(P2()), 400, /line 1 has no defect photo/);
+      // every gate is on the next step before the decision is tried: photos first (Purchase fixes) ...
+      expect((await ns(id, P2())).primary.blocker).toMatchObject({ fix_role: 'PURCHASE', fix_key: 'ADD_DEFECT_PHOTO' });
       for (const no of [1, 2, 3]) {
         ok(await api('post', `/supplier-returns/${id}/evidence`, P(), {
           evidence_kind: 'DEFECT_PHOTO', case_line_id: s.L(no).id, file_uri: `s3://it/r13-defect-${no}-${RUN}.jpg` }));
       }
       fails(await api('post', `/supplier-returns/${id}/evidence`, P(), { evidence_kind: 'DEFECT_PHOTO', file_uri: 's3://x.jpg' }), 400);
       fails(await decide(P2()), 400, /WARRANTY_DEFECT\) needs an engineer opinion/);
+      // ... then the engineer opinion (the engineer fixes it from the returns worklist)
+      expect((await ns(id, P2())).primary.blocker).toMatchObject({ fix_role: 'ENGINEER', fix_href: '/jobs/returns' });
       fails(await api('post', `/supplier-return-lines/${s.L(1).id}/engineer-opinion`, P(), { opinion: 'SUPPLIER_DEFECT', notes: 'x' }), 403);
       // engineer worklist: the WARRANTY_DEFECT line waits for an opinion (other reasons never appear)
       const work = ok(await api('get', `/engineer/returns?kind=BR13_OPINION&search=${encodeURIComponent(`IT Supplier One ${RUN}`)}`, f.engineer));
@@ -202,6 +210,8 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       const held = ok(await decide(P2()));
       expect(held).toMatchObject({ status: 'ON_HOLD', case_number: null });
       expect(held.authorisation_events.map((e: any) => e.decision)).toEqual(['AUTO_HOLD']);
+      expect((await ns(id, P2())).primary).toMatchObject({ key: 'DECIDE_SUPPLIER_RETURN', title: 'Decide the held supplier return', viewer_can_act: true });
+      expect((await ns(id, P())).primary.viewer_can_act).toBe(false); // maker-checker: the registrant waits
       // release the hold + cancel case B -> approval succeeds, SRN number, MAIN stock reserved
       await c.query(`SELECT fdn_release_reservation($1)`, [s.itHold]); s.itHold = null;
       ok(await api('post', `/supplier-returns/${s.caseB.id}/cancel`, P(), { reason: 'duplicate claim' }));
@@ -214,6 +224,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       s.resv1 = s.L(1).reservation_id;
       expect(await balances(f.companyId, s.item, P())).toMatchObject({ main: 4, allocatable: 2 });
       expect(s.caseA.sla.status).toBe('PENDING_CONFIG'); // N19
+      expect((await ns(id)).primary).toMatchObject({ key: 'CREATE_SUPPLIER_OUTWARD', role: 'PURCHASE', href: `/p/returns/supplier/${id}` });
     });
 
     it('legacy BR-06 whole-remainder supplier return skips quantity committed to a BR-13 case', async () => {
@@ -257,6 +268,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       expect(s.out.outward_number).toMatch(/^VOUT-BLR-\d{6}$/);
       expect(s.out.status).toBe('DRAFT');
       s.OL = (no: number) => s.out.lines.find((x: any) => x.br06_return_line_id === s.L(no).return_line_id);
+      expect((await ns(id)).primary).toMatchObject({ key: 'HAND_OVER_OUTWARD' });
     });
 
     it('pack gate: part number = item code, qty = line qty', async () => {
@@ -452,15 +464,19 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       expect(cs.lines.flatMap((l: any) => l.remedies).every((m: any) => m.done)).toBe(true);
       expect(cs.closure_blocker).toBe('an open supplier dispute');
       fails(await api('post', `/supplier-returns/${s.caseA.id}/close`, P(), close), 400, /open supplier dispute/);
+      expect((await ns()).primary).toMatchObject({ key: 'RESOLVE_SUPPLIER_DISPUTE' });
       ok(await api('post', `/supplier-return-disputes/${s.dispute}/resolve`, P(), { resolution: 'Supplier accepted both units after CCTV review' }));
       fails(await api('post', `/supplier-returns/${s.caseA.id}/close`, P(), close), 400, /no supplier communication/);
+      expect((await ns()).primary).toMatchObject({ key: 'RECORD_SUPPLIER_COMM' });
       ok(await api('post', `/supplier-returns/${s.caseA.id}/communications`, P(), {
         comm_kind: 'SETTLEMENT', channel: 'EMAIL', summary: 'Confirmed credit, refund and replacement', evidence_uri: 's3://it/mail.eml' }));
+      expect((await ns()).primary).toMatchObject({ key: 'CLOSE_SUPPLIER_RETURN', blocker: null });
       fails(await api('post', `/supplier-returns/${s.caseA.id}/close`, P(), { reason: 'x' }), 400); // reviewer evidence mandatory
       fails(await api('post', `/supplier-returns/${s.caseA.id}/close`, F(), close), 403);
       const poBefore = (await c.query(`SELECT po_status FROM br06_supplier_purchase_orders WHERE id=$1`, [s.poA.id])).rows[0].po_status;
       cs = ok(await api('post', `/supplier-returns/${s.caseA.id}/close`, P(), close));
       expect(cs).toMatchObject({ status: 'CLOSED', closure_review_evidence_uri: close.review_evidence_uri, closure_blocker: null });
+      expect(await ns()).toMatchObject({ done: true, title: 'Supplier return closed', primary: null });
       expect((await c.query(`SELECT status FROM br06_supplier_returns WHERE id=$1`, [cs.br06_supplier_return_id])).rows[0].status).toBe('CLOSED');
       expect((await c.query(`SELECT po_status FROM br06_supplier_purchase_orders WHERE id=$1`, [s.poA.id])).rows[0].po_status).toBe(poBefore);
       expect((await c.query(`SELECT count(*)::int AS n FROM service_jobs WHERE company_id=$1`, [f.companyId])).rows[0].n).toBe(s.jobsBefore); // no Job ID

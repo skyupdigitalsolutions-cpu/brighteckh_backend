@@ -1418,6 +1418,21 @@ Tests: `test/br11.e2e-spec.ts` (next-step assertions at every stage enquiry -> c
   bound drawer (assign, start quote, create RFQ, record response / payment) or scrolls to `data-step-anchor` (kit `TabCard` /
   `SectionCard` / Sales `Card` take `anchor`). Decisions B-143 (labour-only repair before authorisation), B-144 (return unrepaired).
 
+- **Returns + Warranty kinds (29 Dec 2026)** (`case-next-step.ts`): built on the case page's OWN detail read (`Br12Service` /
+  `Br13Service` / `Br09Service.getCase`, exported for NextStepModule), so the card can't disagree with the screen; rules mirror the 051
+  pending predicates + the closure-blocker functions. RETURN_CASE: decide (configured RMA role, maker-checker: the registrant waits) ->
+  receive -> verify (photo gate shown up front) -> engineer inspection (`/jobs/returns`) -> disposition -> handoffs (Finance credit note /
+  refund, replacement outward, repair link) -> Sales outcome message -> close; side approvals (advance replacement, cross-company custody)
+  are listed AFTER the main flow so a blocked one never hides it. SUPPLIER_RETURN: decide (photos, then engineer opinion, then role /
+  maker-checker, each as the blocker with its fixer) -> outward -> handover -> supplier ack -> disputes -> remedy -> supplier invoice (AP
+  officer) / write-off approval / formal claim (Supplier Master gate) / AP request / Finance posting -> replacement GRN (Stores, no screen:
+  B-145) -> supplier communication -> close. SUPPORT_CASE: match -> start review -> link returned unit -> engineer assessment (only the
+  repeat job's current engineer; no engineer = blocked, Purchase assigns) -> claim (configured role) -> goodwill / refund-replacement review
+  -> Finance credit note -> Sales resolution -> repair + dispatch the returned unit (continues_at = that JOB) -> close; Sales'
+  acknowledgement runs alongside. Unset authorities are blocked with the fix "a system admin assigns the role in Settings › Authorisers".
+  Tests: `test/br12.e2e-spec.ts`, `test/br13.e2e-spec.ts`, `test/flow.e2e-spec.ts` (BR-09 block). UI: card on `/p|/s|/f/returns/:id`,
+  `/p/returns/supplier/:id`, `/f/supplier-ap/returns/:id`, `/p|/s|/f/warranty/:id` with the page drawers bound by key.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

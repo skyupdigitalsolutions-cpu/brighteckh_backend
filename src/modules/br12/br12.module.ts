@@ -3,5 +3,5 @@ import { Br12Controller, ReplacementOutwardsController, SalesReturnCreditNotesCo
 import { Br12Service } from './br12.service';
 
 /** BR-12 customer returns / RMA + its BR-11 replacement-outward and BR-08 refund adapters (migration 029). */
-@Module({ controllers: [Br12Controller, ReplacementOutwardsController, SalesReturnCreditNotesController], providers: [Br12Service] })
+@Module({ controllers: [Br12Controller, ReplacementOutwardsController, SalesReturnCreditNotesController], providers: [Br12Service], exports: [Br12Service] })
 export class Br12Module {}
