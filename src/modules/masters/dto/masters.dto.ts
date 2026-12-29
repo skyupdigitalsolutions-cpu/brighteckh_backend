@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -93,4 +94,6 @@ export class ItemHsnListQueryDto extends PageQueryDto {
   @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() needed_for_sales?: boolean;
   @ApiPropertyOptional({ description: 'Item Master status (one value); omitted = all' })
   @IsOptional() @IsIn(['DRAFT', 'UNDER_REVIEW', 'APPROVED', 'ACTIVE', 'ON_HOLD', 'INACTIVE', 'SUPERSEDED']) status?: string;
+
+  @SortParam() sort?: ListSort;
 }

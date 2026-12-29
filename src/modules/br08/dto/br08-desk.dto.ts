@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsUUID } from 'class-validator';
 import { PageQueryDto } from '../../purchase-desk/dto/purchase-desk.dto';
@@ -19,6 +20,8 @@ export class ReadyJobsQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ format: 'uuid', description: 'Only this job (e.g. a link from the job workspace)' })
   @IsOptional() @IsUUID() job_id?: string;
+
+  @SortParam({ priority: true }) sort?: ListSort;
 }
 
 export class ReadyJobRow {
@@ -68,6 +71,8 @@ export class BatchListQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ format: 'uuid', description: 'Only the batch holding this job' })
   @IsOptional() @IsUUID() job_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class BatchJobBrief {
@@ -114,7 +119,9 @@ export class BatchListPage {
 
 // ------------------------------------------------------------------ GET /repair-invoice-queue
 
-export class InvoiceQueueQueryDto extends PageQueryDto {}
+export class InvoiceQueueQueryDto extends PageQueryDto {
+  @SortParam() sort?: ListSort;
+}
 
 export class RepairInvoiceQueueRow {
   @ApiProperty({ format: 'uuid' }) batch_id!: string;
@@ -163,6 +170,8 @@ export class InvoiceRegisterQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ enum: ['true', 'false'], description: 'true = a balance is still due (ISSUED / PARTIALLY_PAID); false = PAID / CANCELLED' })
   @IsOptional() @IsIn(['true', 'false']) open?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class InvoiceRegisterRow {

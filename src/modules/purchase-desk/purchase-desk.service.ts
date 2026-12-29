@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { listOrder, outerSort, sortColumns, stripSort, type ListSort, type SortSpec } from '../../common/list-sort';
 import { PgService } from '../../common/database/pg.service';
 import {
   AssemblyLookupQueryDto, CustomerLookupQueryDto, EmployeeLookupQueryDto, JobListQueryDto, LookupQueryDto,
@@ -39,16 +40,25 @@ export async function companyTimezone(pg: PgService, companyId: string): Promise
 export class PurchaseDeskService {
   constructor(private readonly pg: PgService) {}
 
-  /** Run a COUNT and a page query that share the same FROM/WHERE. */
-  private async page(fromWhere: string, params: unknown[], select: string, orderBy: string, q: PageQueryDto, wrap?: (inner: string) => string) {
+  /**
+   * Run a COUNT and a page query that share the same FROM/WHERE. `order` = a fixed ORDER BY (lookups) or a list sort: the
+   * `sort` param over `spec`, applied before LIMIT / OFFSET and again by the outer `wrap` query (its ORDER BY = `outerOrder`).
+   */
+  private async page(
+    fromWhere: string, params: unknown[], select: string, order: string | { sort?: ListSort; spec: SortSpec }, q: PageQueryDto,
+    wrap?: (inner: string, outerOrder: string) => string,
+  ) {
     const { page, pageSize, offset } = paging(q);
     const n = params.length;
-    const inner = `SELECT ${select} ${fromWhere} ORDER BY ${orderBy} LIMIT $${n + 1} OFFSET $${n + 2}`;
+    const sorted = typeof order !== 'string';
+    const innerOrder = sorted ? listOrder(order.sort, order.spec) : order;
+    const outerOrder = sorted ? listOrder(order.sort, outerSort(order.spec)) : order;
+    const inner = `SELECT ${select}${sorted ? `, ${sortColumns(order.spec)}` : ''} ${fromWhere} ORDER BY ${innerOrder} LIMIT $${n + 1} OFFSET $${n + 2}`;
     const [count, rows] = await Promise.all([
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n ${fromWhere}`, params),
-      this.pg.query(wrap ? wrap(inner) : inner, [...params, pageSize, offset]),
+      this.pg.query(wrap ? wrap(inner, outerOrder) : inner, [...params, pageSize, offset]),
     ]);
-    return { rows: rows.rows, total: count.rows[0].n, page, page_size: pageSize };
+    return { rows: sorted ? stripSort(rows.rows) : rows.rows, total: count.rows[0].n, page, page_size: pageSize };
   }
 
   // ================================================================ G14 inward register
@@ -65,8 +75,9 @@ export class PurchaseDeskService {
        AND ($6::text IS NULL OR r.jin_number ILIKE $6 OR c.customer_name ILIKE $6 OR c.customer_code ILIKE $6
             OR r.customer_dc_number ILIKE $6)`;
     const params = [actor.companyId, arr(q.status), arr(q.priority), q.month ?? null, tz, likeTerm(q.search)];
-    return this.page(fromWhere, params, 'r.*, c.customer_code, c.customer_name', 'r.receipt_at DESC, r.id', q,
-      (inner) => `
+    return this.page(fromWhere, params, 'r.*, c.customer_code, c.customer_name',
+      { sort: q.sort, spec: { at: 'GREATEST(r.created_at, r.updated_at)', id: 'r.id', priority: 'r.priority' } }, q,
+      (inner, outerOrder) => `
         SELECT p.*,
                (SELECT count(*)::int FROM inward_equipment_groups g WHERE g.inward_id = p.id) AS groups_count,
                (SELECT COALESCE(sum(g.quantity_received), 0)::int FROM inward_equipment_groups g WHERE g.inward_id = p.id) AS units_received,
@@ -74,7 +85,7 @@ export class PurchaseDeskService {
                (SELECT count(*)::int FROM inward_equipment_units u
                  WHERE u.company_id = p.company_id AND u.inward_id = p.id AND u.verification_status = 'VERIFIED') AS units_verified
           FROM (${inner}) p
-         ORDER BY p.receipt_at DESC, p.id`);
+         ORDER BY ${outerOrder}`);
   }
 
   // ================================================================ G15 jobs
@@ -104,17 +115,14 @@ export class PurchaseDeskService {
       g.assembly_id, asm.assembly_code, asm.assembly_name,
       r.customer_id, c.customer_code, c.customer_name,
       a.id AS current_assignment_id, a.engineer_id AS current_engineer_id, e.full_name AS current_engineer_name,
-      a.response AS assignment_response, a.assigned_at, a.responded_at AS __responded_at`;
-    const res = await this.page(fromWhere, params, select, 'j.created_at DESC, j.id', q, (inner) => `
-      SELECT p.*,
-             GREATEST(p.created_at, p.closed_at, p.cancelled_at, p.assigned_at, p.__responded_at,
-                      (SELECT max(l.changed_at) FROM activity_audit_log l WHERE l.entity_id = p.id),
-                      (SELECT max(l.changed_at) FROM activity_audit_log l
-                        WHERE l.after_state ? 'job_id' AND l.after_state->>'job_id' = p.id::text)) AS last_activity_at
-        FROM (${inner}) p
-       ORDER BY p.created_at DESC, p.id`);
-    res.rows = res.rows.map(({ __responded_at, ...row }) => row);
-    return res;
+      a.response AS assignment_response, a.assigned_at`;
+    // last activity = the job's / assignment's timestamps + audit rows about the job (also the sort key, so the "last activity"
+    // column and "Newest first" agree)
+    const lastActivity = `GREATEST(j.created_at, j.closed_at, j.cancelled_at, a.assigned_at, a.responded_at,
+      (SELECT max(l.changed_at) FROM activity_audit_log l WHERE l.entity_id = j.id),
+      (SELECT max(l.changed_at) FROM activity_audit_log l WHERE l.after_state ? 'job_id' AND l.after_state->>'job_id' = j.id::text))`;
+    return this.page(fromWhere, params, `${select}, ${lastActivity} AS last_activity_at`,
+      { sort: q.sort, spec: { at: lastActivity, id: 'j.id', priority: 'j.priority' } }, q);
   }
 
   // ================================================================ G20 RFQs
@@ -144,7 +152,7 @@ export class PurchaseDeskService {
        (SELECT count(*)::int FROM br04_rfq_lines l WHERE l.rfq_id = r.id) AS lines_count,
        (SELECT count(*)::int FROM br04_rfq_supplier_invites i WHERE i.rfq_id = r.id) AS invites_count,
        (SELECT count(*)::int FROM br04_supplier_offer_headers h WHERE h.rfq_id = r.id) AS offers_count`,
-      'r.created_at DESC, r.id', q);
+      { sort: q.sort, spec: { at: 'GREATEST(r.created_at, r.sent_at)', id: 'r.id' } }, q);
   }
 
   // ================================================================ G21 quotes
@@ -172,7 +180,7 @@ export class PurchaseDeskService {
        lr.revised_pre_tax AS latest_revised_pre_tax, lr.tax_total AS latest_tax_total,
        lr.freight_charge AS latest_freight_charge, lr.currency_code AS latest_currency_code,
        lr.valid_until AS latest_valid_until, lr.created_at AS latest_revision_at`,
-      'lr.created_at DESC, q.id', q);
+      { sort: q.sort, spec: { at: 'GREATEST(q.created_at, lr.created_at)', id: 'q.id' } }, q);
   }
 
   // ================================================================ G16-G19, C2-1 lookups

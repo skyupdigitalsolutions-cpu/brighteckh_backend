@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import {
   BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException,
 } from '@nestjs/common';
@@ -186,7 +187,7 @@ export class MasterDataService {
            LEFT JOIN employees cb ON cb.id = c.created_by_id
            LEFT JOIN employees db ON db.id = c.decided_by_id`)}
             AND ($3::text[] IS NULL OR c.status = ANY($3))
-          ORDER BY (c.status = 'PENDING_APPROVAL') DESC, c.created_at DESC, c.id
+          ORDER BY ${listOrder(q.sort, { at: 'GREATEST(c.created_at, c.updated_at, c.decided_at)', id: 'c.id' })}
           LIMIT $4 OFFSET $5`, [actor.companyId, like, st, pageSize, offset]),
       this.pg.query(`SELECT count(*)::int AS n ${scope} AND ($3::text[] IS NULL OR c.status = ANY($3))`, [actor.companyId, like, st]),
       this.pg.query(`SELECT c.status, count(*)::int AS n ${scope} GROUP BY c.status`, [actor.companyId, like]),
@@ -340,7 +341,7 @@ export class MasterDataService {
            LEFT JOIN employees cb ON cb.id = s.created_by_id
            LEFT JOIN employees db ON db.id = s.decided_by_id
           WHERE ${where} AND ($2::text[] IS NULL OR s.status = ANY($2))
-          ORDER BY (s.status = 'PENDING') DESC, s.created_at DESC, s.id LIMIT $3 OFFSET $4`, [like, st, pageSize, offset]),
+          ORDER BY ${listOrder(q.sort, { at: 'GREATEST(s.created_at, s.updated_at, s.approved_at, s.decided_at)', id: 's.id' })} LIMIT $3 OFFSET $4`, [like, st, pageSize, offset]),
       this.pg.query(`SELECT count(*)::int AS n FROM fdn_suppliers s WHERE ${where} AND ($2::text[] IS NULL OR s.status = ANY($2))`, [like, st]),
       this.pg.query(`SELECT s.status, count(*)::int AS n FROM fdn_suppliers s WHERE ${where} GROUP BY s.status`, [like]),
     ]);
@@ -428,7 +429,7 @@ export class MasterDataService {
            LEFT JOIN employees cb ON cb.id = a.created_by_id
            LEFT JOIN employees db ON db.id = a.decided_by_id
           WHERE ${where} AND ($2::text[] IS NULL OR a.status = ANY($2))
-          ORDER BY (a.status = 'PENDING_APPROVAL') DESC, a.created_at DESC, a.id LIMIT $3 OFFSET $4`, [like, st, pageSize, offset]),
+          ORDER BY ${listOrder(q.sort, { at: 'GREATEST(a.created_at, a.decided_at)', id: 'a.id' })} LIMIT $3 OFFSET $4`, [like, st, pageSize, offset]),
       this.pg.query(`SELECT count(*)::int AS n FROM assemblies a WHERE ${where} AND ($2::text[] IS NULL OR a.status = ANY($2))`, [like, st]),
       this.pg.query(`SELECT a.status, count(*)::int AS n FROM assemblies a WHERE ${where} GROUP BY a.status`, [like]),
     ]);

@@ -1,3 +1,4 @@
+import { listOrder, type ListSort } from '../../common/list-sort';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
@@ -267,7 +268,7 @@ export class Br02Service {
    * G1: jobs whose CURRENT assignment is the caller (any response: PENDING jobs still need custody-ack),
    * in the caller's company. Read-only. Ordered CRITICAL -> URGENT -> NORMAL, then newest job first.
    */
-  async listMyJobs(actor: Actor, status?: string) {
+  async listMyJobs(actor: Actor, status?: string, sort?: ListSort) {
     const jobs = await this.pg.query(
       `SELECT j.*, a.id AS __assignment_id,
               r.jin_number, u.unit_number,
@@ -282,7 +283,8 @@ export class Br02Service {
          JOIN assemblies asm              ON asm.id = g.assembly_id
         WHERE a.engineer_id = $1 AND a.is_current AND j.company_id = $2
           AND ($3::text IS NULL OR j.status = $3)
-        ORDER BY CASE j.priority WHEN 'CRITICAL' THEN 0 WHEN 'URGENT' THEN 1 ELSE 2 END, j.created_at DESC
+        ORDER BY ${listOrder(sort, {
+          at: 'GREATEST(j.created_at, j.closed_at, j.cancelled_at, a.assigned_at, a.responded_at)', id: 'j.id', priority: 'j.priority' })}
         LIMIT 500`,
       [actor.id, actor.companyId, status ?? null],
     );

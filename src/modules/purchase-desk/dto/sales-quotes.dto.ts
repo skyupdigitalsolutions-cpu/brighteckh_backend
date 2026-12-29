@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsISO8601, IsOptional, Matches } from 'class-validator';
@@ -49,6 +50,8 @@ export class SalesQuoteListQueryDto extends PageQueryDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'valid_until_before must be YYYY-MM-DD' })
   @IsISO8601({ strict: true }, { message: 'valid_until_before must be a real date' })
   valid_until_before?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 // ---------------------------------------------------------------- response

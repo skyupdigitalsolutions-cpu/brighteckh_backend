@@ -1367,6 +1367,7 @@ Tests: `test/buy-to-order.e2e-spec.ts` (A1 / B1-B5 / A2 / C1 / C2), `test/enquir
 - **A2 reminder:** `ntf_run_enquiry_reminders(company)` (called by the notification scheduler / `POST /notifications/run`): enquiry still pending
   ENQUIRY_TO_QUOTE 2+ days after registration -> task `ENQUIRY_UNQUOTED` to PURCHASE, dedupe per day, link `/p/supply/enquiries/<id>`, resolved
   by the shared pending rule. Nav: leaf `/p/supply/enquiries` (no quotation yet) + `/p/supply/quotes` (quotation started, not issued).
+  Migration 060 (30 Dec 2026): it returns only the alerts it ADDED (053 counted every pending enquiry, so a second run reported adds).
 - **C1 external engineers:** `br02_external_engineers` (`XENG-<CODE>-0001`, mobile unique per company, vendor = ACTIVE service subcontractor;
   PURCHASE writes, MANAGEMENT reads; audit `BR02_EXTERNAL_ENGINEER_*`): `GET|POST /external-engineers`, `GET|PATCH /external-engineers/:id`.
   Assigning one = `POST /jobs/:id/outsourcing {external_engineer_id, reason, expected_return_date, agreed_cost_paise}` (vendor = the engineer's;
@@ -1539,6 +1540,33 @@ One pattern for asking suppliers for a quotation (repair BR-04 RFQ and sales enq
 - UI kit `src/ui/supplierSend.tsx` (SupplierMasterPicker, SendChannel, SendHowItWorks, QuoteRequestLine "Sent to <supplier> ·
   Email · <time> · logged", sentSummary) used by the RFQ "Send to supplier" drawer and the sales enquiry drawer.
 - Test fixtures: `masterSupplier()` in test/helpers.ts; demo seeds pick Supplier Master suppliers.
+
+## 4zd. List sort on every list (30 Dec 2026, no migration), src/common/list-sort.ts
+
+Every list endpoint takes `sort` = `updated_desc` (DEFAULT, newest first) | `updated_asc` | `priority_desc` | `priority_asc`, applied in SQL
+BEFORE LIMIT / OFFSET (never a client sort of one page). Tests: `test/list-sort.e2e-spec.ts` (inward receipts + jobs walked 2 per page:
+default, newest, oldest, priority; activity on an older job moves it up; priority on a no-priority list = 400). Decisions B-162 / B-163.
+- One rule: `@SortParam({ priority? })` on the query DTO + `listOrder(q.sort, { at, id, priority? })` in the ORDER BY. Tie-break is always
+  (priority) -> activity (newest first inside a priority) -> id, so pages never repeat or skip a row. Paged inner + outer queries use
+  `sortColumns` / `outerSort` / `stripSort` (purchase-desk `page()` does it). `priorityRank` = CRITICAL 3 > URGENT 2 > NORMAL 1.
+- Priority only where the ROW entity has a priority column: inward receipts, jobs (Purchase / Management jobs, dispatch ready jobs, engineer
+  My jobs), material requests (Purchase Requests), warranty support cases (+ the engineer assessment worklist, rows of a case). Elsewhere
+  `priority_*` = 400 "This list has no priority, so it can't be sorted by priority." and the UI hides those options.
+- "Last activity" (`at`): `updated_at` exists on few tables (receipts, customers, suppliers, items, assemblies, credentials, external engineers),
+  so each list uses GREATEST of the row's own lifecycle timestamps (created / sent / released / acknowledged / shipped / issued / cancelled /
+  decided / closed …), e.g. jobs = job + current assignment timestamps + audit rows about the job (the same value as `last_activity_at`, now
+  returned on jobs, invoice register, support cases and engineer assessments). Notifications sort by arrival (`created_at`): reading /
+  resolving one does not move it.
+- Covered: every paged list (purchase desk, PO register + Management PO, MR inbox, stock journal / items / assemblies, external engineers,
+  outsourcings, customers, suppliers, equipment models, items-hsn, BR-12 / BR-13 lists + supplier invoices + AP inbox, dispatch ready / batches,
+  repair invoice queue, invoice register, payments, support cases / CN requests / customer jobs / repeat candidates / engineer assessments,
+  sales sourcing, Sales & Supply enquiries / quotes / orders / outwards / invoice queue, Sales quotes, Stores receivable POs / GRNs /
+  quarantine, my-jobs, engineer returns, notifications, outbox, admin users, warranty terms, BR-10 role bindings / report grants / pending
+  approvals, raw `GET /invoices`). Not sorted: lookups / pickers (alphabetical), `/mis/catalogue`, `/mis/my-access`, `/mis/reports/:code`
+  (report-defined rows, no row activity), raw `GET /sales-enquiries`, `/support-cases` (no list screen).
+- UI: kit `SortMenu` (`src/ui/desktop/SortMenu.tsx`) + `useSortControl(listKey, { priority, onChange })` (`listSort.tsx`): "Sort: Newest first /
+  Oldest first / Priority: High → Low / Low → High", last item (top-right) of the list toolbar, remembered per user + list in localStorage
+  (`bt.sort.<employee>.<listKey>`), changing it returns to page 1 and refetches. Client re-sorts were removed (engineer My jobs, Sales responses).
 
 ## 4e. Working calendar — migration 012, src/modules/calendar
 

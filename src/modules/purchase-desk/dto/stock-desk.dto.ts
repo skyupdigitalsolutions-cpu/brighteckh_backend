@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsISO8601, IsOptional, IsUUID, Matches, Max, Min } from 'class-validator';
@@ -55,6 +56,8 @@ export class StockJournalQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ example: '2026-11-30', description: 'posted_at on or before this date (YYYY-MM-DD, company timezone, inclusive)' })
   @IsOptional() @Matches(DATE_RE, { message: 'to must be YYYY-MM-DD' }) @IsISO8601({ strict: true }, { message: 'to must be a real date' })
   to?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class StockItemsQueryDto extends PageQueryDto {
@@ -69,12 +72,16 @@ export class StockItemsQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ type: String, example: 'STOCK', description: `stock_flag (comma-separated; ${STOCK_FLAGS.join(', ')}). Omitted = all.` })
   @apply(csvArray(STOCK_FLAGS))
   stock_flag?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 export class StockAssembliesQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ type: String, example: 'ACTIVE', description: `status (comma-separated; ${MASTER_STATUSES.join(', ')}). Omitted = all.` })
   @apply(csvArray(MASTER_STATUSES))
   status?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 export class StockAssemblyDetailQueryDto {

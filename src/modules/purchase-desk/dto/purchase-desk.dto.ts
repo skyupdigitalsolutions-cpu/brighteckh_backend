@@ -4,6 +4,7 @@ import {
   ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min,
 } from 'class-validator';
 import { JOB_STATUSES } from '../../br02/dto/br02.dto';
+import { SortParam, type ListSort } from '../../../common/list-sort';
 
 // DB enum values (CHECK constraints in migration 001). Filters accept only these.
 export const RECEIPT_STATUSES = ['REGISTERED', 'VERIFYING', 'VERIFIED', 'ON_HOLD', 'REJECTED', 'CLOSED'];
@@ -58,6 +59,8 @@ export class ReceiptListQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ example: '2026-11', description: 'Calendar month of receipt_at (YYYY-MM) in the company timezone' })
   @IsOptional() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' }) month?: string;
+
+  @SortParam({ priority: true }) sort?: ListSort;
 }
 
 export class JobListQueryDto extends PageQueryDto {
@@ -73,6 +76,8 @@ export class JobListQueryDto extends PageQueryDto {
     message: 'engineer_id must be a UUID or "unassigned"',
   })
   engineer_id?: string;
+
+  @SortParam({ priority: true }) sort?: ListSort;
 }
 
 export class RfqListQueryDto extends PageQueryDto {
@@ -81,6 +86,8 @@ export class RfqListQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ format: 'uuid', description: 'Only RFQs raised from this job' })
   @IsOptional() @IsUUID() job_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class QuoteListQueryDto extends PageQueryDto {
@@ -89,6 +96,8 @@ export class QuoteListQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ format: 'uuid', description: 'Only quotes of this job' })
   @IsOptional() @IsUUID() job_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 // ---------------------------------------------------------------- lookups

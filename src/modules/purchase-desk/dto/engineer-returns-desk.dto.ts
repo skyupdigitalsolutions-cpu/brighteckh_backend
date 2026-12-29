@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PageQueryDto } from './purchase-desk.dto';
 import { apply, csvArray } from './stores-desk.dto';
@@ -15,6 +16,8 @@ export class EngineerReturnsQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ type: String, example: 'BR12_INSPECTION', description: `Kind (comma-separated; ${WORK_KINDS.join(', ')}). Omitted = both.` })
   @apply(csvArray(WORK_KINDS))
   kind?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 export class EngineerReturnRow {

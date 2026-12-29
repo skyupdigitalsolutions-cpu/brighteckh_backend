@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, companyTimezone, likeTerm, paging } from './purchase-desk.service';
@@ -115,7 +116,7 @@ export class StockDeskService {
       ...baseParams, arr(q.movement_type), arr(q.reference_kind), q.reference_id ?? null, q.item_id ?? null,
       arr(q.location_role), q.from ?? null, q.to ?? null, tz,
     ];
-    const order = 'ORDER BY posted_at DESC, id DESC';
+    const order = `ORDER BY ${listOrder(q.sort, { at: 'posted_at', id: 'id' })}`;
 
     const [counts, total, rows] = await Promise.all([
       this.pg.query<{ movement_type: MovementType; n: number }>(
@@ -167,8 +168,8 @@ export class StockDeskService {
       this.pg.query(`
         WITH ${LATEST_BOM.trim()}
         SELECT f.*, (SELECT count(DISTINCT lb.assembly_id)::int FROM latest_bom lb WHERE lb.item_id = f.id) AS bom_usage_count
-          FROM (${filtered} ORDER BY item_code LIMIT $5 OFFSET $6) f
-         ORDER BY f.item_code`, [...params, pageSize, offset]),
+          FROM (${filtered} ORDER BY ${listOrder(q.sort, { at: 'GREATEST(created_at, updated_at, tech_approved_at, released_at)', id: 'id' })} LIMIT $5 OFFSET $6) f
+         ORDER BY ${listOrder(q.sort, { at: 'GREATEST(f.created_at, f.updated_at, f.tech_approved_at, f.released_at)', id: 'f.id' })}`, [...params, pageSize, offset]),
     ]);
 
     const counts_by_status = zeros(MASTER_STATUSES);
@@ -229,9 +230,9 @@ export class StockDeskService {
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${filtered}) f`, params),
       this.pg.query(`
         SELECT f.*, lr.latest_bom_revision, COALESCE(bl.bom_lines, 0) AS bom_lines, COALESCE(bl.draft_item_lines, 0) AS draft_item_lines
-          FROM (${filtered} ORDER BY assembly_code LIMIT $3 OFFSET $4) f
+          FROM (${filtered} ORDER BY ${listOrder(q.sort, { at: 'GREATEST(created_at, updated_at, tech_approved_at, released_at)', id: 'id' })} LIMIT $3 OFFSET $4) f
           ${ASSEMBLY_COUNTS}
-         ORDER BY f.assembly_code`, [...params, pageSize, offset]),
+         ORDER BY ${listOrder(q.sort, { at: 'GREATEST(f.created_at, f.updated_at, f.tech_approved_at, f.released_at)', id: 'f.id' })}`, [...params, pageSize, offset]),
     ]);
 
     const counts_by_status = zeros(MASTER_STATUSES);

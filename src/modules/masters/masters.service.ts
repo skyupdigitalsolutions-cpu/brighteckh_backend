@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import {
   BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException,
 } from '@nestjs/common';
@@ -179,7 +180,7 @@ export class MastersService {
                 (i.hsn_tax ~ '^[0-9]{4,8}$') IS TRUE AS hsn_valid, i.updated_at,
                 COALESCE(us.n, 0) AS open_sales, (COALESCE(us.n, 0) > 0 AND ${ITEM_HSN_MISSING('i')}) AS hsn_needed
            FROM fdn_item_master i LEFT JOIN uses us ON us.item_id = i.id WHERE ${where}
-          ORDER BY (COALESCE(us.n, 0) > 0 AND ${ITEM_HSN_MISSING('i')}) DESC, (i.status IN ('APPROVED','ACTIVE')) DESC, i.item_code
+          ORDER BY ${listOrder(q.sort, { at: 'GREATEST(i.created_at, i.updated_at, i.tech_approved_at, i.released_at)', id: 'i.id' })}
           LIMIT $6 OFFSET $7`, [...p, pageSize, offset]),
       this.pg.query(`${withUses} SELECT count(*)::int AS n FROM fdn_item_master i LEFT JOIN uses us ON us.item_id = i.id WHERE ${where}`, p),
       this.pg.query(`SELECT count(*)::int AS n FROM fdn_item_master i

@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -18,6 +19,8 @@ const csv = () => Transform(({ value }) => {
 export class SourcingListQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ description: `Comma-separated: ${SOURCING_STAGES.join(', ')}` })
   @IsOptional() @csv() @IsArray() @IsIn(SOURCING_STAGES as unknown as string[], { each: true }) stage?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 export class FormaliseLineDto {

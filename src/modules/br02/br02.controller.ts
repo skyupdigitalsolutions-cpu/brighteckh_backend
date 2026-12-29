@@ -78,7 +78,7 @@ export class Br02Controller {
   })
   @ApiOkResponse({ type: [MyJobRow] })
   myJobs(@Query() q: MyJobsQueryDto, @CurrentActor() actor: Actor) {
-    return this.svc.listMyJobs(actor, q.status);
+    return this.svc.listMyJobs(actor, q.status, q.sort);
   }
 
   @Get('jobs/:id')

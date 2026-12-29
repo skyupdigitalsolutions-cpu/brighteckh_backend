@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, likeTerm, paging } from './purchase-desk.service';
@@ -60,7 +61,7 @@ export class StoresStockService {
       this.pg.query<{ status: QuarantineStatus; n: number }>(`${base} SELECT status, count(*)::int AS n FROM base GROUP BY status`, baseParams),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${filtered}) f`, params),
       this.pg.query(`${filtered}
-        ORDER BY (status = 'IN_QUARANTINE') DESC, posted_at DESC, grn_number DESC, line_no, hold_type
+        ORDER BY ${listOrder(q.sort, { at: 'GREATEST(posted_at, returned_at)', id: "grn_line_id::text || ':' || hold_type" })}
         LIMIT $5 OFFSET $6`, [...params, pageSize, offset]),
       this.pg.query(`
         WITH ledger AS (

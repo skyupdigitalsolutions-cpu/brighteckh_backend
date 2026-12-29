@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsOptional } from 'class-validator';
@@ -30,12 +31,16 @@ const statusFilter = (values: readonly string[], what: string) => [
 
 export class SupplyEnquiryQueryDto extends PageQueryDto {
   @apply(statusFilter(ENQUIRY_STATUSES, 'Enquiry status')) status?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 export class SupplyQuoteQueryDto extends PageQueryDto {
   @apply([
     ApiPropertyOptional({ type: String, description: `Derived stage (comma-separated; ${QUOTE_STAGES.join(', ')}). ${QUOTE_STAGE_DOC}` }),
     apply(csvArray(QUOTE_STAGES)),
   ]) stage?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 export class SupplyOrderQueryDto extends PageQueryDto {
   @apply(statusFilter(ORDER_STATUSES, 'Sales Order status')) status?: string[];
@@ -47,9 +52,13 @@ export class SupplyOrderQueryDto extends PageQueryDto {
   })
   @IsOptional() @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value)) @IsBoolean()
   advance_pending?: boolean;
+
+  @SortParam() sort?: ListSort;
 }
 export class SupplyOutwardQueryDto extends PageQueryDto {
   @apply(statusFilter(OUTWARD_STATUSES, 'Outward status')) status?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 // ---------------------------------------------------------------- shared
@@ -232,6 +241,8 @@ export class InvoiceQueueQueryDto extends PageQueryDto {
     ApiPropertyOptional({ type: String, description: `Readiness (comma-separated; ${INVOICE_READINESS.join(', ')}). ${READINESS_DOC}` }),
     apply(csvArray(INVOICE_READINESS)),
   ]) readiness?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 export class InvoiceQueueConfig {

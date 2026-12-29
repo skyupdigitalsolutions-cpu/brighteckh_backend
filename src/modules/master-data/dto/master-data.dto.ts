@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -87,6 +88,8 @@ export class CustomerDuplicateCheckDto {
 export class CustomerListQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ type: String, description: `One or more of ${CUSTOMER_STATUSES.join(', ')} (comma-separated)` })
   @IsOptional() @csv() @IsArray() @ArrayMaxSize(4) @IsIn(CUSTOMER_STATUSES, { each: true }) status?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 // ------------------------------------------------------------------ suppliers
@@ -136,6 +139,8 @@ export class SupplierListQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ description: 'true = only service subcontractors (external repair vendors), false = only the others' })
   @IsOptional() @Transform(({ value }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value))
   @IsBoolean() service_subcontractor?: boolean;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class SetServiceSubcontractorDto {
@@ -159,6 +164,8 @@ export class CreateEquipmentModelDto {
 export class EquipmentModelListQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ type: String, description: `One or more of ${EQUIPMENT_STATUSES.join(', ')}` })
   @IsOptional() @csv() @IsArray() @ArrayMaxSize(4) @IsIn(EQUIPMENT_STATUSES, { each: true }) status?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 export class NameDuplicateCheckDto {

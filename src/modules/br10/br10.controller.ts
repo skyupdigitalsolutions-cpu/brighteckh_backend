@@ -16,7 +16,7 @@ import { Actor } from './br10-access.service';
 import { Br10Service } from './br10.service';
 import {
   ApproveGrantDto, AuthorityDto, CreateBindingDto, CreateGrantDto, CreateSalesAssignmentDto, ExportQueryDto,
-  REPORT_CODES, ReportQueryDto,
+  REPORT_CODES, ReportQueryDto, Br10ListSortQueryDto,
 } from './dto/br10.dto';
 import {
   AuthorityStatus, Br10BindingListRow, Br10Catalogue, Br10CompanyRow, Br10EmployeeRow, Br10GrantListRow, Br10PendingApprovalRow,
@@ -92,7 +92,7 @@ export class Br10Controller {
   @Roles(Role.SYSTEM_ADMIN)
   @ApiOperation({ summary: 'Role bindings of the caller company with employee + actor names (INACTIVE first, then ACTIVE, REVOKED)' })
   @ApiOkResponse({ type: [Br10BindingListRow] })
-  listBindings(@CurrentActor() a: Actor) { return this.svc.listBindings(a); }
+  listBindings(@Query() q: Br10ListSortQueryDto, @CurrentActor() a: Actor) { return this.svc.listBindings(a, q.sort); }
 
   @Post('role-bindings')
   @Roles(Role.SYSTEM_ADMIN)
@@ -116,13 +116,13 @@ export class Br10Controller {
   @Roles(Role.SYSTEM_ADMIN)
   @ApiOperation({ summary: 'Grants where the caller company is the grantee or data-owner company, newest first, with names + approvals' })
   @ApiOkResponse({ type: [Br10GrantListRow] })
-  listGrants(@CurrentActor() a: Actor) { return this.svc.listGrants(a); }
+  listGrants(@Query() q: Br10ListSortQueryDto, @CurrentActor() a: Actor) { return this.svc.listGrants(a, q.sort); }
 
   @Get('report-grants/pending-my-approval')
   @ApiExtension('x-roles', ['ANY: returns only grants the caller can approve now (SYSTEM_ADMIN -> STANDARD; configured authoriser -> FINANCIAL / CROSS_COMPANY)'])
   @ApiOperation({ summary: 'INACTIVE grants awaiting an approval the CALLER can give (same rules as the approval trigger), oldest first' })
   @ApiOkResponse({ type: [Br10PendingApprovalRow] })
-  pendingMyApproval(@CurrentActor() a: Actor) { return this.svc.pendingMyApproval(a); }
+  pendingMyApproval(@Query() q: Br10ListSortQueryDto, @CurrentActor() a: Actor) { return this.svc.pendingMyApproval(a, q.sort); }
 
   @Post('report-grants')
   @Roles(Role.SYSTEM_ADMIN)

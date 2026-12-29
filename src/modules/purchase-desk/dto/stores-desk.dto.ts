@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { PART_NUMBER_DOC, PART_SOURCE_DOC, PART_SOURCES } from '../../../common/context/reference-fields';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
@@ -36,6 +37,8 @@ export class ReceivablePoQueryDto extends PageQueryDto {
   })
   @apply(csvArray(RECEIVABLE_PO_STATUSES))
   status?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 export class StoresGrnListQueryDto extends PageQueryDto {
@@ -45,6 +48,8 @@ export class StoresGrnListQueryDto extends PageQueryDto {
   })
   @apply(csvArray(GRN_STATUSES))
   status?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 // ---------------------------------------------------------------- shared pieces

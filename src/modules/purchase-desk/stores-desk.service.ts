@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, likeTerm, paging } from './purchase-desk.service';
@@ -97,9 +98,8 @@ export class StoresDeskService {
     // $3 statuses
     const filtered = `${base} SELECT * FROM base WHERE ($3::text[] IS NULL OR po_status = ANY($3))`;
     const params = [...baseParams, q.status?.length ? q.status : null];
-    const order = `ORDER BY CASE po_status WHEN 'SHIPPED' THEN 0 WHEN 'ACKNOWLEDGED' THEN 1 ELSE 2 END,
-                            COALESCE(sh_expected_arrival_date, ack_expected_delivery_date) ASC NULLS LAST,
-                            po_number, po_id`;
+    // list sort (30 Dec 2026): last activity = released / acknowledged / shipped
+    const order = `ORDER BY ${listOrder(q.sort, { at: 'GREATEST(released_at, ack_acknowledged_at, sh_shipped_at)', id: 'po_id' })}`;
 
     const [counts, total, rows] = await Promise.all([
       this.pg.query<{ po_status: string; n: number }>(`${base} SELECT po_status, count(*)::int AS n FROM base GROUP BY po_status`, baseParams),
@@ -174,7 +174,9 @@ export class StoresDeskService {
     const [counts, total, rows] = await Promise.all([
       this.pg.query<{ grn_status: GrnStatus; n: number }>(`${base} SELECT grn_status, count(*)::int AS n FROM base GROUP BY grn_status`, baseParams),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${filtered}) f`, params),
-      this.pg.query(`${filtered} ORDER BY received_at DESC, grn_number DESC LIMIT $4 OFFSET $5`, [...params, pageSize, offset]),
+      this.pg.query(`${filtered} ORDER BY ${listOrder(q.sort, {
+        at: 'GREATEST(received_at, (SELECT max(gl.posted_at) FROM br06_grn_lines gl WHERE gl.grn_id = base.grn_id))', id: 'grn_id' })}
+        LIMIT $4 OFFSET $5`, [...params, pageSize, offset]),
     ]);
 
     const counts_by_status = Object.fromEntries(GRN_STATUSES.map((s) => [s, 0])) as Record<GrnStatus, number>;

@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsUUID } from 'class-validator';
 import { PageQueryDto, PRIORITIES } from './purchase-desk.dto';
@@ -33,6 +34,8 @@ export class PurchaseMrListQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ format: 'uuid', description: 'Only requests whose responsible_engineer_id is this employee' })
   @IsOptional() @IsUUID() engineer_id?: string;
+
+  @SortParam({ priority: true }) sort?: ListSort;
 }
 
 // ---------------------------------------------------------------- response

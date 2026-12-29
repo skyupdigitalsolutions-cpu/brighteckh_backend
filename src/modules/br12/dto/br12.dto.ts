@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -49,6 +50,8 @@ export class ListReturnCasesQueryDto {
   @ApiPropertyOptional({ enum: CASE_STATUSES }) @IsOptional() @IsIn(CASE_STATUSES) status?: string;
   @ApiPropertyOptional({ maxLength: 100, description: 'RMA no., sales order no., customer name / code' })
   @IsOptional() @IsString() @MaxLength(100) search?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class ReasonDto {

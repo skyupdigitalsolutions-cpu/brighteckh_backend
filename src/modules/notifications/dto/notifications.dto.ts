@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateIf } from 'class-validator';
@@ -10,6 +11,8 @@ export class NotificationListQueryDto {
   @ApiPropertyOptional({ default: 20, maximum: 100 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) page_size?: number;
   @ApiPropertyOptional({ description: 'true = unread only' })
   @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() unread?: boolean;
+
+  @SortParam() sort?: ListSort;
 }
 
 /** PUT /notifications/settings (SYSTEM_ADMIN). Omitted = unchanged, null = clear (sender fields only). */
@@ -34,6 +37,8 @@ export class OutboxQueryDto {
   @ApiPropertyOptional({ default: 25 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) page_size?: number;
   @ApiPropertyOptional({ enum: ['SUPPRESSED', 'QUEUED', 'SENT', 'FAILED', 'SKIPPED'] })
   @IsOptional() @IsIn(['SUPPRESSED', 'QUEUED', 'SENT', 'FAILED', 'SKIPPED']) status?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class UserNotification {

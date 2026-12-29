@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { Injectable } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, likeTerm, paging } from './purchase-desk.service';
@@ -39,7 +40,9 @@ const BASE_SQL = `
             OR so.sales_order_number ILIKE $2 OR ack.supplier_reference ILIKE $2
             OR EXISTS (SELECT 1 FROM br06_shipments s2 WHERE s2.po_id = p.id AND s2.awb_or_lr_number ILIKE $2)))`;
 
-const ORDER = 'ORDER BY created_at DESC, po_number DESC, id';
+// list sort (30 Dec 2026): last activity = created / released / acknowledged / shipped
+const order = (q: PurchasePoListQueryDto) =>
+  `ORDER BY ${listOrder(q.sort, { at: 'GREATEST(created_at, released_at, ack_acknowledged_at, sh_shipped_at)', id: 'id' })}`;
 
 @Injectable()
 export class PurchaseOrdersDeskService {
@@ -69,7 +72,7 @@ export class PurchaseOrdersDeskService {
       this.pg.query(`
         SELECT f.*, ln.lines_count, ln.lines_outstanding, ln.value_pre_tax, g.grns_count, g.last_received_at,
                sr.supplier_reference, sr.supplier_quote_refs
-          FROM (${filtered} ${ORDER} LIMIT $8 OFFSET $9) f
+          FROM (${filtered} ${order(q)} LIMIT $8 OFFSET $9) f
           LEFT JOIN LATERAL br06_po_supplier_refs(f.id) sr ON true
           JOIN LATERAL (
             SELECT count(*)::int AS lines_count,
@@ -82,7 +85,7 @@ export class PurchaseOrdersDeskService {
           JOIN LATERAL (
             SELECT count(*)::int AS grns_count, max(gr.received_at) AS last_received_at
               FROM br06_grns gr WHERE gr.po_id = f.id) g ON true
-         ${ORDER}`, [...params, pageSize, offset]),
+         ${order(q)}`, [...params, pageSize, offset]),
     ]);
 
     const counts_by_status = Object.fromEntries(PO_STATUSES.map((s) => [s, 0])) as Record<PoStatus, number>;

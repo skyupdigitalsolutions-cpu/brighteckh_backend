@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { Injectable } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, likeTerm, paging } from './purchase-desk.service';
@@ -27,9 +28,9 @@ const BASE_SQL = `
        AND ($2::text IS NULL OR m.request_number ILIKE $2 OR j.job_number ILIKE $2
             OR e.full_name ILIKE $2 OR c.customer_name ILIKE $2))`;
 
-const ORDER = `ORDER BY CASE status WHEN 'CHANGE_REQUESTED' THEN 0 WHEN 'SUBMITTED' THEN 1 ELSE 2 END,
-                        CASE priority WHEN 'CRITICAL' THEN 0 WHEN 'URGENT' THEN 1 ELSE 2 END,
-                        COALESCE(submitted_at, created_at) DESC, request_number DESC, id`;
+// list sort (30 Dec 2026): last activity = the request's own lifecycle timestamps; priority where asked
+const order = (q: PurchaseMrListQueryDto) => `ORDER BY ${listOrder(q.sort, {
+  at: 'GREATEST(created_at, submitted_at, purchase_processing_started_at, closed_at)', id: 'id', priority: 'priority' })}`;
 
 @Injectable()
 export class MaterialRequestsDeskService {
@@ -58,7 +59,7 @@ export class MaterialRequestsDeskService {
       this.pg.query(`
         SELECT f.*, br03_can_engineer_edit(f.id) AS engineer_can_edit,
                ln.lines_count, cr.pending_change_requests, cr.latest_change_request_at
-          FROM (${filtered} ${ORDER} LIMIT $7 OFFSET $8) f
+          FROM (${filtered} ${order(q)} LIMIT $7 OFFSET $8) f
           JOIN LATERAL (
             SELECT count(*)::int AS lines_count FROM br03_material_request_lines l WHERE l.request_id = f.id) ln ON true
           JOIN LATERAL (
@@ -70,7 +71,7 @@ export class MaterialRequestsDeskService {
                  WHERE l.entity_id = x.id AND l.company_id = $1
                    AND l.entity_table = 'br03_material_change_requests' AND l.action = 'BR03_CHANGE_REQUEST_CREATED') a ON true
              WHERE x.material_request_id = f.id) cr ON true
-         ${ORDER}`, [...params, pageSize, offset]),
+         ${order(q)}`, [...params, pageSize, offset]),
     ]);
 
     const counts_by_status = Object.fromEntries(MR_STATUSES.map((s) => [s, 0])) as Record<MrStatus, number>;

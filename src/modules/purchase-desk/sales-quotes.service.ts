@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { Injectable } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, likeTerm, paging } from './purchase-desk.service';
@@ -97,10 +98,8 @@ export class SalesQuotesService {
        WHERE ($4::text[] IS NULL OR sales_stage = ANY($4))
          AND ($5::date IS NULL OR valid_until < $5::date)`;
     const params = [...baseParams, q.stage?.length ? q.stage : null, q.valid_until_before ?? null];
-    const order = `ORDER BY (sales_stage <> 'TO_SEND'),
-               CASE WHEN sales_stage = 'TO_SEND' THEN released_to_sales_at END ASC,
-               GREATEST(sent_at, responded_at) DESC NULLS LAST,
-               quote_number, quote_id`;
+    // list sort (30 Dec 2026): last activity = released to Sales / sent / latest customer response
+    const order = `ORDER BY ${listOrder(q.sort, { at: 'GREATEST(released_to_sales_at, sent_at, responded_at)', id: 'quote_id' })}`;
 
     const [counts, total, rows] = await Promise.all([
       this.pg.query<{ sales_stage: SalesStage; n: number }>(

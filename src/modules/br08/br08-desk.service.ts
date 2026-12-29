@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { Injectable } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, likeTerm, paging } from '../purchase-desk/purchase-desk.service';
@@ -78,7 +79,7 @@ export class Br08DeskService {
          AND ($3::uuid IS NULL OR c.id = $3) AND ($4::uuid IS NULL OR sj.id = $4)`;
     const params = [actor.companyId, likeTerm(q.search), q.customer_id ?? null, q.job_id ?? null];
     const [rows, total] = await Promise.all([
-      this.pg.query(`${base} ORDER BY c.customer_name, r.released_at, sj.job_number LIMIT $5 OFFSET $6`, [...params, pageSize, offset]),
+      this.pg.query(`${base} ORDER BY ${listOrder(q.sort, { at: 'GREATEST(sj.created_at, r.released_at)', id: 'sj.id', priority: 'sj.priority' })} LIMIT $5 OFFSET $6`, [...params, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${base}) x`, params),
     ]);
     return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize };
@@ -92,7 +93,7 @@ export class Br08DeskService {
     const stages = arr(q.stage);
     const [rows, total, counts] = await Promise.all([
       this.pg.query(`SELECT s.* FROM (${scoped}) s WHERE ($5::text[] IS NULL OR s.stage = ANY($5))
-                      ORDER BY s.created_at DESC, s.id LIMIT $6 OFFSET $7`, [...params, stages, pageSize, offset]),
+                      ORDER BY ${listOrder(q.sort, { at: 'GREATEST(s.created_at, s.dispatched_at)', id: 's.id' })} LIMIT $6 OFFSET $7`, [...params, stages, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${scoped}) s WHERE ($5::text[] IS NULL OR s.stage = ANY($5))`, [...params, stages]),
       this.pg.query<{ stage: string; n: number }>(`SELECT stage, count(*)::int AS n FROM (${scoped}) s GROUP BY stage`, params),
     ]);
@@ -109,7 +110,7 @@ export class Br08DeskService {
                      WHERE x.batch_status = 'DISPATCHED' AND x.jobs_count - x.invoiced_jobs - x.waived_jobs > 0 AND ${BATCH_SEARCH}`;
     const params = [actor.companyId, likeTerm(q.search)];
     const [rows, total] = await Promise.all([
-      this.pg.query(`SELECT y.*, y.id AS batch_id FROM (${scoped}) y ORDER BY y.dispatched_at, y.id LIMIT $3 OFFSET $4`,
+      this.pg.query(`SELECT y.*, y.id AS batch_id FROM (${scoped}) y ORDER BY ${listOrder(q.sort, { at: 'GREATEST(y.created_at, y.dispatched_at)', id: 'y.id' })} LIMIT $3 OFFSET $4`,
         [...params, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${scoped}) s`, params),
     ]);
@@ -131,7 +132,7 @@ export class Br08DeskService {
     const base = `
       SELECT i.id, i.invoice_number, i.invoice_type, i.bill_kind, i.invoice_status,
              to_char(i.invoice_date, 'YYYY-MM-DD') AS invoice_date, to_char(i.due_date, 'YYYY-MM-DD') AS due_date, i.credit_days,
-             i.issued_at, i.customer_id, i.customer_name, c.customer_code,
+             i.issued_at, GREATEST(i.issued_at, i.cancelled_at) AS last_activity_at, i.customer_id, i.customer_name, c.customer_code,
              i.total_paise::text AS total_paise, i.amount_paid_paise::text AS amount_paid_paise,
              (CASE WHEN i.invoice_status = 'CANCELLED' THEN 0 ELSE i.total_paise - i.amount_paid_paise END)::text AS balance_paise,
              (i.invoice_status IN ('ISSUED', 'PARTIALLY_PAID') AND i.due_date < br08_local_today(i.company_id)) AS overdue,
@@ -163,7 +164,7 @@ export class Br08DeskService {
         AND ($7::text IS NULL OR ($7 = 'true') = (x.invoice_status IN ('ISSUED', 'PARTIALLY_PAID')))`;
     const fParams = [...params, arr(q.status), q.open ?? null];
     const [rows, total, counts] = await Promise.all([
-      this.pg.query(`${filtered} ORDER BY x.issued_at DESC, x.id LIMIT $8 OFFSET $9`, [...fParams, pageSize, offset]),
+      this.pg.query(`${filtered} ORDER BY ${listOrder(q.sort, { at: 'x.last_activity_at', id: 'x.id' })} LIMIT $8 OFFSET $9`, [...fParams, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${filtered}) f`, fParams),
       this.pg.query<{ invoice_status: string; n: number }>(`SELECT invoice_status, count(*)::int AS n FROM (${base}) b GROUP BY invoice_status`, params),
     ]);

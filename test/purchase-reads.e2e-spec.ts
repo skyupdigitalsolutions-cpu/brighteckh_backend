@@ -96,13 +96,18 @@ describe('Purchase desk reads (G14-G22, B-1..B-3, C1-1, C2-1/2)', () => {
       });
     });
 
-    it('search by customer name / DC number; page_size + page walk newest first', async () => {
+    it('search by customer name / DC number; page_size + page walk newest first (last activity), priority sort', async () => {
       const both = await page(`/inward-receipts?search=${encodeURIComponent(`IT Customer ${RUN}`)}&page_size=1`, P());
       expect(both.total).toBe(2);
-      expect(both.rows.map((r) => r.id)).toEqual([s.jin.id]);
+      // list sort (30 Dec 2026): newest first by last activity on the receipt (jin2 was registered last), not by receipt_at
+      expect(both.rows.map((r) => r.id)).toEqual([s.jin2.id]);
+      expect(both.rows[0]).toMatchObject({ groups_count: 0, units_total: 0, units_verified: 0 });
       const p2 = await page(`/inward-receipts?search=${encodeURIComponent(`IT Customer ${RUN}`)}&page_size=1&page=2`, P());
-      expect(p2.rows.map((r) => r.id)).toEqual([s.jin2.id]);
-      expect(p2.rows[0]).toMatchObject({ groups_count: 0, units_total: 0, units_verified: 0 });
+      expect(p2.rows.map((r) => r.id)).toEqual([s.jin.id]);
+      // priority high -> low across the page boundary: the URGENT jin first
+      const pr1 = await page(`/inward-receipts?search=${encodeURIComponent(`IT Customer ${RUN}`)}&page_size=1&sort=priority_desc`, P());
+      const pr2 = await page(`/inward-receipts?search=${encodeURIComponent(`IT Customer ${RUN}`)}&page_size=1&page=2&sort=priority_desc`, P());
+      expect([...pr1.rows, ...pr2.rows].map((r) => r.id)).toEqual([s.jin.id, s.jin2.id]);
       const dc = await page(`/inward-receipts?search=DC-PR2-${RUN}`, P());
       expect(dc.rows.map((r) => r.id)).toEqual([s.jin2.id]);
     });

@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { Injectable } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, likeTerm, paging } from './purchase-desk.service';
@@ -41,7 +42,7 @@ export class EngineerReturnsDeskService {
     const kinds = q.kind && q.kind.length ? q.kind : null;
     const [rows, total, counts] = await Promise.all([
       this.pg.query<EngineerReturnRow>(`SELECT * FROM (${searched}) s WHERE ($3::text[] IS NULL OR s.kind = ANY($3))
-                      ORDER BY s.waiting_since, s.target_id LIMIT $4 OFFSET $5`, [...params, kinds, pageSize, offset]),
+                      ORDER BY ${listOrder(q.sort, { at: 's.waiting_since', id: 's.target_id' })} LIMIT $4 OFFSET $5`, [...params, kinds, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${searched}) s WHERE ($3::text[] IS NULL OR s.kind = ANY($3))`, [...params, kinds]),
       this.pg.query<{ kind: string; n: number }>(`SELECT kind, count(*)::int AS n FROM (${searched}) s GROUP BY kind`, params),
     ]);

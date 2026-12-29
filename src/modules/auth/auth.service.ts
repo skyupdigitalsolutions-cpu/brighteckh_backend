@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import {
   BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, UnauthorizedException,
 } from '@nestjs/common';
@@ -268,7 +269,7 @@ export class AuthService implements OnModuleInit {
          JOIN employee_credentials c ON c.employee_id=e.id
          LEFT JOIN employees rb ON rb.id=c.password_reset_by_id
         WHERE ${where}
-        ORDER BY e.is_active DESC, e.full_name, e.employee_code
+        ORDER BY ${listOrder(q.sort, { at: 'GREATEST(e.created_at, c.created_at, c.updated_at, c.password_changed_at, c.password_reset_at)', id: 'e.id' })}
         LIMIT $${params.length - 1} OFFSET $${params.length}`, params,
     )).rows;
     return { rows, total, page, page_size: size };

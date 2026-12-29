@@ -235,19 +235,17 @@ describe('Sales desk reads (G-S1 /sales/quotes, G-S2 sent fields)', () => {
       expect((await list('valid_until_before=2027-07-01&stage=AWAITING')).total).toBe(2);
     });
 
-    it('ordering: TO_SEND oldest release first, then latest of sent/responded desc, quote_number ties', async () => {
+    // list sort (30 Dec 2026, B-162): default newest first by last activity = latest of released to Sales / sent / responded
+    // (replaces the old "To send oldest release first" worklist order); oldest first = the reverse; the stage tabs still narrow.
+    it('ordering: newest first by latest of released / sent / responded; oldest first reverses it', async () => {
+      const touched = (r: any) => Math.max(...[r.released_to_sales_at, r.sent_at, r.latest_response?.responded_at]
+        .filter(Boolean).map((t: string) => Date.parse(t)));
       const p = await list('page_size=100');
-      expect(p.rows.slice(0, 3).map((r) => r.quote_id)).toEqual([s.q.to1.id, s.q.to2.id, s.q.rerel.id]);
-      const touched = (r: any) => Math.max(r.sent_at ? Date.parse(r.sent_at) : -Infinity,
-        r.latest_response ? Date.parse(r.latest_response.responded_at) : -Infinity);
-      const rest = p.rows.slice(3);
-      expect(rest.every((r) => r.sales_stage !== 'TO_SEND')).toBe(true);
-      for (let i = 1; i < rest.length; i++) {
-        const a = touched(rest[i - 1]); const b = touched(rest[i]);
-        expect(a > b || (a === b && rest[i - 1].quote_number < rest[i].quote_number)).toBe(true);
-      }
-      // exp got the last response of all the SENT quotes.
-      expect(rest[0].quote_id).toBe(s.q.exp.id);
+      for (let i = 1; i < p.rows.length; i++) expect(touched(p.rows[i - 1])).toBeGreaterThanOrEqual(touched(p.rows[i]));
+      const asc = await list('page_size=100&sort=updated_asc');
+      for (let i = 1; i < asc.rows.length; i++) expect(touched(asc.rows[i - 1])).toBeLessThanOrEqual(touched(asc.rows[i]));
+      expect([...asc.rows.map((r) => r.quote_id)].sort()).toEqual([...p.rows.map((r) => r.quote_id)].sort());
+      fails(await api('get', '/sales/quotes?sort=priority_desc', S()), 400, /no priority/);
     });
 
     it('pagination walks the same order', async () => {

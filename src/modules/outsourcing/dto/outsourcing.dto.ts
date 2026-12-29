@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
@@ -68,6 +69,8 @@ export class OutsourcingListQueryDto extends PageQueryDto {
   @IsOptional() @bool() @IsBoolean() overdue?: boolean;
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() vendor_id?: string;
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() job_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 // ------------------------------------------------------------------ responses
@@ -185,6 +188,8 @@ export class ExternalEngineerListQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ description: 'true = active only, false = inactive only; omitted = both' })
   @IsOptional() @bool() @IsBoolean() active?: boolean;
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() vendor_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class ExternalEngineerRow {

@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Min, ValidateIf } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
@@ -66,4 +67,6 @@ export const JOB_STATUSES = ['JOB_CREATED', 'AWAITING_ASSIGNMENT', 'ASSIGNED', '
 export class MyJobsQueryDto {
   @ApiPropertyOptional({ enum: JOB_STATUSES, description: 'Only jobs in this service_jobs.status (default: all)' })
   @IsOptional() @IsIn(JOB_STATUSES) status?: string;
+
+  @SortParam({ priority: true }) sort?: ListSort;
 }

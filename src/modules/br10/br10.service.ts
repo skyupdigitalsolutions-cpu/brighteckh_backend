@@ -1,3 +1,4 @@
+import { listOrder, type ListSort } from '../../common/list-sort';
 import {
   BadRequestException, ForbiddenException, HttpException, Injectable, NotFoundException,
 } from '@nestjs/common';
@@ -208,8 +209,9 @@ export class Br10Service {
       JOIN br10_report_catalogue rc ON rc.report_code=g.report_code
      WHERE (g.company_id=$1 OR g.target_company_id=$1)`;
 
-  async listGrants(actor: Actor) {
-    const r = await this.pg.query(`${Br10Service.GRANT_SELECT} ORDER BY g.created_at DESC LIMIT 1000`, [actor.companyId]);
+  async listGrants(actor: Actor, sort?: ListSort) {
+    const r = await this.pg.query(`${Br10Service.GRANT_SELECT}
+      ORDER BY ${listOrder(sort, { at: 'GREATEST(g.created_at, g.activated_at, g.revoked_at)', id: 'g.id' })} LIMIT 1000`, [actor.companyId]);
     return r.rows;
   }
 
@@ -217,7 +219,7 @@ export class Br10Service {
    * INACTIVE grants the caller can approve right now, with the approval kinds they can record. Mirrors the
    * br10_guard_approval trigger (017) clause by clause, so the list never offers an approval the DB would refuse.
    */
-  async pendingMyApproval(actor: Actor) {
+  async pendingMyApproval(actor: Actor, sort?: ListSort) {
     const r = await this.pg.query(`
       SELECT * FROM (
         SELECT x.*, ARRAY(
@@ -238,11 +240,11 @@ export class Br10Service {
                   AND NOT EXISTS (SELECT 1 FROM br10_grant_approvals a WHERE a.grant_id=g.id AND a.approved_by_id=$2)) x
       ) y
       WHERE cardinality(y.can_approve_kinds) > 0
-      ORDER BY y.created_at, y.id`, [actor.companyId, actor.id]);
+      ORDER BY ${listOrder(sort, { at: 'GREATEST(y.created_at, y.activated_at, y.revoked_at)', id: 'y.id' })}`, [actor.companyId, actor.id]);
     return r.rows;
   }
 
-  async listBindings(actor: Actor) {
+  async listBindings(actor: Actor, sort?: ListSort) {
     const r = await this.pg.query(`
       SELECT b.*, e.employee_code, e.full_name AS employee_name, e.role_code AS employee_role_code,
              e.is_active AS employee_is_active, cb.full_name AS created_by_name,
@@ -253,7 +255,7 @@ export class Br10Service {
         LEFT JOIN employees ab ON ab.id=b.activated_by_id
         LEFT JOIN employees rb ON rb.id=b.revoked_by_id
        WHERE b.company_id=$1
-       ORDER BY CASE b.status WHEN 'INACTIVE' THEN 0 WHEN 'ACTIVE' THEN 1 ELSE 2 END, e.full_name, b.created_at DESC
+       ORDER BY ${listOrder(sort, { at: 'GREATEST(b.created_at, b.activated_at, b.revoked_at)', id: 'b.id' })}
        LIMIT 1000`, [actor.companyId]);
     return r.rows;
   }

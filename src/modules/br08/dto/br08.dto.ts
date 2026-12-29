@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -84,6 +85,8 @@ export class ListInvoicesQueryDto {
   @ApiPropertyOptional({ enum: ['ISSUED', 'PARTIALLY_PAID', 'PAID', 'CANCELLED'] })
   @IsOptional() @IsIn(['ISSUED', 'PARTIALLY_PAID', 'PAID', 'CANCELLED']) status?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() customer_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 /** Company invoicing profile. Prefix/state/GSTIN freeze once documents exist (DB trigger). */
@@ -128,4 +131,6 @@ export class ListReceiptsQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) page_size?: number;
   @ApiPropertyOptional({ maxLength: 100, description: 'payment_reference, customer name / code, payment mode' })
   @IsOptional() @IsString() @MaxLength(100) search?: string;
+
+  @SortParam() sort?: ListSort;
 }

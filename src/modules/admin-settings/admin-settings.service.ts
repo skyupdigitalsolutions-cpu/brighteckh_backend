@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
@@ -308,7 +309,7 @@ export class AdminSettingsService {
     const [total, rows] = await Promise.all([
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM assemblies a ${where}`, params),
       this.pg.query(`${AdminSettingsService.WARRANTY_SQL} ${where}
-        ORDER BY (a.warranty_months IS NULL), a.assembly_code LIMIT $3 OFFSET $4`, [...params, pageSize, (page - 1) * pageSize]),
+        ORDER BY ${listOrder(q.sort, { at: 'GREATEST(a.created_at, a.decided_at)', id: 'a.id' })} LIMIT $3 OFFSET $4`, [...params, pageSize, (page - 1) * pageSize]),
     ]);
     return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize, default_months: DEFAULT_WARRANTY_MONTHS };
   }

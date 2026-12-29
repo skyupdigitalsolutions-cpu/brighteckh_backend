@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
@@ -227,7 +228,7 @@ export class OutsourcingService {
                    AND ($3::boolean IS NULL OR x.is_active = $3) AND ($4::uuid IS NULL OR x.vendor_id = $4)`;
     const args = [actor.companyId, likeTerm(q.search), q.active ?? null, q.vendor_id ?? null];
     const [rows, total] = await Promise.all([
-      this.pg.query(`${this.engineerSelect} WHERE ${where} ORDER BY x.is_active DESC, x.full_name, x.id LIMIT $5 OFFSET $6`,
+      this.pg.query(`${this.engineerSelect} WHERE ${where} ORDER BY ${listOrder(q.sort, { at: 'GREATEST(x.created_at, x.updated_at)', id: 'x.id' })} LIMIT $5 OFFSET $6`,
         [...args, pageSize, offset]),
       this.pg.query(`SELECT count(*)::int AS n FROM br02_external_engineers x JOIN fdn_suppliers s ON s.id = x.vendor_id WHERE ${where}`, args),
     ]);
@@ -303,8 +304,9 @@ export class OutsourcingService {
     const [rows, total, counts] = await Promise.all([
       this.pg.query(
         `${ROW_SQL} ${FROM_SQL} WHERE ${filt}
-          ORDER BY CASE o.status WHEN 'PLANNED' THEN 0 WHEN 'SENT' THEN 1 WHEN 'IN_PROGRESS' THEN 1 WHEN 'RECEIVED_BACK' THEN 2 ELSE 3 END,
-                   o.expected_return_date, o.created_at DESC, o.id
+          ORDER BY ${listOrder(q.sort, {
+            at: 'GREATEST(o.created_at, o.dispatched_at, o.in_progress_at, o.received_at, o.vendor_invoice_recorded_at, o.cancelled_at)',
+            id: 'o.id' })}
           LIMIT $7 OFFSET $8`, [...args, pageSize, offset]),
       this.pg.query(`SELECT count(*)::int AS n ${FROM_SQL} WHERE ${filt}`, args),
       this.pg.query(

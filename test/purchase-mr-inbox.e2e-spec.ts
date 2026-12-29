@@ -149,6 +149,16 @@ describe('Purchase MR inbox (GET /purchase/material-requests)', () => {
     });
   });
 
+  // list sort (30 Dec 2026, B-162): default newest first by last activity (created / submitted / processing started / closed),
+  // replacing the old "change requests first" worklist order; priority sort = CRITICAL > URGENT > NORMAL, then newest.
+  const act = (r: any) => Math.max(...[r.created_at, r.submitted_at, r.purchase_processing_started_at, r.closed_at]
+    .filter(Boolean).map((t: string) => new Date(t).getTime()));
+  const RANK: Record<string, number> = { CRITICAL: 3, URGENT: 2, NORMAL: 1 };
+  const sortedBy = (rows: any[], cmp: (a: any, b: any) => number) => {
+    for (let i = 1; i < rows.length; i++) expect(cmp(rows[i - 1], rows[i])).toBeLessThanOrEqual(0);
+  };
+  const newestFirst = (a: any, b: any) => act(b) - act(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
   describe('scope, counts, ordering', () => {
     it('search=<RUN> returns exactly this file\'s 9 MRs, DRAFT included', async () => {
       const p = await list(`search=${RUN}&page_size=100`);
@@ -172,15 +182,18 @@ describe('Purchase MR inbox (GET /purchase/material-requests)', () => {
       expect(Object.keys((await list(`search=${enc(`no-such-${RUN}`)}`)).counts_by_status).sort()).toEqual([...STATUSES].sort());
     });
 
-    it('order: CHANGE_REQUESTED, SUBMITTED, rest; then CRITICAL > URGENT > NORMAL; then submitted_at/created_at desc', async () => {
+    it('order: default newest first by last activity; oldest first; priority high -> low then newest', async () => {
       const p = await list(`search=${RUN}&page_size=100`);
-      // Head is fully determined by status group + priority.
-      expect(ids(p).slice(0, 5)).toEqual([s.cr, s.b, s.sub, s.closed, s.crRev]);
-      // Tail = the NORMAL "rest" rows (draft, proc, ret, wd), by COALESCE(submitted_at, created_at) desc.
-      const tail = p.rows.slice(5);
-      expect(tail.map((r) => r.id).sort()).toEqual([s.draft, s.proc, s.ret, s.wd].sort());
-      const key = (r: any) => new Date(r.submitted_at ?? r.created_at).getTime();
-      for (let i = 1; i < tail.length; i++) expect(key(tail[i - 1])).toBeGreaterThanOrEqual(key(tail[i]));
+      expect(ids(p).sort()).toEqual([...s.all].sort());
+      sortedBy(p.rows, newestFirst);
+      expect(ids(await list(`search=${RUN}&page_size=100&sort=updated_desc`))).toEqual(ids(p));
+      const asc = await list(`search=${RUN}&page_size=100&sort=updated_asc`);
+      sortedBy(asc.rows, (a, b) => act(a) - act(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const pr = await list(`search=${RUN}&page_size=100&sort=priority_desc`);
+      sortedBy(pr.rows, (a, b) => RANK[b.priority] - RANK[a.priority] || newestFirst(a, b));
+      expect(pr.rows.slice(0, 3).map((r: any) => r.id).sort()).toEqual([s.cr, s.b, s.closed].sort()); // the 3 CRITICAL requests first
+      const pra = await list(`search=${RUN}&page_size=100&sort=priority_asc`);
+      sortedBy(pra.rows, (a, b) => RANK[a.priority] - RANK[b.priority] || newestFirst(a, b));
     });
 
     it('paging: page_size=4 pages concatenate to the full ordered list; total is all pages', async () => {
@@ -204,7 +217,8 @@ describe('Purchase MR inbox (GET /purchase/material-requests)', () => {
   describe('filters + search', () => {
     it('status (csv)', async () => {
       const p = await list(`search=${RUN}&status=SUBMITTED,CHANGE_REQUESTED`);
-      expect(ids(p)).toEqual([s.cr, s.b, s.sub]);
+      expect([...ids(p)].sort()).toEqual([s.cr, s.b, s.sub].sort());
+      sortedBy(p.rows, newestFirst);
       expect((await list(`search=${RUN}&status=DRAFT`)).rows.map((r) => r.id)).toEqual([s.draft]);
       expect([...ids(await list(`search=${RUN}&status=RETURNED,WITHDRAWN,CLOSED`))].sort()).toEqual([s.ret, s.wd, s.closed].sort());
     });

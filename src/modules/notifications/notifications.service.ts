@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { resolveStale } from './resolve-stale';
 import type { PoolClient } from 'pg';
@@ -58,7 +59,7 @@ export class NotificationsService {
     const [rows, counts] = await Promise.all([
       this.pg.query(
         `SELECT id, notif_type, title, body, entity_table, entity_id, link, created_at, read_at, resolved_at, resolved_reason
-           FROM user_notifications WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`,
+           FROM user_notifications WHERE ${where} ORDER BY ${listOrder(q.sort, { at: 'created_at', id: 'id' })} LIMIT $3 OFFSET $4`,
         [a.id, a.companyId, size, (page - 1) * size]),
       this.pg.query(
         `SELECT count(*) FILTER (WHERE ${q.unread ? 'read_at IS NULL' : 'true'})::int AS total,
@@ -132,7 +133,7 @@ export class NotificationsService {
     const rows = (await this.pg.query(
       `SELECT id, event_code, recipient_kind, recipient_name, status, status_reason, channel, entity_table, entity_id, payload,
               created_at, processed_at
-         FROM notification_outbox WHERE ${where} ORDER BY created_at DESC, id DESC
+         FROM notification_outbox WHERE ${where} ORDER BY ${listOrder(q.sort, { at: 'GREATEST(created_at, processed_at)', id: 'id' })}
         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, size, (page - 1) * size])).rows;
     return { rows, total, page, page_size: size };
   }

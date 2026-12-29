@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsUUID } from 'class-validator';
 import { PageQueryDto } from './purchase-desk.dto';
@@ -39,6 +40,8 @@ export class PurchasePoListQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ format: 'uuid', description: 'Only POs with this supplier_id (fdn_suppliers.id)' })
   @IsOptional() @IsUUID() supplier_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 // ---------------------------------------------------------------- response

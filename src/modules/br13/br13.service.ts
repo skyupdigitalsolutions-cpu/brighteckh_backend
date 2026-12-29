@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import {
   BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException,
 } from '@nestjs/common';
@@ -288,7 +289,9 @@ export class Br13Service {
         LEFT JOIN LATERAL br06_po_supplier_refs(p.id) sr ON true
         LEFT JOIN employees re ON re.id = s.registered_by_id
        WHERE s.company_id = $1 AND ($2::uuid IS NULL OR s.po_id = $2) AND ($3::uuid IS NULL OR s.id = $3)
-       ORDER BY s.registered_at DESC, s.id`, [actor.companyId, q.po_id ?? null, id ?? null])).rows;
+       ORDER BY ${listOrder(q.sort, { at: `GREATEST(s.registered_at,
+                   (SELECT max(x.posted_at) FROM br08_supplier_ap_postings x WHERE x.supplier_invoice_ref_id = s.id))`, id: 's.id' })}`,
+      [actor.companyId, q.po_id ?? null, id ?? null])).rows;
   }
 
   async listApRequests(q: ListApRequestsQueryDto, actor: Actor, id?: string) {
@@ -309,7 +312,8 @@ export class Br13Service {
         LEFT JOIN employees pe ON pe.id = p.posted_by_id
        WHERE r.company_id = $1 AND ($2::text IS NULL OR r.status = $2) AND ($3::uuid IS NULL OR r.case_id = $3)
          AND ($4::uuid IS NULL OR r.id = $4)
-       ORDER BY (r.status = 'REQUESTED') DESC, r.requested_at DESC, r.id`,
+       ORDER BY ${listOrder(q.sort, { at: `GREATEST(r.requested_at,
+                   (SELECT max(x.posted_at) FROM br08_supplier_ap_postings x WHERE x.ap_request_id = r.id))`, id: 'r.id' })}`,
     [actor.companyId, q.status ?? null, q.case_id ?? null, id ?? null])).rows;
   }
 
@@ -351,7 +355,9 @@ export class Br13Service {
                (SELECT count(*)::int FROM br13_case_lines l WHERE l.case_id = c.id) AS lines_count,
                (SELECT count(*)::int FROM br13_disputes d WHERE d.case_id = c.id AND d.status = 'OPEN') AS open_disputes,
                CASE WHEN c.status = 'AUTHORISED' THEN br13_closure_blocker(c.id) END AS closure_blocker
-          ${from} WHERE ${where} ORDER BY c.registered_at DESC, c.id DESC LIMIT $5 OFFSET $6`,
+          ${from} WHERE ${where}
+         ORDER BY ${listOrder(q.sort, { at: 'GREATEST(c.registered_at, c.decided_at, c.closed_at)', id: 'c.id' })}
+         LIMIT $5 OFFSET $6`,
       [...params, pageSize, (page - 1) * pageSize]),
     ]);
     return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize };

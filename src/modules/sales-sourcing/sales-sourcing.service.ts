@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
@@ -92,8 +93,13 @@ export class SalesSourcingService {
     const [rows, total, counts] = await Promise.all([
       this.pg.query(
         `SELECT x.* FROM (${ENQUIRY_ROW_SQL}) x WHERE ${filt}
-          ORDER BY (x.stage IN ('QUOTED','CANCELLED')), x.overdue DESC,
-                   CASE WHEN x.stage IN ('QUOTED','CANCELLED') THEN NULL ELSE x.created_at END ASC NULLS LAST, x.created_at DESC, x.id
+          ORDER BY ${listOrder(q.sort, {
+            // last activity = enquiry registered / supplier quote recorded / customer quotation started
+            at: `GREATEST(x.created_at,
+                  (SELECT max(h.created_at) FROM br04_supplier_offer_headers h JOIN br11_enquiry_rfqs er ON er.rfq_id = h.rfq_id
+                    WHERE er.enquiry_id = x.id),
+                  (SELECT max(sq.created_at) FROM br11_sale_quotations sq WHERE sq.enquiry_id = x.id))`,
+            id: 'x.id' })}
           LIMIT $4 OFFSET $5`, [...args, pageSize, offset]),
       this.pg.query(`SELECT count(*)::int AS n FROM (${ENQUIRY_ROW_SQL}) x WHERE ${filt}`, args),
       this.pg.query(`SELECT x.stage, count(*)::int AS n FROM (${ENQUIRY_ROW_SQL}) x WHERE ${search} GROUP BY x.stage`, [actor.companyId, like]),

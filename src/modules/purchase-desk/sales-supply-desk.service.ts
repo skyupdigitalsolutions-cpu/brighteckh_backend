@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { Injectable } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, likeTerm, paging } from './purchase-desk.service';
@@ -57,6 +58,7 @@ export class SalesSupplyDeskService {
     return this.page(`
       SELECT e.id, e.enquiry_number, e.customer_id, c.customer_name, c.customer_code, e.enquiry_channel, e.enquiry_details,
              e.status, e.sales_owner_id, so.full_name AS sales_owner_name, e.created_at,
+             GREATEST(e.created_at, (SELECT max(x.created_at) FROM br11_sale_quotations x WHERE x.enquiry_id = e.id)) AS last_activity_at,
              (SELECT count(*)::int FROM br11_enquiry_lines l WHERE l.enquiry_id = e.id) AS line_count,
              (SELECT count(*)::int FROM br11_sale_quotations sq WHERE sq.enquiry_id = e.id) AS quote_count,
              lq.id AS latest_quote_id, lq.quote_number AS latest_quote_number,
@@ -69,7 +71,7 @@ export class SalesSupplyDeskService {
        WHERE e.company_id = $1
          AND ($2::text IS NULL OR e.enquiry_number ILIKE $2 OR c.customer_name ILIKE $2 OR c.customer_code ILIKE $2
               OR e.enquiry_details ILIKE $2)`,
-    q, ENQUIRY_STATUSES, q.status, 'created_at DESC, enquiry_number DESC', 'counts_by_status', actor);
+    q, ENQUIRY_STATUSES, q.status, listOrder(q.sort, { at: 'last_activity_at', id: 'id' }), 'counts_by_status', actor);
   }
 
   /** GET /sales-supply/quotes */
@@ -104,7 +106,7 @@ export class SalesSupplyDeskService {
                   OR en.enquiry_number ILIKE $2)
         ) x
       ) y`,
-    q, QUOTE_STAGES, q.stage, 'last_activity_at DESC, quote_number DESC', 'counts_by_stage', actor);
+    q, QUOTE_STAGES, q.stage, listOrder(q.sort, { at: 'last_activity_at', id: 'quote_id' }), 'counts_by_stage', actor);
   }
 
   /** GET /sales-supply/orders */
@@ -151,7 +153,9 @@ export class SalesSupplyDeskService {
               OR sq.quote_number ILIKE $2 OR o.customer_order_reference ILIKE $2)
          AND ($3::boolean IS NULL
               OR (pc.advance_kind IS NOT NULL AND pc.advance_kind <> 'NOT_REQUIRED' AND pc.finance_confirmed_at IS NULL) = $3)`,
-    q, ORDER_STATUSES, q.status, 'created_at DESC, id DESC', 'counts_by_status', actor, [q.advance_pending ?? null]);
+    q, ORDER_STATUSES, q.status,
+    listOrder(q.sort, { at: 'GREATEST(created_at, verified_at, closed_at, payment_terms_recorded_at, advance_confirmed_at)', id: 'id' }),
+    'counts_by_status', actor, [q.advance_pending ?? null]);
   }
 
   /**
@@ -246,7 +250,7 @@ export class SalesSupplyDeskService {
          AND ($2::text IS NULL OR o.sales_order_number ILIKE $2 OR c.customer_name ILIKE $2 OR c.customer_code ILIKE $2)
       ) y`,
     q, INVOICE_READINESS, q.readiness,
-    `CASE bucket WHEN 'READY' THEN 0 WHEN 'WAITING' THEN 1 ELSE 2 END, trigger_event_at DESC NULLS LAST, sales_order_number`,
+    listOrder(q.sort, { at: 'trigger_event_at', id: 'sales_order_id' }),
     'counts_by_readiness', actor, [usable && !configBlock, trigger, configBlock]);
 
     return {
@@ -290,6 +294,7 @@ export class SalesSupplyDeskService {
                            JOIN br11_sales_order_lines sl ON sl.id = ol.sales_order_line_id
                            JOIN br11_sales_orders so ON so.id = sl.sales_order_id
                           WHERE ol.outward_batch_id = b.id AND so.sales_order_number ILIKE $2))`,
-    q, OUTWARD_STATUSES, q.status, 'created_at DESC, id DESC', 'counts_by_status', actor);
+    q, OUTWARD_STATUSES, q.status, listOrder(q.sort, { at: 'GREATEST(created_at, dispatched_at, latest_tracking_at)', id: 'id' }),
+    'counts_by_status', actor);
   }
 }

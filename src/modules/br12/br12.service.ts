@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import {
   BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException,
 } from '@nestjs/common';
@@ -378,7 +379,9 @@ export class Br12Service {
                (SELECT count(*)::int FROM br12_return_lines l WHERE l.return_case_id = c.id) AS lines_count,
                (SELECT trim_scale(COALESCE(sum(l.requested_qty),0))::text FROM br12_return_lines l WHERE l.return_case_id = c.id) AS requested_qty,
                CASE WHEN c.status IN ('CLOSED','CANCELLED') THEN NULL ELSE br12_closure_blocker(c.id) END AS closure_blocker
-          ${from} WHERE ${where} ORDER BY c.registered_at DESC, c.id DESC LIMIT $4 OFFSET $5`,
+          ${from} WHERE ${where}
+         ORDER BY ${listOrder(q.sort, { at: 'GREATEST(c.registered_at, c.decided_at, c.last_delivered_at, c.closed_at)', id: 'c.id' })}
+         LIMIT $4 OFFSET $5`,
       [...params, pageSize, (page - 1) * pageSize]),
     ]);
     return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize };

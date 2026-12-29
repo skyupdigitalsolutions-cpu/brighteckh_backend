@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsOptional, IsUUID } from 'class-validator';
@@ -25,6 +26,8 @@ export class StoresQuarantineQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ type: String, example: 'HELD', description: `Hold type (comma-separated; ${HOLD_TYPES.join(', ')}). Omitted = both.` })
   @apply(csvArray(HOLD_TYPES))
   hold_type?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 export class StoresInventoryItemsQueryDto extends PageQueryDto {

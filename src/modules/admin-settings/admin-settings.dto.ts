@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -195,6 +196,8 @@ export class WarrantyTermsQueryDto {
   @IsOptional() @IsString() @MaxLength(100) search?: string;
   @ApiPropertyOptional({ enum: ['true', 'false'], description: 'true = only assemblies with their own term' })
   @IsOptional() @IsIn(['true', 'false']) only_set?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class WarrantyTermDto {

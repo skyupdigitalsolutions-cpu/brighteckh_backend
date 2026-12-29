@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, IsUUID, Matches } from 'class-validator';
 
@@ -62,4 +63,9 @@ export class AuthorityDto {
   @ApiProperty({ enum: ROLES, nullable: true, description: 'null = unassign (restricted grants blocked again)' })
   @IsOptional() @IsIn(ROLES) approver_role_code?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsString() note?: string;
+}
+
+/** GET /mis/role-bindings, /mis/report-grants(/pending-my-approval): list sort only (30 Dec 2026). */
+export class Br10ListSortQueryDto {
+  @SortParam() sort?: ListSort;
 }

@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import {
   BadRequestException, ForbiddenException, HttpException, Injectable, NotFoundException,
 } from '@nestjs/common';
@@ -348,7 +349,7 @@ export class Br08Service {
           JOIN LATERAL (SELECT COALESCE(sum(pc.required_amount_paise), 0)::bigint AS used
                           FROM br11_order_payment_conditions pc WHERE pc.br08_receipt_id = r.id) adv ON true
          WHERE ${where}
-         ORDER BY r.received_on DESC, r.recorded_at DESC, r.id
+         ORDER BY ${listOrder(q.sort, { at: 'r.recorded_at', id: 'r.id' })}
          LIMIT $4 OFFSET $5`, [...params, pageSize, (page - 1) * pageSize]),
     ]);
     return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize };
@@ -358,7 +359,7 @@ export class Br08Service {
     const r = await this.pg.query(
       `SELECT * FROM br08_invoices
         WHERE company_id=$1 AND ($2::text IS NULL OR invoice_status=$2) AND ($3::uuid IS NULL OR customer_id=$3)
-        ORDER BY issued_at DESC LIMIT 200`,
+        ORDER BY ${listOrder(q.sort, { at: 'GREATEST(issued_at, cancelled_at)', id: 'id' })} LIMIT 200`,
       [actor.companyId, q.status ?? null, q.customer_id ?? null],
     );
     return r.rows;

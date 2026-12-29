@@ -24,6 +24,7 @@ describe('Purchase Stock desk (GET /stock/*)', () => {
   const ITEM_KEYS = [
     'id', 'item_code', 'standard_name', 'short_description', 'record_type', 'base_uom', 'stock_flag', 'status', 'cc', 'ss', 'tt',
     'use_case', 'created_at', 'created_by_name', 'tech_approved_at', 'tech_approved_by_name', 'bom_usage_count',
+    'hsn_tax', 'hsn_valid', 'part_number', 'manufacturer', // HSN flag (29 Dec 2026), Item Master part number (057)
   ];
   const ASM_KEYS = [
     'id', 'assembly_code', 'standard_name', 'assembly_type', 'oem_compatibility', 'bom_status', 'repairable', 'saleable', 'status',

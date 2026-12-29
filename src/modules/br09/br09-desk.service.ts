@@ -1,3 +1,4 @@
+import { listOrder } from '../../common/list-sort';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PgService } from '../../common/database/pg.service';
 import { Actor, likeTerm, paging } from '../purchase-desk/purchase-desk.service';
@@ -31,6 +32,8 @@ export class Br09DeskService {
       SELECT c.id, c.case_number, c.case_status, c.complaint_type, c.channel, c.priority, c.customer_id, cu.customer_name, cu.customer_code,
              c.contact_name, c.fault_description, c.customer_reference, c.original_job_id, oj.job_number AS original_job_number,
              c.warranty_status, to_char(c.warranty_end_date, 'YYYY-MM-DD') AS warranty_end_date, c.registered_at,
+             GREATEST(c.registered_at, c.matched_at, c.review_started_at, c.held_at, c.last_resumed_at, c.closed_at, c.cancelled_at)
+               AS last_activity_at,
              rb.full_name AS registered_by_name, ab.full_name AS assigned_to_name,
              (SELECT count(*)::int FROM br09_case_repeat_jobs rj WHERE rj.case_id = c.id) AS repeat_jobs,
              (SELECT d.resolution FROM br09_claim_decisions d WHERE d.case_id = c.id AND d.is_current) AS current_resolution,
@@ -53,8 +56,7 @@ export class Br09DeskService {
       this.pg.query(`
         SELECT f.*, CASE WHEN f.case_status IN ('CLOSED', 'CANCELLED') THEN NULL ELSE br09_closure_blocker(f.id) END AS closure_blocker
           FROM (${filtered}) f
-         ORDER BY (f.case_status IN ('CLOSED', 'CANCELLED')), CASE f.priority WHEN 'CRITICAL' THEN 0 WHEN 'URGENT' THEN 1 ELSE 2 END,
-                  f.registered_at DESC, f.id
+         ORDER BY ${listOrder(q.sort, { at: 'f.last_activity_at', id: 'f.id', priority: 'f.priority' })}
          LIMIT $6 OFFSET $7`, [...fParams, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${filtered}) f`, fParams),
       this.pg.query<{ case_status: string; n: number }>(`SELECT case_status, count(*)::int AS n FROM (${base}) b GROUP BY case_status`, params),
@@ -95,7 +97,7 @@ export class Br09DeskService {
               OR u.serial_number ILIKE $3)`;
     const params = [actor.companyId, customerId, likeTerm(q.search)];
     const [rows, total] = await Promise.all([
-      this.pg.query(`SELECT x.* FROM (${base}) x ORDER BY x.dispatch_date DESC, x.job_number LIMIT $4 OFFSET $5`, [...params, pageSize, offset]),
+      this.pg.query(`SELECT x.* FROM (${base}) x ORDER BY ${listOrder(q.sort, { at: 'x.dispatch_date', id: 'x.job_id' })} LIMIT $4 OFFSET $5`, [...params, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${base}) x`, params),
     ]);
     return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize };
@@ -125,7 +127,7 @@ export class Br09DeskService {
          AND ($4::text IS NULL OR sj.job_number ILIKE $4 OR ir.jin_number ILIKE $4 OR a.assembly_name ILIKE $4 OR u.serial_number ILIKE $4)`;
     const params = [actor.companyId, c.customer_id, c.original_job_id, likeTerm(q.search)];
     const [rows, total] = await Promise.all([
-      this.pg.query(`SELECT x.* FROM (${base}) x ORDER BY x.created_at DESC, x.job_number LIMIT $5 OFFSET $6`, [...params, pageSize, offset]),
+      this.pg.query(`SELECT x.* FROM (${base}) x ORDER BY ${listOrder(q.sort, { at: 'x.created_at', id: 'x.job_id' })} LIMIT $5 OFFSET $6`, [...params, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${base}) x`, params),
     ]);
     return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize };
@@ -154,7 +156,7 @@ export class Br09DeskService {
     const filtered = `SELECT x.* FROM (${base}) x WHERE ($3::text[] IS NULL OR x.request_status = ANY($3))`;
     const fParams = [...params, arr(q.status)];
     const [rows, total, counts] = await Promise.all([
-      this.pg.query(`${filtered} ORDER BY (x.request_status <> 'REQUESTED'), x.requested_at DESC, x.id LIMIT $4 OFFSET $5`,
+      this.pg.query(`${filtered} ORDER BY ${listOrder(q.sort, { at: 'GREATEST(x.requested_at, x.resolved_at)', id: 'x.id' })} LIMIT $4 OFFSET $5`,
         [...fParams, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${filtered}) f`, fParams),
       this.pg.query<{ request_status: string; n: number }>(`SELECT request_status, count(*)::int AS n FROM (${base}) b GROUP BY request_status`, params),
@@ -167,13 +169,15 @@ export class Br09DeskService {
   async engineerAssessments(q: EngineerAssessmentsQueryDto, actor: Actor): Promise<EngineerAssessmentsPage> {
     const { page, pageSize, offset } = paging(q);
     const base = `
-      SELECT c.id AS case_id, c.case_number, c.case_status, c.complaint_type, c.fault_description, cu.customer_name,
+      SELECT c.id AS case_id, c.case_number, c.case_status, c.priority, c.complaint_type, c.fault_description, cu.customer_name,
              rj.repeat_job_id, sj.job_number, l.repeat_ref, oj.job_number AS original_job_number, a.assembly_name, u.serial_number,
              (SELECT count(*)::int FROM br09_technical_assessments t WHERE t.case_id = c.id AND t.repeat_job_id = rj.repeat_job_id)
                AS assessments,
              (SELECT t.outcome FROM br09_technical_assessments t WHERE t.case_id = c.id AND t.repeat_job_id = rj.repeat_job_id
                ORDER BY t.assessed_at DESC LIMIT 1) AS latest_outcome,
-             rj.linked_at
+             rj.linked_at,
+             GREATEST(rj.linked_at, (SELECT max(t.assessed_at) FROM br09_technical_assessments t
+                                      WHERE t.case_id = c.id AND t.repeat_job_id = rj.repeat_job_id)) AS last_activity_at
         FROM br09_case_repeat_jobs rj
         JOIN br09_support_cases c ON c.id = rj.case_id
         JOIN customers cu ON cu.id = c.customer_id
@@ -188,7 +192,7 @@ export class Br09DeskService {
     const filtered = `SELECT x.* FROM (${base}) x WHERE ($4::text IS NULL OR ($4 = 'true') = (x.assessments = 0))`;
     const fParams = [...params, q.pending ?? null];
     const [rows, total] = await Promise.all([
-      this.pg.query(`${filtered} ORDER BY (x.assessments > 0), x.linked_at, x.case_number LIMIT $5 OFFSET $6`, [...fParams, pageSize, offset]),
+      this.pg.query(`${filtered} ORDER BY ${listOrder(q.sort, { at: 'x.last_activity_at', id: 'x.case_id', priority: 'x.priority' })}, x.repeat_job_id LIMIT $5 OFFSET $6`, [...fParams, pageSize, offset]),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${filtered}) f`, fParams),
     ]);
     return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize };

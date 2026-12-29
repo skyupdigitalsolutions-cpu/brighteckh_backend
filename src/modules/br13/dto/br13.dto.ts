@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -66,6 +67,8 @@ export class ListSupplierReturnsQueryDto {
   @ApiPropertyOptional({ enum: CASE_STATUSES }) @IsOptional() @IsIn(CASE_STATUSES) status?: string;
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() po_id?: string;
   @ApiPropertyOptional({ description: 'Case no., PO no., GRN no., supplier name' }) @optText(100) search?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class SupplierReturnDecisionDto {
@@ -191,6 +194,8 @@ export class SupplierInvoiceDto {
 
 export class ListSupplierInvoicesQueryDto {
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() po_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class ApRequestDto {
@@ -201,6 +206,8 @@ export class ApRequestDto {
 export class ListApRequestsQueryDto {
   @ApiPropertyOptional({ enum: AP_STATUSES }) @IsOptional() @IsIn(AP_STATUSES) status?: string;
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() case_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class ApPostingDto {

@@ -1,3 +1,4 @@
+import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsUUID } from 'class-validator';
 import { PageQueryDto } from '../../purchase-desk/dto/purchase-desk.dto';
@@ -24,6 +25,8 @@ export class SupportCaseListQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ enum: ['true', 'false'], description: 'true = no original job matched yet (Purchase matching queue)' })
   @IsOptional() @IsIn(['true', 'false']) unmatched?: string;
+
+  @SortParam({ priority: true }) sort?: ListSort;
 }
 
 export class SupportCaseListRow {
@@ -70,6 +73,8 @@ export class CustomerJobsQueryDto extends PageQueryDto {
 
   @ApiPropertyOptional({ format: 'uuid', description: "Use this case's customer" })
   @IsOptional() @IsUUID() case_id?: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class CustomerJobRow {
@@ -98,6 +103,8 @@ export class CustomerJobsPage {
 
 export class RepeatCandidatesQueryDto extends PageQueryDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID() case_id!: string;
+
+  @SortParam() sort?: ListSort;
 }
 
 export class RepeatCandidateRow {
@@ -133,6 +140,8 @@ export class CnRequestListQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ type: String, example: 'REQUESTED', description: `Status (comma-separated; ${CN_REQUEST_STATUSES.join(', ')})` })
   @apply(csvArray(CN_REQUEST_STATUSES))
   status?: string[];
+
+  @SortParam() sort?: ListSort;
 }
 
 export class CnRequestRow {
@@ -170,6 +179,8 @@ export class CnRequestPage {
 export class EngineerAssessmentsQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ enum: ['true', 'false'], description: 'true = only repeat jobs with no assessment yet' })
   @IsOptional() @IsIn(['true', 'false']) pending?: string;
+
+  @SortParam({ priority: true }) sort?: ListSort;
 }
 
 export class EngineerAssessmentRow {
