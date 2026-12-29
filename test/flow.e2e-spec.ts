@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import request from 'supertest';
 import {
-  uniqueGstin, api, balances, BASE, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, forgedToken, invoiceReminder, ok, otherCompany, RUN, setupFixtures, tokenFor,
+  uniqueGstin, api, balances, BASE, bridge, createItem, db, dbRejects, employeeIn, Fixtures, fails, forgedToken, invoiceReminder, masterSupplier, ok, otherCompany, RUN, setupFixtures, tokenFor,
 } from './helpers';
 
 /**
@@ -225,12 +225,45 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect((await ns()).primary).toMatchObject({ key: 'CREATE_RFQ', role: 'PURCHASE', href: `/p/jobs/${s.job}/sourcing` });
     });
 
-    it('RFQ + supplier offer, marked valid manually', async () => {
+    it('RFQ "Send to supplier" (058): Supplier Master pick, request logged to the outbox (not sent), offer recorded by hand + marked valid', async () => {
       const sh = ok(await api('get', `/jobs/${s.job}/shortages`, P()));
       const rfq = ok(await api('post', `/jobs/${s.job}/rfqs`, P(), {
         lines: [{ shortage_source_id: sh[0].id, technical_specification: '470uF 450V 105C' }],
       }));
-      const inv = ok(await api('post', `/rfqs/${rfq.id}/supplier-invites`, P(), { supplier_name_snapshot: `IT Supplier ${RUN}` }));
+      s.rfq = rfq.id;
+      // Next step on the job: the draft RFQ must be sent first (same SEND_RFQ key as the sales enquiry)
+      expect((await ns()).primary).toMatchObject({ key: 'SEND_RFQ', role: 'PURCHASE', label: 'Send to supplier',
+        href: `/p/rfqs/${rfq.id}?tab=suppliers&action=invite` });
+      const sup = await masterSupplier(P(), 'RFQ');
+      // no free-typed supplier any more: the old body and an unknown supplier are refused
+      fails(await api('post', `/rfqs/${rfq.id}/supplier-invites`, P(), { supplier_name_snapshot: `IT Supplier ${RUN}` }), 400, /supplier/i);
+      fails(await api('post', `/rfqs/${rfq.id}/supplier-invites`, P(), { supplier_ids: [randomUUID()] }), 400, /not found in the Supplier Master/);
+      fails(await api('post', `/rfqs/${rfq.id}/supplier-invites`, f.sales, { supplier_ids: [sup.id] }), 403);
+      const sent = ok(await api('post', `/rfqs/${rfq.id}/supplier-invites`, P(), { supplier_ids: [sup.id], channel: 'WHATSAPP' }));
+      expect(sent.invites).toHaveLength(1);
+      expect(sent.invites[0]).toMatchObject({ supplier_master_id: sup.id, supplier_name_snapshot: sup.legal_name, invitation_status: 'SENT' });
+      const cfg = (await c.query(`SELECT notifications_enabled FROM company_policy_config WHERE company_id=$1`, [f.companyId])).rows[0];
+      expect(sent.requests).toHaveLength(1);
+      expect(sent.requests[0]).toMatchObject({ supplier_id: sup.id, supplier_name: sup.legal_name, channel: 'WHATSAPP',
+        status: cfg?.notifications_enabled ? 'QUEUED' : 'SUPPRESSED', will_send: false });
+      expect(sent.requests[0].blockers.length).toBeGreaterThan(0);   // template unapproved / no provider: nothing actually goes out
+      const ob = (await c.query(`SELECT * FROM notification_outbox WHERE id=$1`, [sent.requests[0].outbox_id])).rows[0];
+      expect(ob).toMatchObject({ event_code: 'RFQ_QUOTE_REQUEST', recipient_kind: 'SUPPLIER', recipient_id: sup.id, entity_table: 'br04_rfqs',
+        entity_id: rfq.id, channel: 'WHATSAPP', provider_message_id: null });
+      expect(ob.status).not.toBe('SENT');
+      expect(ob.payload).toMatchObject({ document_number: sent.rfq_number, manual: true });
+      expect(ob.payload.items).toMatch(/470uF 450V 105C/);
+      expect((await c.query(`SELECT count(*)::int n FROM activity_audit_log WHERE entity_id=$1 AND action='NTF_RFQ_QUOTE_REQUESTED'`,
+        [rfq.id])).rows[0].n).toBe(1);
+      fails(await api('post', `/rfqs/${rfq.id}/supplier-invites`, P(), { supplier_ids: [sup.id] }), 400, /already on this RFQ/);
+      expect((await ns()).primary).toMatchObject({ key: 'RECORD_SUPPLIER_QUOTES', href: `/p/rfqs/${rfq.id}` });
+      // the RFQ shows "Sent to <supplier>" with the request
+      const shown = ok(await api('get', `/rfqs/${rfq.id}`, P()));
+      expect(shown.rfq_status).toBe('SENT');
+      expect(shown.invites[0]).toMatchObject({ supplier_code: sup.supplier_code,
+        quote_request: { outbox_id: sent.requests[0].outbox_id, channel: 'WHATSAPP', requests_count: 1 } });
+      const inv = sent.invites[0];
+      // Purchase records the supplier's quotation by hand
       ok(await api('post', `/rfqs/${rfq.id}/offers`, P(), {
         supplier_invite_id: inv.id,
         lines: [{ rfq_line_id: rfq.lines[0].id, offered_quantity: 10, quoted_unit_price: SUPPLIER_PRICE }],
@@ -358,6 +391,17 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/quotes/${s.quote}/send`, f.sales), 400, /released to Sales/);
       expect((await ns()).primary).toMatchObject({ key: 'RELEASE_QUOTE', role: 'PURCHASE' });
       ok(await api('post', `/quotes/${s.quote}/release-to-sales`, P(), { assigned_sales_id: f.sales }));
+      // 058 chain: the quote Sales now holds is built on the offer recorded by hand from the Supplier Master supplier
+      const held = ok(await api('get', `/quotes/${s.quote}`, f.sales));
+      // the quote was built on that offer (first revision; later revisions only re-price the lines)
+      expect(held.revisions[0]).toMatchObject({ reference_offer_line_id: s.offerLine });
+      expect(held.revisions.find((r: any) => r.id === s.quoteRevision)).toMatchObject({
+        quote_status: 'RELEASED_TO_SALES', assigned_sales_id: f.sales });
+      const offerInvite = (await c.query(
+        `SELECT i.supplier_master_id FROM br04_supplier_offer_lines ol JOIN br04_supplier_offer_versions v ON v.id = ol.offer_version_id
+           JOIN br04_supplier_offer_headers h ON h.id = v.offer_header_id JOIN br04_rfq_supplier_invites i ON i.id = h.supplier_invite_id
+          WHERE ol.id=$1`, [s.offerLine])).rows[0];
+      expect(offerInvite.supplier_master_id).toBeTruthy();
       expect((await ns(f.sales)).primary).toMatchObject({ key: 'SEND_QUOTE', role: 'SALES', viewer_can_act: true, href: `/s/quotes/${s.quote}` });
       ok(await api('post', `/quotes/${s.quote}/send`, f.sales));
       expect((await ns(f.sales)).primary).toMatchObject({ key: 'RECORD_RESPONSE', role: 'SALES', viewer_can_act: true });

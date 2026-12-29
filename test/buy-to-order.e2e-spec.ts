@@ -107,8 +107,9 @@ describe('053 buy-to-order sourcing, new parts, unquoted reminder, external engi
     fails(await api('post', `/sales-enquiries/${s.enq.id}/supplier-rfq`, P(), { supplier_ids: four }), 400, /Nothing new to send/);
     d = ok(await api('post', `/sales-enquiries/${s.enq.id}/supplier-rfq`, P(), { supplier_ids: [s.sup[4].id] }));
     expect(d.rfq.invites).toHaveLength(5);
-    // a sales RFQ only takes Supplier Master rows (the repair "name only" invite is refused); repair RFQ register excludes it
-    fails(await api('post', `/rfqs/${s.rfq}/supplier-invites`, P(), { supplier_name_snapshot: 'Walk-in supplier' }), 400, /Supplier Master/);
+    // a sales RFQ only takes Supplier Master rows: a typed "name only" supplier is refused (since 058 the body itself needs
+    // supplier_ids, on every RFQ); repair RFQ register excludes it
+    fails(await api('post', `/rfqs/${s.rfq}/supplier-invites`, P(), { supplier_name_snapshot: 'Walk-in supplier' }), 400, /Suppliers is required/);
     expect(ok(await api('get', `/rfqs?search=${d.rfq.rfq_number}`, P())).total).toBe(0);
     expect((await c.query(`SELECT count(*)::int n FROM activity_audit_log WHERE entity_id=$1 AND action='BR11_SUPPLIER_RFQ_SENT'`,
       [s.rfq])).rows[0].n).toBe(2);

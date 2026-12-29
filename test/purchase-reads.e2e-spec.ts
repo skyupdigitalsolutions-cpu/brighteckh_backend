@@ -1,7 +1,7 @@
 import { Client } from 'pg';
 import request from 'supertest';
 import {
-  api, BASE, bridge, createItem, db, employeeIn, Fixtures, fails, ok, otherCompany, RUN, setupFixtures,
+  api, BASE, bridge, createItem, db, employeeIn, Fixtures, fails, masterSupplier, ok, otherCompany, RUN, setupFixtures,
 } from './helpers';
 
 /**
@@ -70,7 +70,8 @@ describe('Purchase desk reads (G14-G22, B-1..B-3, C1-1, C2-1/2)', () => {
     s.rfq = ok(await api('post', `/jobs/${s.job1.id}/rfqs`, P(), {
       lines: [{ shortage_source_id: s.shortage.id, technical_specification: '470uF 450V' }],
     }));
-    const inv = ok(await api('post', `/rfqs/${s.rfq.id}/supplier-invites`, P(), { supplier_name_snapshot: `IT PR Supplier ${RUN}` }));
+    const sup = await masterSupplier(P(), 'PR');
+    const inv = ok(await api('post', `/rfqs/${s.rfq.id}/supplier-invites`, P(), { supplier_ids: [sup.id] })).invites[0];
     ok(await api('post', `/rfqs/${s.rfq.id}/offers`, P(), {
       supplier_invite_id: inv.id, lines: [{ rfq_line_id: s.rfq.lines[0].id, offered_quantity: 4, quoted_unit_price: SUPPLIER_PRICE }],
     }));
@@ -256,7 +257,7 @@ describe('Purchase desk reads (G14-G22, B-1..B-3, C1-1, C2-1/2)', () => {
     it('search by RFQ number / job number / supplier; status filter; bad params 400', async () => {
       expect((await page(`/rfqs?search=${s.rfq.rfq_number}`, P())).rows.map((r) => r.id)).toEqual([s.rfq.id]);
       expect((await page(`/rfqs?search=${s.job1.job_number}`, P())).rows.map((r) => r.id)).toEqual([s.rfq.id]);
-      expect((await page(`/rfqs?search=${encodeURIComponent(`IT PR Supplier ${RUN}`)}`, P())).rows.map((r) => r.id)).toEqual([s.rfq.id]);
+      expect((await page(`/rfqs?search=${encodeURIComponent(`IT Supplier PR ${RUN}`)}`, P())).rows.map((r) => r.id)).toEqual([s.rfq.id]);
       expect((await page(`/rfqs?job_id=${s.job1.id}&status=CANCELLED,EXPIRED`, P())).total).toBe(0);
       fails(await api('get', '/rfqs?job_id=nope', P()), 400);
       fails(await api('get', '/rfqs?status=OPEN', P()), 400);

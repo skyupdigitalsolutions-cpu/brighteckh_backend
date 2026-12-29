@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { resolveStale } from './resolve-stale';
+import type { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import { Channel, SmsChannel, SmtpChannel, WhatsAppChannel, renderTemplate } from './providers';
 import { NotificationListQueryDto, NotificationSettingsDto, OutboxQueryDto, SendDocumentDto } from './dto/notifications.dto';
@@ -267,5 +268,55 @@ export class NotificationsService {
         [a.companyId, a.id, kind.table, dto.document_id, { outbox_id: out.id, channel: dto.channel, status: out.status }]);
       return { ...out, document_number: doc.document_number, recipient_address: to ?? null, will_send: blockers.length === 0, blockers };
     });
+  }
+
+  // ---------------------------------------------------------------- RFQ: ask suppliers for a quotation (058)
+
+  /**
+   * "Send to supplier" on an RFQ (repair BR-04 and sales buy-to-order alike, 29 Dec 2026). Same outbox as sendDocument: one row per
+   * supplier for the chosen channel, SUPPRESSED while the company switch is off (the default), QUEUED otherwise; the dispatcher still
+   * needs an APPROVED RFQ_QUOTE_REQUEST template and provider credentials. Nothing is sent from here: the RFQ simply proceeds as if
+   * sent, and Purchase records the supplier's quotation by hand. Runs in the caller's transaction. Returns, per supplier, what still
+   * blocks real delivery.
+   */
+  async logSupplierQuoteRequests(c: PoolClient, a: { id: string; companyId: string }, req: {
+    rfq_id: string; rfq_number: string; items: string; channel: 'EMAIL' | 'WHATSAPP'; supplier_ids: string[];
+  }) {
+    if (!req.supplier_ids.length) return [];
+    const cfg = (await c.query(`SELECT notifications_enabled FROM company_policy_config WHERE company_id=$1`, [a.companyId])).rows[0];
+    const enabled = !!cfg?.notifications_enabled;
+    const template = (await c.query(
+      `SELECT approved FROM notification_templates WHERE event_code='RFQ_QUOTE_REQUEST' AND channel=$1 AND (company_id=$2 OR company_id IS NULL)
+        ORDER BY company_id NULLS LAST LIMIT 1`, [req.channel, a.companyId])).rows[0];
+    const provider = this.channels.find((x) => x.name === req.channel)!;
+    const word = req.channel === 'EMAIL' ? 'email' : 'WhatsApp';
+    const common: string[] = [];
+    if (!enabled) common.push('External messages are switched off for this company (Admin › Settings › Notifications).');
+    if (!template) common.push(`No ${word} template exists for supplier quotation requests.`);
+    else if (!template.approved) common.push(`The ${word} template for supplier quotation requests is not approved yet.`);
+    if (!provider.configured()) common.push(req.channel === 'EMAIL' ? 'Email (SMTP) is not set up on the server yet.' : 'WhatsApp Business API is not set up on the server yet.');
+    const suppliers = (await c.query(
+      `SELECT id, legal_name, NULLIF(btrim(email), '') AS email, COALESCE(NULLIF(btrim(whatsapp), ''), NULLIF(btrim(mobile), '')) AS wa
+         FROM fdn_suppliers WHERE id = ANY($1::uuid[])`, [req.supplier_ids])).rows;
+    const out = [];
+    for (const s of suppliers) {
+      const to = req.channel === 'EMAIL' ? s.email : s.wa;
+      const blockers = [...(to ? [] : [req.channel === 'EMAIL' ? 'The supplier has no email address.' : 'The supplier has no WhatsApp / mobile number.']), ...common];
+      const row = (await c.query(
+        `INSERT INTO notification_outbox(company_id, event_code, recipient_kind, recipient_id, recipient_name, entity_table, entity_id,
+                                         payload, status, status_reason, channel, dedupe_key)
+         VALUES ($1,'RFQ_QUOTE_REQUEST','SUPPLIER',$2,$3,'br04_rfqs',$4,$5,$6,$7,$8,$9)
+         RETURNING id, channel, status, status_reason, created_at`,
+        [a.companyId, s.id, s.legal_name, req.rfq_id, { document_number: req.rfq_number, items: req.items, requested_by_id: a.id, manual: true },
+          enabled ? 'QUEUED' : 'SUPPRESSED', enabled ? null : 'Notifications are switched off for this company.', req.channel,
+          `rfq:${req.rfq_id}:${s.id}:${req.channel}:${Date.now()}`])).rows[0];
+      await c.query(
+        `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+         VALUES ($1,$2,'br04_rfqs',$3,'NTF_RFQ_QUOTE_REQUESTED',NULL,$4)`,
+        [a.companyId, a.id, req.rfq_id, { outbox_id: row.id, supplier_id: s.id, channel: req.channel, status: row.status }]);
+      out.push({ supplier_id: s.id, supplier_name: s.legal_name, outbox_id: row.id, channel: req.channel, status: row.status,
+        recipient_address: to ?? null, will_send: blockers.length === 0, blockers, requested_at: row.created_at });
+    }
+    return out;
   }
 }

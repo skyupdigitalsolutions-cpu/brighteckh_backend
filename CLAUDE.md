@@ -1153,7 +1153,7 @@ Tests: `test/photos.e2e-spec.ts` (upload -> attach -> reopen as Purchase / Manag
 - `GET /purchase-orders/:id` (and the Management whitelist) GRN summaries add `photos[]` (Stores' GRN line photos).
 - **Mobile numbers:** `@IsIndianMobile()` (`src/common/validation/indian-mobile.ts`): 10 digits starting 6-9, optional +91 / 0,
   spaces / dashes allowed; message "<Field>: enter a valid 10-digit mobile number." Customer + supplier mobile / WhatsApp.
-  "Phone / email" contact fields (BR-04 RFQ invite `supplier_contact_snapshot`, BR-09 case `contact_detail`) use
+  "Phone / email" contact fields (BR-09 case `contact_detail`; the BR-04 RFQ invite contact is copied from the Supplier Master since 058) use
   `@IsEmailOrIndianMobile()`. Lookups (duplicate check) stay lenient. `npm run phones:check` lists stored rows that fail the
   rule (12 Dec staging: customer CUST-BLR-000093, supplier SUP-00016).
 
@@ -1516,6 +1516,27 @@ reasons: `MANDATORY_FIELDS.md` "Mandatory upfront". Decisions B-156 / B-157.
   BR-13 register lines take `defect_photos[]` (≥ 1 per physical line, saved as DEFECT_PHOTO).
 - Quote validity (`src/common/preflight/quote-validity.ts` `assertValidityNotPast`, vs `br08_local_today`): BR-04 create / revise,
   BR-11 quotation + revision.
+
+## 4zc. Repair RFQ "Send to supplier" = the sales buy-to-order pattern — migration 058 (29 Dec 2026)
+
+One pattern for asking suppliers for a quotation (repair BR-04 RFQ and sales enquiry RFQ). Tests: `test/flow.e2e-spec.ts` (BR-04
+"RFQ Send to supplier (058)" -> offer by hand -> quote -> release to Sales), `test/mandatory-service-repair.e2e-spec.ts`; UI
+`e2e/rfq-send.spec.ts`. Decisions B-158 / B-159.
+- **058:** `br11_guard_sales_rfq_invite` now applies to EVERY new `br04_rfq_supplier_invites` row: an ACTIVE Supplier Master
+  supplier, once per RFQ (pre-058 free-typed invitations untouched). Seeds UNAPPROVED `RFQ_QUOTE_REQUEST` EMAIL / WHATSAPP templates.
+- `POST /rfqs/:id/supplier-invites {supplier_ids[], channel EMAIL|WHATSAPP}` (PURCHASE; was a typed name + contact): invites the new
+  suppliers (status SENT, DRAFT RFQ -> SENT), then `NotificationsService.logSupplierQuoteRequests` writes one `notification_outbox`
+  row per supplier (event RFQ_QUOTE_REQUEST, recipient SUPPLIER, entity `br04_rfqs`; SUPPRESSED while messages are off) + audit
+  `NTF_RFQ_QUOTE_REQUESTED`. Returns `{ rfq_number, invites, requests[{ status, will_send, blockers }] }`. Nothing is sent from
+  here (same as send-document); Purchase records the quotation with the existing `POST /rfqs/:id/offers`.
+- `POST /sales-enquiries/:id/supplier-rfq` takes the same `channel` and logs the same requests (re-asks everyone when new lines
+  were added); response adds `requests`.
+- Reads: `GET /rfqs/:id` invites + `GET /sales-sourcing/enquiries/:id` invites carry `quote_request` (latest outbox row: channel,
+  status, requested at / by, count) via `src/common/context/rfq-quote-requests.ts`. JOB next step `SEND_RFQ` ("Send to supplier",
+  same key as the sales enquiry) while the job's RFQ is a DRAFT with no supplier.
+- UI kit `src/ui/supplierSend.tsx` (SupplierMasterPicker, SendChannel, SendHowItWorks, QuoteRequestLine "Sent to <supplier> ·
+  Email · <time> · logged", sentSummary) used by the RFQ "Send to supplier" drawer and the sales enquiry drawer.
+- Test fixtures: `masterSupplier()` in test/helpers.ts; demo seeds pick Supplier Master suppliers.
 
 ## 4e. Working calendar — migration 012, src/modules/calendar
 

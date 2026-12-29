@@ -5,6 +5,7 @@ import {
 } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 import { PageQueryDto } from '../../purchase-desk/dto/purchase-desk.dto';
+import { QuoteRequestRow, SupplierQuoteRequestResult } from '../../../common/context/rfq-quote-requests';
 
 export const SOURCING_STAGES = ['NEW_PARTS', 'TO_SEND', 'AWAITING_QUOTES', 'READY_TO_PRICE', 'PRICING', 'QUOTED', 'CANCELLED'] as const;
 const CONDITIONS = ['NEW', 'REFURBISHED', 'REPAIRED', 'OTHER'];
@@ -28,6 +29,8 @@ export class SupplierRfqDto {
   @ApiProperty({ type: [String], description: 'ACTIVE Supplier Master ids to ask (typically 4-5; suppliers already asked are skipped)' })
   @IsArray() @ArrayMaxSize(30) @IsUUID('4', { each: true }) supplier_ids!: string[];
   @ApiPropertyOptional({ maxLength: 1000 }) @IsOptional() @IsString() @MaxLength(1000) notes?: string;
+  @ApiPropertyOptional({ enum: ['EMAIL', 'WHATSAPP'], default: 'EMAIL', description: '058: how the quotation request goes out (logged to the outbox only)' })
+  @IsOptional() @IsIn(['EMAIL', 'WHATSAPP']) channel?: 'EMAIL' | 'WHATSAPP';
 }
 
 export class CostedLineDto {
@@ -145,6 +148,8 @@ export class SourcingInvite {
   @ApiPropertyOptional({ nullable: true, type: String }) supplier_quote_number!: string | null;
   @ApiPropertyOptional({ nullable: true, type: String }) offered_at!: string | null;
   @ApiProperty() lines_priced!: number;
+  @ApiPropertyOptional({ type: QuoteRequestRow, nullable: true, description: '058: latest "Send to supplier" quotation request' })
+  quote_request!: QuoteRequestRow | null;
 }
 
 export class SourcingRfq {
@@ -188,6 +193,11 @@ export class SourcingDetail extends SourcingEnquiryRow {
   @ApiProperty({ type: [SourcingLine] }) lines!: SourcingLine[];
   @ApiPropertyOptional({ type: SourcingRfq, nullable: true }) rfq!: SourcingRfq | null;
   @ApiProperty({ type: [SourcingQuote] }) quotes!: SourcingQuote[];
+}
+
+/** POST /sales-enquiries/:id/supplier-rfq: the detail + the quotation requests just logged (058). */
+export class SourcingSendResult extends SourcingDetail {
+  @ApiProperty({ type: [SupplierQuoteRequestResult] }) requests!: SupplierQuoteRequestResult[];
 }
 
 export class CostedLinesResult {

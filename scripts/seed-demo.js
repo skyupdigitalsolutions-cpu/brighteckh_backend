@@ -366,7 +366,8 @@ const iso = (d = new Date()) => d.toISOString();
     const sh = await call('GET', `/jobs/${j6.id}/shortages`, P);
     if (sh.length) {
       const rfq = await call('POST', `/jobs/${j6.id}/rfqs`, P, { lines: [{ shortage_source_id: sh[0].id, technical_specification: 'Gate driver PCB, OEM-equivalent, for 7.5 kW drive' }] });
-      const inv = await call('POST', `/rfqs/${rfq.id}/supplier-invites`, P, { supplier_name_snapshot: SUPPLIERS[1][0] });
+      // 058: "Send to supplier" picks the Supplier Master supplier created above (no typed name)
+      const inv = (await call('POST', `/rfqs/${rfq.id}/supplier-invites`, P, { supplier_ids: [sup[1].id], channel: 'EMAIL' })).invites[0];
       await call('POST', `/rfqs/${rfq.id}/offers`, P, { supplier_invite_id: inv.id, lines: [{ rfq_line_id: rfq.lines[0].id, offered_quantity: 2, quoted_unit_price: 12800 }] });
       const offerLine = (await call('GET', `/rfqs/${rfq.id}`, P)).offers[0].lines[0].id;
       await call('POST', `/offer-lines/${offerLine}/mark-validity`, P, { valid: true });

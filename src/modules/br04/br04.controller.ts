@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  Br04CustomerQuoteRevisionsRow, Br04CustomerQuotesRow, Br04RfqSupplierInvitesRow, Br04RfqsRow,
+  Br04CustomerQuoteRevisionsRow, Br04CustomerQuotesRow, Br04RfqsRow,
   Br04ShortageSourcesRow, Br04SupplierOfferLinesRow,
 } from '../../common/swagger/rows.generated';
 import {
@@ -17,6 +17,7 @@ import { RolesGuard } from '../../common/auth/roles.guard';
 import { Roles } from '../../common/auth/roles.decorator';
 import { Role } from '../../common/auth/roles.enum';
 import { CurrentActor } from '../../common/auth/current-actor.decorator';
+import { SupplierInvitesSent } from '../../common/context/rfq-quote-requests';
 
 interface Actor { id: string; role: string; companyId: string }
 
@@ -78,7 +79,9 @@ export class Br04Controller {
     return this.svc.getRfq(id, actor);
   }
 
-  @ApiCreatedResponse({ type: Br04RfqSupplierInvitesRow })
+  @ApiOperation({ summary: 'Send to supplier: pick Supplier Master suppliers; asks each for a quotation by Email / WhatsApp through '
+    + 'the notification outbox (logged only while external messages are off). Purchase then records the quotation by hand.' })
+  @ApiCreatedResponse({ type: SupplierInvitesSent })
   @Post('rfqs/:id/supplier-invites')
   @Roles(Role.PURCHASE)
   addSupplierInvite(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SupplierInviteDto, @CurrentActor() actor: Actor) {

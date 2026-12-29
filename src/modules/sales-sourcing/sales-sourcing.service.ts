@@ -3,6 +3,8 @@ import type { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import { likeTerm, paging } from '../purchase-desk/purchase-desk.service';
 import { CostedLinesDto, FormaliseLineDto, SOURCING_STAGES, SourcingListQueryDto, SupplierRfqDto } from './dto/sales-sourcing.dto';
+import { NotificationsService } from '../notifications/notifications.service';
+import { QUOTE_REQUEST_LATERAL, rfqItemsText } from '../../common/context/rfq-quote-requests';
 
 interface Actor { id: string; role: string; companyId: string }
 
@@ -57,7 +59,7 @@ const CONDITION_FROM_OFFER: Record<string, string> = { NEW: 'NEW', REFURBISHED: 
  */
 @Injectable()
 export class SalesSourcingService {
-  constructor(private readonly pg: PgService) {}
+  constructor(private readonly pg: PgService, private readonly notifications: NotificationsService) {}
 
   private async tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
     try { return await this.pg.tx(fn); } catch (e) {
@@ -128,11 +130,12 @@ export class SalesSourcingService {
       this.pg.query(
         `SELECT i.id AS invite_id, i.supplier_master_id AS supplier_id, i.supplier_name_snapshot AS supplier_name, s.supplier_code,
                 i.supplier_contact_snapshot AS contact, i.created_at AS invited_at,
-                lo.id AS offer_header_id, lo.supplier_quote_number, lo.created_at AS offered_at,
+                lo.id AS offer_header_id, lo.supplier_quote_number, lo.created_at AS offered_at, q.quote_request,
                 COALESCE((SELECT count(*)::int FROM br11_v_sales_rfq_offers o WHERE o.offer_header_id = lo.id), 0) AS lines_priced
            FROM br11_enquiry_rfqs er
            JOIN br04_rfq_supplier_invites i ON i.rfq_id = er.rfq_id
            LEFT JOIN fdn_suppliers s ON s.id = i.supplier_master_id
+           ${QUOTE_REQUEST_LATERAL}
            LEFT JOIN LATERAL (SELECT h.* FROM br04_supplier_offer_headers h WHERE h.supplier_invite_id = i.id AND h.status = 'RECEIVED'
                                ORDER BY h.created_at DESC, h.id DESC LIMIT 1) lo ON true
           WHERE er.enquiry_id = $1 ORDER BY i.created_at, i.id`, [id]),
@@ -190,6 +193,7 @@ export class SalesSourcingService {
 
   // ================================================================ B1 supplier enquiry (RFQ) to several suppliers
   async sendRfq(enquiryId: string, dto: SupplierRfqDto, actor: Actor) {
+    let requests: Awaited<ReturnType<NotificationsService['logSupplierQuoteRequests']>> = [];
     await this.tx(async (c) => {
       const e = await this.enquiryOf(c, enquiryId, actor, true);
       if (e.status === 'CANCELLED') throw new BadRequestException('The enquiry is cancelled.');
@@ -252,12 +256,19 @@ export class SalesSourcingService {
       }
       await c.query(`UPDATE br04_rfqs SET rfq_status='SENT', sent_at=COALESCE(sent_at, now()) WHERE id=$1 AND rfq_status='DRAFT'
                        AND EXISTS (SELECT 1 FROM br04_rfq_supplier_invites i WHERE i.rfq_id=$1)`, [er.rfq_id]);
+      // 058: ask for a quotation through the outbox (logged only while external messages are off), like the repair RFQ. New
+      // suppliers always; everyone already asked too when new lines were added.
+      const ask = added.length ? [...invited, ...newSuppliers.map((s) => s.id)].filter(Boolean) : newSuppliers.map((s) => s.id);
+      const rfqNo = (await c.query(`SELECT rfq_number FROM br04_rfqs WHERE id=$1`, [er.rfq_id])).rows[0].rfq_number;
+      requests = await this.notifications.logSupplierQuoteRequests(c, actor, {
+        rfq_id: er.rfq_id, rfq_number: rfqNo, items: await rfqItemsText(c, er.rfq_id), channel: dto.channel ?? 'EMAIL', supplier_ids: ask,
+      });
       await this.audit(c, actor, 'br04_rfqs', er.rfq_id, 'BR11_SUPPLIER_RFQ_SENT', null, {
         enquiry_id: enquiryId, enquiry_number: e.enquiry_number, lines_added: added,
         suppliers_added: newSuppliers.map((s) => ({ id: s.id, name: s.legal_name })),
       });
     });
-    return this.detail(enquiryId, actor);
+    return { ...(await this.detail(enquiryId, actor)), requests };
   }
 
   // ================================================================ B3 quote lines priced from supplier quotes + margin

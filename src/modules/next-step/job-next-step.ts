@@ -149,7 +149,12 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
                    AND EXISTS (SELECT 1 FROM br04_rfq_lines l JOIN br04_rfq_line_sources ls ON ls.rfq_line_id = l.id
                                  JOIN br04_shortage_sources s ON s.id = ls.shortage_source_id WHERE l.rfq_id = f.id AND s.job_id = $1)
                    AND NOT EXISTS (SELECT 1 FROM br04_supplier_offer_headers h WHERE h.rfq_id = f.id)
-                 ORDER BY f.created_at DESC LIMIT 1) AS rfq_waiting) x) AS "sourcing"`, [id, j.company_id, j.customer_id])).rows[0] as Record<string, any[]>;
+                 ORDER BY f.created_at DESC LIMIT 1) AS rfq_waiting,
+              (SELECT f.rfq_number FROM br04_rfqs f WHERE f.rfq_status = 'DRAFT'
+                   AND EXISTS (SELECT 1 FROM br04_rfq_lines l JOIN br04_rfq_line_sources ls ON ls.rfq_line_id = l.id
+                                 JOIN br04_shortage_sources s ON s.id = ls.shortage_source_id WHERE l.rfq_id = f.id AND s.job_id = $1)
+                   AND NOT EXISTS (SELECT 1 FROM br04_rfq_supplier_invites i WHERE i.rfq_id = f.id)
+                 ORDER BY f.created_at DESC LIMIT 1) AS rfq_unsent_number) x) AS "sourcing"`, [id, j.company_id, j.customer_id])).rows[0] as Record<string, any[]>;
   const { mrs, quotes, auth, alloc, orders, recheck, releases, reservations, issues, returns, pos, sessions, repairReport, tests, handoff, stopRow, dispatchRel, batch, invoice, waiver, sourcing } = R;
 
   // repair-invoice quote checks of br08_build_invoice, known from the allocation onwards (common/preflight/repair-invoice-terms.ts)
@@ -289,6 +294,10 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
     } else if (needsParts && src.open_shortages > 0) {
       commercial.push({ key: 'CREATE_RFQ', title: 'Ask suppliers for the missing parts', detail: `${plural(src.open_shortages, 'part')} short in stock.`,
         role: 'PURCHASE', label: 'Create RFQ', href: P('sourcing') });
+    } else if (needsParts && src.rfq_waiting && src.rfq_unsent_number) {
+      // 058: an RFQ nobody has been asked on yet -> "Send to supplier" (Supplier Master pick, request logged to the outbox)
+      commercial.push({ key: 'SEND_RFQ', title: 'Send the RFQ to suppliers', detail: `${src.rfq_unsent_number} is a draft: pick suppliers from the Supplier Master.`,
+        role: 'PURCHASE', label: 'Send to supplier', href: `/p/rfqs/${src.rfq_waiting}?tab=suppliers&action=invite` });
     } else if (needsParts && src.rfq_waiting) {
       commercial.push({ key: 'RECORD_SUPPLIER_QUOTES', title: 'Record the supplier quotes', detail: 'The RFQ is waiting for supplier offers.',
         role: 'PURCHASE', label: 'Open RFQ', href: `/p/rfqs/${src.rfq_waiting}` });

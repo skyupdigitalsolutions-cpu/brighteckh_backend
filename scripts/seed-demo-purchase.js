@@ -65,6 +65,28 @@ const ITEMS = [
 ];
 const SUPPLIERS = ['Elecon Components Pvt Ltd', 'Sri Venkateswara Electronics', 'Bharat Power Devices'];
 
+// 058: RFQ invitations pick Supplier Master suppliers (no typed name). Find the demo supplier by name, else create it (ACTIVE).
+const supplierIdCache = {};
+async function supplierId(name, token) {
+  if (supplierIdCache[name]) return supplierIdCache[name];
+  const found = (await call('GET', `/suppliers?status=ACTIVE&page_size=100&search=${encodeURIComponent(name)}`, token)).rows
+    .find((r) => r.legal_name === name);
+  const n = Object.keys(supplierIdCache).length + 1;
+  const row = found || await call('POST', '/suppliers', token, {
+    legal_name: name, mobile: `+91 98450${String(Date.now()).slice(-4)}${n}`.slice(0, 17), email: `sales@${name.toLowerCase().replace(/[^a-z]+/g, '').slice(0, 18)}.example`,
+    address: 'Bengaluru', duplicate_review_note: 'demo supplier', confirm_not_duplicate: true,
+  });
+  supplierIdCache[name] = row.id;
+  return row.id;
+}
+/** "Send to supplier" for each name; returns the invitations in the same order. */
+async function sendToSuppliers(rfqId, names, token) {
+  const ids = [];
+  for (const nm of names) ids.push(await supplierId(nm, token));
+  const r = await call('POST', `/rfqs/${rfqId}/supplier-invites`, token, { supplier_ids: ids, channel: 'EMAIL' });
+  return ids.map((id) => r.invites.find((x) => x.supplier_master_id === id));
+}
+
 async function call(method, path, token, body) {
   const res = await fetch(API + path, {
     method,
@@ -313,8 +335,7 @@ const daysAgo = (d, hour = 10) => {
   const mr1 = await fullToMr(j1, 'DEMO-ENG2', 'DC bus capacitors bulged; IGBT phase U short', 'URGENT', [['cap', 4], ['igbt', 1]]);
   const sh1 = await sourcing(j1, mr1);
   const rfq1 = await rfqFor(j1, sh1, sh1.map(() => 'Original-equivalent or better; datasheet with offer'));
-  const inv1 = [];
-  for (const s of SUPPLIERS) inv1.push(await call('POST', `/rfqs/${rfq1.id}/supplier-invites`, P, { supplier_name_snapshot: s, supplier_contact_snapshot: 'sales@supplier.example' }));
+  const inv1 = await sendToSuppliers(rfq1.id, SUPPLIERS, P);
   await call('POST', `/rfqs/${rfq1.id}/offers`, P, {
     supplier_invite_id: inv1[0].id, supplier_quote_number: `EC/Q/${stamp}`, delivery_terms: 'Ex-works Bengaluru', warranty_terms: '12 months',
     lines: rfq1.lines.map((l, i) => ({ rfq_line_id: l.id, offered_make: i ? 'Infineon' : 'EPCOS', offered_quantity: Number(l.required_quantity ?? l.quantity ?? (i ? 1 : 4)), quoted_unit_price: i ? 6850 : 1240, delivery_days: 5, product_condition: 'NEW' })),
@@ -344,8 +365,7 @@ const daysAgo = (d, hour = 10) => {
   const mr2 = await fullToMr(j2, 'DEMO-ENG3', 'Pre-charge fuse open, two DC caps leaking', 'NORMAL', [['cap', 2], ['fuse', 3]]);
   const sh2 = await sourcing(j2, mr2);
   const rfq2 = await rfqFor(j2, sh2, sh2.map(() => 'Same rating as fitted part'));
-  const inv2 = [];
-  for (const s of SUPPLIERS.slice(0, 2)) inv2.push(await call('POST', `/rfqs/${rfq2.id}/supplier-invites`, P, { supplier_name_snapshot: s }));
+  const inv2 = await sendToSuppliers(rfq2.id, SUPPLIERS.slice(0, 2), P);
   await call('POST', `/rfqs/${rfq2.id}/offers`, P, {
     supplier_invite_id: inv2[0].id, supplier_quote_number: `EC/Q/${stamp}-2`,
     lines: rfq2.lines.map((l, i) => ({ rfq_line_id: l.id, offered_quantity: i ? 3 : 2, quoted_unit_price: i ? 185 : 1240, delivery_days: 4, product_condition: 'NEW' })),
@@ -368,7 +388,7 @@ const daysAgo = (d, hour = 10) => {
   const mr3 = await fullToMr(j3, 'DEMO-ENG4', 'IGBT gate driver damaged, main contactor relay chattering', 'URGENT', [['igbt', 1], ['relay', 2]]);
   const sh3 = await sourcing(j3, mr3);
   const rfq3a = await rfqFor(j3, [sh3[0]], ['1200V 50A, 62mm footprint']);
-  for (const s of SUPPLIERS) await call('POST', `/rfqs/${rfq3a.id}/supplier-invites`, P, { supplier_name_snapshot: s });
+  await sendToSuppliers(rfq3a.id, SUPPLIERS, P);
   const rfq3b = await rfqFor(j3, [sh3[1]], ['24V DC coil, PCB mount, 10A']);
   out.rfqs.push(rfq3a.rfq_number || rfq3a.id, rfq3b.rfq_number || rfq3b.id);
   J('j3', j3, 'MR PROCESSING, RFQ SENT + RFQ DRAFT');

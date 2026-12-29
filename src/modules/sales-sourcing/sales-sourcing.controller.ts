@@ -7,7 +7,7 @@ import { Role } from '../../common/auth/roles.enum';
 import { CurrentActor } from '../../common/auth/current-actor.decorator';
 import { SalesSourcingService } from './sales-sourcing.service';
 import {
-  CostedLinesDto, CostedLinesResult, FormaliseLineDto, SourcingDetail, SourcingEnquiryPage, SourcingListQueryDto, SourcingPlan, SupplierRfqDto,
+  CostedLinesDto, CostedLinesResult, FormaliseLineDto, SourcingDetail, SourcingSendResult, SourcingEnquiryPage, SourcingListQueryDto, SourcingPlan, SupplierRfqDto,
 } from './dto/sales-sourcing.dto';
 
 interface Actor { id: string; role: string; companyId: string }
@@ -41,7 +41,7 @@ export class SalesSourcingController {
   @Post('enquiry-lines/:id/formalise')
   @Roles(Role.PURCHASE)
   @ApiOperation({ summary: 'Link a new-part enquiry line to an Item Master item (existing, or one Purchase just created)' })
-  @ApiCreatedResponse({ type: SourcingDetail })
+  @ApiCreatedResponse({ type: SourcingSendResult })
   formalise(@Param('id', ParseUUIDPipe) id: string, @Body() dto: FormaliseLineDto, @CurrentActor() a: Actor) {
     return this.svc.formalise(id, dto, a);
   }

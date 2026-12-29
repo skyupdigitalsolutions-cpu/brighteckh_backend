@@ -1,9 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   Br04CustomerQuoteLinesRow, Br04CustomerQuoteRevisionsRow, Br04CustomerQuotesRow, Br04RfqLinesRow, Br04RfqsRow,
-  Br04RfqSupplierInvitesRow, Br04StockCheckLinesRow, Br04StockChecksRow, Br04SupplierOfferHeadersRow,
+  Br04StockCheckLinesRow, Br04StockChecksRow, Br04SupplierOfferHeadersRow,
   Br04SupplierOfferLinesRow, Br04SupplierOfferVersionsRow,
 } from '../../../common/swagger/rows.generated';
+import { RfqInviteWithRequest } from '../../../common/context/rfq-quote-requests';
 
 /** Element of GET /jobs/:id/stock-checks (snapshot only — posts nothing to inventory). */
 export class StockCheckWithLines extends Br04StockChecksRow {
@@ -49,7 +50,8 @@ export class RfqDetail extends Br04RfqsRow {
   @ApiProperty({ type: 'string', nullable: true }) job_number!: string | null;
   @ApiProperty({ type: [RfqLineSourceLink], description: 'Shortage -> stock-check line -> stock check -> material request, per line' })
   sources!: RfqLineSourceLink[];
-  @ApiProperty({ type: [Br04RfqSupplierInvitesRow] }) invites!: Br04RfqSupplierInvitesRow[];
+  @ApiProperty({ type: [RfqInviteWithRequest], description: 'Invitations + Supplier Master card + latest quotation request (058)' })
+  invites!: RfqInviteWithRequest[];
   @ApiProperty({ type: [RfqOfferWithLines] }) offers!: RfqOfferWithLines[];
 }
 

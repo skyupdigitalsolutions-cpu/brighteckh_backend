@@ -277,3 +277,14 @@ export async function invoiceReminder(actor: string, entityId: string) {
   const page = ok(await api('get', '/notifications?page_size=100', actor));
   return (page.rows as any[]).find((r) => r.notif_type === 'INVOICE_TO_RAISE' && r.entity_id === entityId);
 }
+
+/**
+ * An ACTIVE Supplier Master supplier (POST /suppliers, PURCHASE). Since migration 058 every RFQ invitation (repair and sales)
+ * must pick one: "Send to supplier" takes `supplier_ids`, never a typed name.
+ */
+export async function masterSupplier(purchaseId: string, tag: string): Promise<{ id: string; legal_name: string; supplier_code: string }> {
+  return ok(await api('post', '/suppliers', purchaseId, {
+    legal_name: `IT Supplier ${tag} ${RUN}`, mobile: uniqueMobile(`sup${tag}`), email: `sup-${tag.toLowerCase()}-${RUN.toLowerCase()}@it.example`,
+    duplicate_review_note: 'integrity test supplier', confirm_not_duplicate: true, address: 'Bengaluru',
+  }));
+}

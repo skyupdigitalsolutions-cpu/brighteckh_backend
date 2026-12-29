@@ -7,6 +7,8 @@ import {
   StockCheckDto, SupplierInviteDto,
 } from './dto/br04.dto';
 import { assertValidityNotPast } from '../../common/preflight/quote-validity';
+import { NotificationsService } from '../notifications/notifications.service';
+import { rfqInvitesWithRequests, rfqItemsText } from '../../common/context/rfq-quote-requests';
 
 interface Actor { id: string; role: string; companyId: string }
 
@@ -21,7 +23,8 @@ interface Actor { id: string; role: string; companyId: string }
  */
 @Injectable()
 export class Br04Service {
-  constructor(private readonly pg: PgService, private readonly inventory: InventoryService) {}
+  constructor(private readonly pg: PgService, private readonly inventory: InventoryService,
+              private readonly notifications: NotificationsService) {}
 
   private mapErr(e: unknown): never {
     throw new BadRequestException((e as Error).message || 'request failed');
@@ -279,7 +282,7 @@ export class Br04Service {
          JOIN br03_material_requests mr ON mr.id = sc.material_request_id
         WHERE l.rfq_id=$1 ORDER BY l.line_no, s.shortage_source_id`, [id],
     );
-    const invites = await this.pg.query(`SELECT * FROM br04_rfq_supplier_invites WHERE rfq_id=$1`, [id]);
+    const invites = { rows: await rfqInvitesWithRequests(this.pg, id) };
     const offers = await this.pg.query(
       `SELECT h.*, v.id AS version_id, v.version_no, v.comments
          FROM br04_supplier_offer_headers h
@@ -310,17 +313,42 @@ export class Br04Service {
         if (!rfq.rows[0]) throw new NotFoundException('RFQ not found');
         if (rfq.rows[0].company_id !== actor.companyId) throw new ForbiddenException('RFQ belongs to another company');
 
-        const invite = await client.query(
-          `INSERT INTO br04_rfq_supplier_invites (rfq_id,supplier_name_snapshot,supplier_contact_snapshot)
-           VALUES ($1,$2,$3) RETURNING *`,
-          [rfqId, dto.supplier_name_snapshot, dto.supplier_contact_snapshot ?? null],
-        );
+        if (['CANCELLED', 'EXPIRED'].includes(rfq.rows[0].rfq_status)) {
+          throw new BadRequestException(`This RFQ is ${rfq.rows[0].rfq_status.toLowerCase()}: it can't be sent to more suppliers.`);
+        }
+        // 058: Supplier Master suppliers only (same rule + wording as the sales buy-to-order "Send to suppliers").
+        const ids = [...new Set(dto.supplier_ids)];
+        const suppliers = (await client.query(
+          `SELECT id, legal_name, status, COALESCE(NULLIF(btrim(email), ''), NULLIF(btrim(mobile), '')) AS contact
+             FROM fdn_suppliers WHERE id = ANY($1::uuid[])`, [ids])).rows;
+        if (ids.some((id) => !suppliers.find((s) => s.id === id))) {
+          throw new BadRequestException('A selected supplier was not found in the Supplier Master.');
+        }
+        const inactive = suppliers.filter((s) => s.status !== 'ACTIVE');
+        if (inactive.length) throw new BadRequestException(`${inactive.map((s) => s.legal_name).join(', ')}: not an active supplier.`);
+        const already = new Set((await client.query(
+          `SELECT supplier_master_id FROM br04_rfq_supplier_invites WHERE rfq_id=$1 AND supplier_master_id IS NOT NULL`, [rfqId]))
+          .rows.map((r) => r.supplier_master_id));
+        const fresh = suppliers.filter((s) => !already.has(s.id));
+        if (!fresh.length) throw new BadRequestException('Nothing new to send: these suppliers are already on this RFQ.');
+        const invites = [];
+        for (const s of fresh) {
+          const invite = (await client.query(
+            `INSERT INTO br04_rfq_supplier_invites (rfq_id, supplier_master_id, supplier_name_snapshot, supplier_contact_snapshot, invitation_status)
+             VALUES ($1,$2,$3,$4,'SENT') RETURNING *`,
+            [rfqId, s.id, s.legal_name, s.contact ? String(s.contact).slice(0, 254) : null])).rows[0];
+          await this.audit(client, actor.companyId, actor.id, 'br04_rfq_supplier_invites', invite.id, 'BR04_SUPPLIER_INVITED', null, invite);
+          invites.push(invite);
+        }
         if (rfq.rows[0].rfq_status === 'DRAFT') {
           await client.query(`UPDATE br04_rfqs SET rfq_status='SENT', sent_at=now() WHERE id=$1`, [rfqId]);
         }
-        await this.audit(client, actor.companyId, actor.id, 'br04_rfq_supplier_invites', invite.rows[0].id,
-          'BR04_SUPPLIER_INVITED', null, invite.rows[0]);
-        return invite.rows[0];
+        const num = (await client.query(`SELECT rfq_number FROM br04_rfqs WHERE id=$1`, [rfqId])).rows[0].rfq_number;
+        const requests = await this.notifications.logSupplierQuoteRequests(client, actor, {
+          rfq_id: rfqId, rfq_number: num, items: await rfqItemsText(client, rfqId), channel: dto.channel ?? 'EMAIL',
+          supplier_ids: fresh.map((s) => s.id),
+        });
+        return { rfq_id: rfqId, rfq_number: num, invites, requests };
       });
     } catch (e) {
       if (e instanceof NotFoundException || e instanceof ForbiddenException) throw e;

@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { Client } from 'pg';
-import { Fixtures, RUN, api, db, fails, setupFixtures } from './helpers';
+import { Fixtures, api, db, fails, setupFixtures } from './helpers';
 
 /**
  * Mandatory fields — Service: sourcing, quote, authorisation, PO, GRN, repair & test, dispatch / POD / invoice
@@ -69,10 +69,12 @@ describe('Mandatory fields: service sourcing, quote, PO, GRN, repair, dispatch, 
       fails(await api('post', path, f.purchase, { lines: [{ ...line, preference_reason: '  ' }] }), 400, /Preference reason is required/);
     });
 
-    it('supplier invite: supplier name', async () => {
-      await eachMissing(`/rfqs/${rid()}/supplier-invites`, f.purchase, { supplier_name_snapshot: `Supplier ${RUN}` }, [
-        ['supplier_name_snapshot', /Supplier name snapshot is required/, true],
+    it('send to supplier: at least one Supplier Master supplier (058: no typed supplier name)', async () => {
+      await eachMissing(`/rfqs/${rid()}/supplier-invites`, f.purchase, { supplier_ids: [randomUUID()] }, [
+        ['supplier_ids', /Suppliers is required/],
       ]);
+      fails(await api('post', `/rfqs/${rid()}/supplier-invites`, f.purchase, { supplier_ids: [] }), 400, /Choose at least one supplier from the Supplier Master/);
+      fails(await api('post', `/rfqs/${rid()}/supplier-invites`, f.purchase, { supplier_ids: [randomUUID()], channel: 'SMS' }), 400, /channel/i);
     });
 
     it('record offer: supplier invite + at least one line; per line RFQ line, quantity, unit price', async () => {

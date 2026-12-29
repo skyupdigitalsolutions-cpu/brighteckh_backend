@@ -1,8 +1,8 @@
 import {
-  ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Min, ValidateIf, ValidateNested,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
-import { IsEmailOrIndianMobile } from '../../../common/validation/indian-mobile';
 import { Type } from 'class-transformer';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 export class StockCheckDto {
@@ -29,9 +29,17 @@ export class CreateRfqDto {
   lines!: RfqLineDto[];
 }
 
+/**
+ * "Send to supplier" (058, 29 Dec 2026): pick suppliers from the Supplier Master (no free-typed name) and ask each for a quotation
+ * by Email / WhatsApp. The request is logged to the notification outbox (nothing is sent until the client switches messages on);
+ * Purchase then records the supplier's quotation by hand. Same body as the sales buy-to-order "Send to suppliers".
+ */
 export class SupplierInviteDto {
-  @IsNotBlank() @IsString() supplier_name_snapshot!: string;
-  @IsOptional() @IsString() @IsEmailOrIndianMobile() supplier_contact_snapshot?: string;
+  @ApiProperty({ type: [String], description: 'ACTIVE Supplier Master ids to ask (suppliers already on this RFQ are skipped)' })
+  @IsArray() @ArrayMinSize(1, { message: 'Choose at least one supplier from the Supplier Master.' }) @ArrayMaxSize(30)
+  @IsUUID('4', { each: true, message: 'Choose the supplier from the Supplier Master.' }) supplier_ids!: string[];
+  @ApiPropertyOptional({ enum: ['EMAIL', 'WHATSAPP'], default: 'EMAIL', description: 'How the quotation request goes out (logged only)' })
+  @IsOptional() @IsIn(['EMAIL', 'WHATSAPP']) channel?: 'EMAIL' | 'WHATSAPP';
 }
 
 class OfferLineDto {
