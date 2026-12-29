@@ -125,6 +125,7 @@ export class ReservationResult extends Br11InventoryReservationRequestsRow {
 }
 
 export class OutwardLineDetail extends Br11OutwardLinesRow {
+  @ApiProperty({ description: 'The item is serial-tracked: picking it needs exactly outward_qty serial numbers (pick guard).' }) serial_tracking!: boolean;
   @ApiProperty({ type: [Br11PackingEvidenceRow] }) packing_evidence!: Br11PackingEvidenceRow[];
   @ApiProperty({ type: [Br11DeliveryEvidenceRow] }) delivery_evidence!: Br11DeliveryEvidenceRow[];
 }

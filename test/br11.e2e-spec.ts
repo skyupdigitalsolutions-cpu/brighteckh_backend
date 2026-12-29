@@ -491,6 +491,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       s.out1 = ok(await api('post', '/sales-outwards', P(), outwardBody(s.resA.id)));
       s.oline1 = s.out1.lines[0].id;
       expect(Number(s.out1.lines[0].outward_qty)).toBe(4);
+      // 29 Dec 2026: the line says whether the item is serial-tracked, so the pick form asks for serials only when the guard needs them
+      expect(ok(await api('get', `/sales-outwards/${s.out1.id}`, P())).lines[0].serial_tracking).toBe(false);
       ok(await api('post', `/sales-outward-lines/${s.oline1}/pick`, P(), { verification_note: 'part no + qty 4 checked' }));
       fails(await api('post', `/sales-outwards/${s.out1.id}/dispatch`, P(), {}), 400, /PHOTO/);
       expect((await balances(f.companyId, s.item, P())).main).toBe(6);

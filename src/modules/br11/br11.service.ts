@@ -655,7 +655,10 @@ export class Br11Service {
 
   async getOutward(batchId: string, actor: Actor) {
     const b = await this.owned(this.pg, 'br11_outward_batches', batchId, actor);
-    const lines = (await this.pg.query(`SELECT * FROM br11_outward_lines WHERE outward_batch_id=$1 ORDER BY created_at`, [batchId])).rows;
+    // + serial_tracking: the pick guard (018) needs exactly outward_qty serials for such an item, so the form must ask for them
+    const lines = (await this.pg.query(`SELECT l.*, COALESCE(i.serial_tracking, false) AS serial_tracking
+                                          FROM br11_outward_lines l JOIN fdn_item_master i ON i.id = l.item_id
+                                         WHERE l.outward_batch_id=$1 ORDER BY l.created_at`, [batchId])).rows;
     const ids = lines.map((l) => l.id);
     const [packing, pod, tracking] = await Promise.all([
       this.pg.query(`SELECT * FROM br11_packing_evidence WHERE outward_line_id = ANY($1::uuid[]) ORDER BY captured_at`, [ids]),

@@ -132,6 +132,9 @@ describe('Master data onboarding (036)', () => {
       void _n;
       const saved = ok(await api('post', '/customers', f.sales, { ...noNote, customer_name: name('No Note Traders'), mobile, gstin: gst('29', 'N') }));
       expect(saved).toMatchObject({ status: 'PENDING_APPROVAL', duplicate_review_note: null });
+      // 29 Dec 2026: the edit form doesn't collect the note either -- an edit of a note-less customer saves (B-140)
+      const edited = ok(await api('patch', `/customers/${saved.id}`, f.sales, { contact_person: 'Ravi K' }));
+      expect(edited).toMatchObject({ contact_person: 'Ravi K', duplicate_review_note: null });
       const samePhone = await api('post', '/customers', f.sales, { ...noNote, customer_name: name('Phone Twin'), mobile });
       fails(samePhone, 409, /phone number is already registered to customer/);
       expect(samePhone.body.error).toBe('DUPLICATE');

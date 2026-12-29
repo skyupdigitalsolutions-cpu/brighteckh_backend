@@ -148,6 +148,25 @@ Legend: **Always** = always required. **When …** = required only in that case.
 10. Dozens of required text fields across every module accepted text made only of spaces. Now refused everywhere.
 11. Any remaining DB rule now answers in plain English ("Required for this step: …") instead of the raw constraint text.
 
+## Form ↔ server sweep (29 Dec 2026)
+
+Every write route with a UI caller was read on both sides (DTO + DB rule vs the code that builds the request). No form leaves out
+a field the server requires (the customer / supplier duplicate review note is optional on both sides since 28 Dec 2026, B-140;
+the "Duplicate review note is required" error came from a deployed API older than that change). Mismatches fixed:
+- **Sales outward pick:** the DB refuses a pick of a serial-tracked item without exactly one serial per unit, but no read said
+  which items are tracked. `GET /sales-outwards/:id` lines now carry `serial_tracking`; the pick form requires the serials then.
+- **Record supplier offer:** the form required a price on EVERY RFQ line; the server takes any subset (at least one line). A line
+  left empty is now "not quoted"; at least one priced line is required (repair RFQs and sales-enquiry RFQs).
+- **Length caps:** equipment-model name 300 → 250 and external-engineer name 200 → 160 (the server's limits).
+- **External engineer edit:** clearing email / skills was silently ignored (blank left out); a blank is now sent as null and clears it.
+- **Inspection review:** "Still needed: comment" no longer shows as a missing field when only Accept is intended.
+
+Still different on purpose / flagged (not changed):
+- Company & tax settings tab checks every invoicing field (address, GSTIN, prefix, bank as a set) on every save, while the server
+  accepts a partial save: CHN can't save bank details alone until its address is entered.
+- No UI to set `supplier_writeoff_authority_role`, `cross_company_custody_authority_role`, `canonical_supplier_master_live`
+  (PUT /company-config has no caller), and no UI for BR-12 cross-company custody exceptions.
+
 ## Decisions for Brightech (NOT enforced — tick to switch on)
 | # | Process | Field | Question |
 |---|---|---|---|
