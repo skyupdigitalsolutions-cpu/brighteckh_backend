@@ -40,7 +40,7 @@ export class NextStepService {
     if (!KIND_ROLES[kind].includes(actor.role)) throw new ForbiddenException('Your role cannot see this record.');
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new BadRequestException('Record id must be a UUID.');
     // returns / warranty: the case page's own detail read (404 / other company -> 404), then the step rules
-    if (kind === 'RETURN_CASE') return returnCaseNextStep(await this.br12.getCase(id, actor), actor);
+    if (kind === 'RETURN_CASE') { const v = await this.br12.getCase(id, actor); return this.pg.readOnly((c) => returnCaseNextStep(c, v, actor)); }
     if (kind === 'SUPPLIER_RETURN') { const v = await this.br13.getCase(id, actor); return this.pg.readOnly((c) => supplierReturnNextStep(c, v, actor)); }
     if (kind === 'SUPPORT_CASE') { const v = await this.br09.getCase(id, actor); return this.pg.readOnly((c) => supportCaseNextStep(c, v, actor)); }
     return this.pg.readOnly(async (c) => {

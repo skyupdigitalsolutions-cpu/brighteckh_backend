@@ -39,6 +39,9 @@ export class NextStepTask {
   @ApiProperty({ type: String, nullable: true, description: 'Screen of the doing role where the step is done.' }) href!: string | null;
   @ApiProperty({ description: 'The caller has the doing role.' }) viewer_can_act!: boolean;
   @ApiProperty({ type: NextStepBlocker, nullable: true }) blocker!: NextStepBlocker | null;
+  @ApiProperty({ type: NextStepBlocker, nullable: true, description: 'The step CAN be done now, but a later step will be refused because of it '
+    + '(e.g. authorising a partly accepted quote: the invoice will be refused). Same shape as a blocker; never disables the step.' })
+  warning!: NextStepBlocker | null;
 }
 
 export class NextStepStage {
@@ -75,6 +78,8 @@ export class NextStepResponse {
 export type BlockerIn = { reason: string; fix: string; fix_role?: ActRole | null; fix_key?: string | null; fix_label?: string | null; fix_href?: string | null };
 export type TaskIn = {
   key: string; title: string; detail?: string | null; role: ActRole; label: string; href?: string | null; blocker?: BlockerIn | null;
+  /** Doable now, but a later step will be refused because of it (shown, never disables the step). */
+  warning?: BlockerIn | null;
   /** Only this employee can act (e.g. the engineer holding the job, the Sales person a quote was released to). */
   only_employee_id?: string | null;
 };
@@ -85,23 +90,30 @@ export function task(viewer: string | { role: string; id: string }, t: TaskIn): 
   const role = typeof viewer === 'string' ? viewer : viewer.role;
   const id = typeof viewer === 'string' ? null : viewer.id;
   const isEmployee = !t.only_employee_id || t.only_employee_id === id;
+  const shape = (x: BlockerIn): NextStepBlocker => ({
+    reason: x.reason, fix: x.fix, fix_role: x.fix_role ?? null, fix_role_label: x.fix_role ? ROLE_LABEL[x.fix_role] : null,
+    fix_key: x.fix_key ?? null, fix_label: x.fix_label ?? null, fix_href: x.fix_href ?? null,
+    viewer_can_fix: !!x.fix_role && role === x.fix_role,
+  });
   return {
     key: t.key, title: t.title, detail: t.detail ?? null, role: t.role, role_label: ROLE_LABEL[t.role], label: t.label,
     href: t.href ?? null, viewer_can_act: role === t.role && isEmployee && !b,
-    blocker: b ? {
-      reason: b.reason, fix: b.fix, fix_role: b.fix_role ?? null, fix_role_label: b.fix_role ? ROLE_LABEL[b.fix_role] : null,
-      fix_key: b.fix_key ?? null, fix_label: b.fix_label ?? null, fix_href: b.fix_href ?? null,
-      viewer_can_fix: !!b.fix_role && role === b.fix_role,
-    } : null,
+    blocker: b ? shape(b) : null,
+    warning: t.warning ? shape(t.warning) : null,
   };
 }
 
 /** Steps from ordered (key, label, done?, skipped?) with the first not-done one current (or blocked). */
-export function stages(rows: { key: string; label: string; done: boolean; skipped?: boolean; note?: string | null }[], blocked: boolean, finished = false): NextStepStage[] {
+export function stages(rows: { key: string; label: string; done: boolean; skipped?: boolean; note?: string | null; blocked?: boolean }[], blocked: boolean, finished = false): NextStepStage[] {
   let currentSet = finished;
   return rows.map((r) => {
     if (r.skipped) return { key: r.key, label: r.label, state: 'skipped' as const, note: r.note ?? 'Not needed' };
     if (r.done) return { key: r.key, label: r.label, state: 'done' as const, note: r.note ?? null };
+    // a later stage already known to be refused (e.g. invoice of a partly accepted quote) shows blocked ahead of time
+    if (r.blocked) {
+      if (!currentSet) currentSet = true;
+      return { key: r.key, label: r.label, state: 'blocked' as const, note: r.note ?? null };
+    }
     if (!currentSet) { currentSet = true; return { key: r.key, label: r.label, state: blocked ? 'blocked' as const : 'current' as const, note: r.note ?? null }; }
     return { key: r.key, label: r.label, state: 'pending' as const, note: r.note ?? null };
   });

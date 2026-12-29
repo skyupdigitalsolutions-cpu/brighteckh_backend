@@ -8,6 +8,7 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { NextStepResponse, NextStepTask, plural, respond, stages, task, type BlockerIn } from './next-step.types';
+import { repairInvoiceTerms, repairInvoiceTermsFix } from '../../common/preflight/repair-invoice-terms';
 
 interface Actor { id: string; role: string; companyId: string }
 
@@ -38,7 +39,7 @@ function repairStartFix(reason: string, jobId: string): BlockerIn {
 
 export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Promise<NextStepResponse> {
   const j = (await c.query(`
-    SELECT j.id, j.company_id, j.job_number, j.status, ir.customer_id, cu.customer_name, cu.status AS customer_status,
+    SELECT j.id, j.company_id, j.job_number, j.status, ir.customer_id, cu.customer_name, cu.status AS customer_status, cu.gstin AS customer_gstin, cu.state_code AS customer_state,
            asm.status AS assembly_status, asm.assembly_name,
            ca.id AS asg_id, ca.engineer_id, ca.response, en.full_name AS engineer_name, en.is_active AS engineer_active,
            EXISTS (SELECT 1 FROM br03_custody_acknowledgements k WHERE k.assignment_id = ca.id) AS custody,
@@ -83,15 +84,22 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
          LEFT JOIN br04_quote_sales_handoffs h ON h.quote_revision_id = lr.id
          LEFT JOIN employees se ON se.id = h.assigned_sales_id
         WHERE q.job_id = $1 ORDER BY q.created_at DESC LIMIT 1) x) AS "quotes",
-      (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT id, authorisation_status FROM br05_job_authorisations WHERE job_id = $1 AND is_current) x) AS "auth",
-      (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT a.id, a.allocation_status, o.order_status, a.accepted_quote_revision_id
+      (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT id, authorisation_status, order_job_allocation_id FROM br05_job_authorisations WHERE job_id = $1 AND is_current) x) AS "auth",
+      (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT a.id, a.allocation_status, o.order_status, a.accepted_quote_revision_id,
+              ar.quote_status AS alloc_rev_status, ar.valid_until < current_date AS alloc_rev_expired, to_char(ar.valid_until, 'DD Mon YYYY') AS alloc_rev_valid_until,
+              ar.revision_no AS alloc_rev_no
          FROM br05_order_job_allocations a JOIN br05_customer_orders o ON o.id = a.order_id
+         JOIN br05_quote_revision_refs arf ON arf.id = a.accepted_quote_revision_id
+         JOIN br04_customer_quote_revisions ar ON ar.id = arf.source_br04_quote_id
         WHERE a.job_id = $1 AND a.allocation_status NOT IN ('CANCELLED', 'SUSPENDED') ORDER BY a.created_at DESC LIMIT 1) x) AS "alloc",
       (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT o.order_status, count(*)::int AS n FROM br05_customer_orders o
          WHERE o.company_id = $2 AND o.customer_id = $3 AND o.order_status IN ('RECEIVED', 'VERIFIED') GROUP BY 1) x) AS "orders",
       (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT s.id, s.job_authorisation_id FROM br05_stock_rechecks s WHERE s.job_id = $1 AND s.is_current) x) AS "recheck",
-      (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT id, job_authorisation_id FROM br05_job_releases WHERE job_id = $1 AND release_status = 'RELEASED') x) AS "releases",
+      (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT id, job_authorisation_id, stock_recheck_id FROM br05_job_releases WHERE job_id = $1 AND release_status = 'RELEASED') x) AS "releases",
       (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT l.id, l.required_quantity::numeric AS required, b.br01_item_id AS item_id,
+              l.available_store_quantity::numeric AS snapshot,
+              COALESCE((SELECT sum(r.reserved_quantity) FROM br05_material_reservations r WHERE r.stock_recheck_line_id = l.id
+                          AND r.reservation_status IN ('PROPOSED', 'COMMITTED')), 0)::numeric AS held,
               CASE WHEN b.br01_item_id IS NULL THEN 0 ELSE fdn_allocatable(s.company_id, b.br01_item_id)::numeric END AS allocatable,
               (EXISTS (SELECT 1 FROM br05_material_reservations r WHERE r.stock_recheck_line_id = l.id AND r.reservation_status = 'COMMITTED')
                OR COALESCE((SELECT sum(i.issued_quantity) FROM br07_material_issues i WHERE i.job_id = s.job_id AND i.item_bridge_id = l.item_bridge_id), 0)
@@ -101,6 +109,13 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
         WHERE s.job_id = $1 AND s.is_current ORDER BY l.id) x) AS "reservations",
       (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT (SELECT count(*)::int FROM br05_material_reservations r WHERE r.job_id = $1 AND r.reservation_status = 'COMMITTED'
                  AND NOT EXISTS (SELECT 1 FROM br07_material_issues i WHERE i.br05_material_reservation_id = r.id)) AS to_issue,
+              (SELECT count(*)::int FROM br05_material_reservations r
+                 LEFT JOIN fdn_inventory_reservations fr ON fr.id::text = r.inventory_reservation_ref
+                WHERE r.job_id = $1 AND r.reservation_status = 'COMMITTED'
+                  AND NOT EXISTS (SELECT 1 FROM br07_material_issues i WHERE i.br05_material_reservation_id = r.id)
+                  AND (fr.status IS DISTINCT FROM 'ACTIVE'
+                       OR COALESCE((SELECT sum(b.qty_on_hand) FROM fdn_inventory_balances b JOIN fdn_inventory_locations loc ON loc.id = b.location_id
+                                     WHERE b.company_id = fr.company_id AND b.item_id = fr.item_id AND loc.role = 'MAIN_STORE'), 0) < fr.qty)) AS issue_broken,
               (SELECT count(*)::int FROM br07_material_issues i WHERE i.job_id = $1 AND i.posted_at IS NOT NULL AND i.acknowledged_at IS NULL) AS to_ack,
               (SELECT count(*)::int FROM br07_material_issues i WHERE i.job_id = $1) AS issued) x) AS "issues",
       (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT count(*)::int AS n FROM br07_material_returns m WHERE m.job_id = $1 AND m.return_status = 'REQUESTED') x) AS "returns",
@@ -123,6 +138,12 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
       (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT 1 FROM br08_job_waivers WHERE job_id = $1 LIMIT 1) x) AS "waiver",
       (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT EXISTS (SELECT 1 FROM br04_stock_checks s WHERE s.job_id = $1 AND s.is_current) AS checked,
               (SELECT count(*)::int FROM br04_shortage_sources s WHERE s.job_id = $1 AND s.shortage_status = 'OPEN') AS open_shortages,
+              (SELECT count(DISTINCT ol.id)::int FROM br04_supplier_offer_lines ol
+                 JOIN br04_rfq_line_sources ls ON ls.rfq_line_id = ol.rfq_line_id
+                 JOIN br04_shortage_sources ss ON ss.id = ls.shortage_source_id
+                WHERE ss.job_id = $1 AND ol.technical_status = 'COMPLIANT'
+                  AND NOT EXISTS (SELECT 1 FROM br06_po_lines pl JOIN br06_supplier_purchase_orders p ON p.id = pl.po_id
+                                   WHERE pl.source_br04_offer_line_id = ol.id AND p.po_status <> 'CANCELLED')) AS orderable_offers,
               (SELECT f.id FROM br04_rfqs f
                  WHERE f.rfq_status IN ('DRAFT', 'SENT')
                    AND EXISTS (SELECT 1 FROM br04_rfq_lines l JOIN br04_rfq_line_sources ls ON ls.rfq_line_id = l.id
@@ -131,6 +152,8 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
                  ORDER BY f.created_at DESC LIMIT 1) AS rfq_waiting) x) AS "sourcing"`, [id, j.company_id, j.customer_id])).rows[0] as Record<string, any[]>;
   const { mrs, quotes, auth, alloc, orders, recheck, releases, reservations, issues, returns, pos, sessions, repairReport, tests, handoff, stopRow, dispatchRel, batch, invoice, waiver, sourcing } = R;
 
+  // repair-invoice quote checks of br08_build_invoice, known from the allocation onwards (common/preflight/repair-invoice-terms.ts)
+  const terms = await repairInvoiceTerms(c, id, { all: true });
   const viewer = { role: actor.role, id: actor.id };
   const base = { kind: 'JOB' as const, id, record_number: j.job_number, status: j.status };
   const P = (tab: string) => `/p/jobs/${id}/${tab}`;
@@ -156,6 +179,13 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
   const inspectionAccepted = j.report_status === 'ACCEPTED';
   const engineerId: string | null = j.response === 'ACCEPTED' || j.response === 'PENDING' ? j.engineer_id : null;
   const eng = j.engineer_name ?? 'the engineer';
+  // the authorised allocation's invoice outcome (authorised amount = its allocated_pre_tax, copied by authoriseJob)
+  const authTerms = authorised ? terms.find((t) => t.allocation_id === auth[0].order_job_allocation_id) ?? null : null;
+  const invoiceRefused = !!authTerms?.invoice_blocker && !waived && !invoice[0];
+  const termsBlock = (t: { invoice_blocker: string | null; blocker_kind: Parameters<typeof repairInvoiceTermsFix>[0] }): BlockerIn => ({
+    reason: t.invoice_blocker!, fix: repairInvoiceTermsFix(t.blocker_kind), fix_role: 'PURCHASE', fix_key: 'REVISE_QUOTE',
+    fix_label: 'Revise quote', fix_href: P('quote'),
+  });
 
   const steps = stages([
     { key: 'ASSIGN', label: 'Engineer assigned', done: !!j.asg_id && j.response !== 'DECLINED' },
@@ -169,7 +199,8 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
     { key: 'TEST', label: 'Tested & handed off', done: !!handoff[0] },
     { key: 'RELEASE', label: 'Released for dispatch', done: !!dispatchRel[0] },
     { key: 'DISPATCH', label: 'Dispatched', done: dispatched },
-    { key: 'INVOICE', label: 'Invoiced', done: !!inv, skipped: waived },
+    { key: 'INVOICE', label: 'Invoiced', done: !!inv, skipped: waived, blocked: invoiceRefused,
+      note: invoiceRefused ? (authTerms!.blocker_kind === 'PARTIAL_ACCEPTANCE' ? 'Will be refused: partly authorised quote' : 'Will be refused: quote needs revising') : null },
     { key: 'PAYMENT', label: 'Paid', done: j.status === 'CLOSED' || inv?.invoice_status === 'PAID', skipped: waived },
   ], j.status === 'ON_HOLD' || stopped, j.status === 'CLOSED' || j.status === 'CANCELLED');
 
@@ -312,11 +343,21 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
       } else if (a.order_status !== 'VERIFIED') {
         commercial.push({ key: 'VERIFY_AUTHORITY', title: 'Verify the customer\'s PO / job order', role: 'PURCHASE', label: 'Verify authority', href: P('authorisation') });
       } else if (a.allocation_status === 'PROPOSED') {
-        commercial.push({ key: 'VERIFY_ALLOCATION', title: 'Verify the order allocation', role: 'PURCHASE', label: 'Verify allocation', href: P('authorisation') });
+        const at = terms.find((t) => t.allocation_id === a.id);
+        commercial.push({ key: 'VERIFY_ALLOCATION', title: 'Verify the order allocation', role: 'PURCHASE', label: 'Verify allocation', href: P('authorisation'),
+          warning: at?.invoice_blocker ? termsBlock(at) : null });
       } else {
+        const at = terms.find((t) => t.allocation_id === a.id);
         commercial.push({ key: 'AUTHORISE_JOB', title: 'Authorise the job', detail: `Customer order verified against ${quoteLabel}.`, role: 'PURCHASE', label: 'Authorise',
-          href: P('authorisation'),
-          blocker: quote.expired ? { reason: `The quote expired on ${quote.valid_until}; an expired quote cannot authorise the job.`,
+          href: P('authorisation'), warning: at?.invoice_blocker ? termsBlock(at) : null,
+          blocker: !['SENT', 'ACCEPTED'].includes(a.alloc_rev_status) ? {
+            reason: `The order is allocated against ${quote.quote_number} revision ${a.alloc_rev_no}, which is ${String(a.alloc_rev_status).toLowerCase().replace(/_/g, ' ')}; only a quote sent to the customer can authorise the job.`,
+            fix: 'Purchase allocates the customer order to the latest sent revision (record a new customer order if this one is already allocated).',
+            fix_role: 'PURCHASE', fix_key: 'ALLOCATE_ORDER', fix_label: 'Open authorisation', fix_href: P('authorisation') }
+          : a.alloc_rev_expired ? {
+            reason: `${quote.quote_number} revision ${a.alloc_rev_no} expired on ${a.alloc_rev_valid_until}; an expired quote cannot authorise the job.`,
+            fix: 'Purchase issues a revised quote and the customer accepts it.', fix_role: 'PURCHASE', fix_key: 'REVISE_QUOTE', fix_label: 'Revise quote', fix_href: P('quote') }
+          : quote.expired ? { reason: `The quote expired on ${quote.valid_until}; an expired quote cannot authorise the job.`,
             fix: 'Purchase issues a revised quote and the customer accepts it.', fix_role: 'PURCHASE', fix_key: 'REVISE_QUOTE', fix_label: 'Revise quote', fix_href: P('quote') } : null });
       }
     }
@@ -338,8 +379,19 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
           ?? pos.find((p: any) => p.open_grn) ?? pos.find((p: any) => ['ACKNOWLEDGED', 'SHIPPED'].includes(p.po_status));
         const coverable = open.filter((l: any) => Number(l.allocatable) >= Number(l.required));
         if (coverable.length) {
+          // br05_guard_material_reservation: the line must belong to the RELEASE's recheck, and reserved (proposed + committed) can't pass
+          // least(snapshot available, required) -- stock that arrived after the recheck is invisible to it
+          const staleRelease = rel.stock_recheck_id !== rc.id;
+          const snapShort = coverable.filter((l: any) => Math.min(Number(l.snapshot), Number(l.required)) - Number(l.held) <= 0);
+          const reauth: BlockerIn | null = staleRelease || snapShort.length ? {
+            reason: staleRelease
+              ? 'Stock was rechecked after the job was released, and a reservation must use the recheck the release was made from.'
+              : `Stock for ${plural(snapShort.length, 'part')} arrived after the stock recheck; a reservation is capped at what the recheck saw.`,
+            fix: 'Purchase authorises the job again, rechecks stock and releases the job, then reserves the parts.',
+            fix_role: 'PURCHASE', fix_key: 'AUTHORISE_JOB', fix_label: 'Open authorisation', fix_href: P('authorisation'),
+          } : null;
           commercial.push({ key: 'RESERVE_PARTS', title: `Reserve ${plural(coverable.length, 'part')} from stock`, detail: 'Stock is available now.',
-            role: 'PURCHASE', label: 'Reserve parts', href: P('authorisation') });
+            role: 'PURCHASE', label: 'Reserve parts', href: P('authorisation'), blocker: reauth });
         }
         if (po?.po_status === 'DRAFT') {
           commercial.push({ key: 'RELEASE_PO', title: `Release ${po.po_number} to the supplier`, role: 'PURCHASE', label: 'Release PO', href: P('purchase-order') });
@@ -350,8 +402,13 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
         } else if (po) {
           commercial.push({ key: 'RECEIVE_PO', title: `Receive the goods on ${po.po_number}`, role: 'STORES_QUALITY', label: 'Receive', href: `/st/receive/${po.id}` });
         } else if (coverable.length < open.length) {
+          // createPo orders from compliant BR-04 supplier offer lines only: none -> ask suppliers first
           commercial.push({ key: 'RAISE_PO', title: 'Raise a supplier PO for the parts not in stock', detail: `${plural(open.length - coverable.length, 'part')} short.`,
-            role: 'PURCHASE', label: 'Raise PO', href: P('purchase-order') });
+            role: 'PURCHASE', label: 'Raise PO', href: P('purchase-order'),
+            blocker: sourcing[0].orderable_offers > 0 ? null : {
+              reason: 'There is no valid supplier offer to order from: a PO is raised from a supplier quote that Purchase marked valid.',
+              fix: 'Purchase asks suppliers for the missing parts (RFQ on the Sourcing tab), records their quotes and marks one valid.',
+              fix_role: 'PURCHASE', fix_key: 'CREATE_RFQ', fix_label: 'Open sourcing', fix_href: P('sourcing') } });
         }
       }
     }
@@ -360,7 +417,12 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
 
   // ---------------------------------------------------------------- technical chain (BR-07)
   if (issues[0].to_issue > 0) {
-    add({ key: 'ISSUE_PARTS', title: `Issue ${plural(issues[0].to_issue, 'reserved part')} to ${eng}`, role: 'PURCHASE', label: 'Issue parts', href: P('repair-test') });
+    // BR-07 issue needs the ledger reservation still ACTIVE and the stock on hand in the main store
+    add({ key: 'ISSUE_PARTS', title: `Issue ${plural(issues[0].to_issue, 'reserved part')} to ${eng}`, role: 'PURCHASE', label: 'Issue parts', href: P('repair-test'),
+      blocker: issues[0].issue_broken > 0 ? {
+        reason: `${plural(issues[0].issue_broken, 'reserved part')} can't be issued: the stock is no longer held for this job in the main store (the reservation was released or the stock adjusted).`,
+        fix: 'Purchase authorises the job again, rechecks stock and releases it, then reserves or orders the parts.',
+        fix_role: 'PURCHASE', fix_key: 'AUTHORISE_JOB', fix_label: 'Open authorisation', fix_href: P('authorisation') } : null });
   }
   if (issues[0].to_ack > 0) {
     add({ key: 'ACK_PARTS', title: 'Confirm the parts you received', detail: `${plural(issues[0].to_ack, 'issue')} waiting for ${eng}.`, role: 'ENGINEER',
@@ -375,6 +437,9 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
     if (stopped) {
       add({ key: 'START_REPAIR', title: 'Work on this job was stopped', role: 'ENGINEER', label: 'Open job', href: E(),
         blocker: repairStartFix('Purchase decided to STOP work on this job.', id) });
+    } else if (openSession && repairDone) {
+      add({ key: 'FINISH_REPAIR', title: 'Finish the repair', detail: `Repair timer is ${openSession.status === 'PAUSED' ? 'paused' : 'running'}; stop it before testing or handing off.`,
+        role: 'ENGINEER', label: 'Open repair timer', href: E('/repair/timer'), only_employee_id: engineerId });
     } else if (!repairDone) {
       if (openSession) {
         add({ key: 'FINISH_REPAIR', title: 'Finish the repair', detail: `Repair timer is ${openSession.status === 'PAUSED' ? 'paused' : 'running'}; stop it when the work is done.`,
@@ -419,26 +484,38 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
   } else if (dispatched && !inv && !waived) {
     // br08_build_invoice: company profile complete; customer + assembly APPROVED (D6); a current AUTHORISED authorisation
     let blocker: BlockerIn | null = null;
-    if (!authorised) {
+    if (j.profile_incomplete) {
+      blocker = { reason: 'The company invoicing profile is incomplete (prefix, GSTIN, state, address or bank details).',
+        fix: 'A system admin completes the company profile in Settings › Company & tax.', fix_role: 'SYSTEM_ADMIN', fix_label: 'Open company & tax', fix_href: '/a/settings/company' };
+    } else if (!authorised) {
       blocker = { reason: 'The job has no customer authorisation, and a repair invoice is built from the authorised quote.',
         fix: 'Purchase records the customer\'s authority and authorises the job (or Sales closes it with no charge).', fix_role: 'PURCHASE',
         fix_key: 'AUTHORISE_JOB', fix_label: 'Open authorisation', fix_href: P('authorisation') };
-    } else if (j.profile_incomplete) {
-      blocker = { reason: 'The company invoicing profile is incomplete (prefix, GSTIN, state, address or bank details).',
-        fix: 'A system admin completes the company profile in Settings › Company & tax.', fix_role: 'SYSTEM_ADMIN', fix_label: 'Open company & tax', fix_href: '/a/settings/company' };
+    } else if (j.assembly_status && j.assembly_status !== 'APPROVED') {
+      blocker = { reason: `The equipment model ${j.assembly_name ?? ''} is not approved yet; an invoice needs an approved equipment model.`.replace('  ', ' '),
+        fix: 'Purchase approves the equipment model in Stock › Equipment models.', fix_role: 'PURCHASE', fix_label: 'Open equipment models', fix_href: '/p/stock/equipment' };
+    } else if (authTerms?.invoice_blocker) {
+      blocker = termsBlock(authTerms);
+    } else if (j.customer_gstin && !j.customer_state) {
+      blocker = { reason: `${j.customer_name} has a GSTIN but no state, and a tax invoice needs the customer's state (place of supply).`,
+        fix: 'Sales adds the customer\'s state on the customer record.', fix_role: 'SALES', fix_label: 'Open customers', fix_href: '/s/customers' };
     } else if (j.customer_status !== 'APPROVED') {
       const r = (j.customer_approver ?? 'PURCHASE') as 'PURCHASE';
       blocker = { reason: `${j.customer_name} is not approved yet; an invoice needs an approved customer.`,
         fix: 'The customer approver approves the customer.', fix_role: r, fix_label: 'Open customers',
         fix_href: r === 'PURCHASE' ? `/p/stock/customers?id=${j.customer_id}` : null };
-    } else if (j.assembly_status && j.assembly_status !== 'APPROVED') {
-      blocker = { reason: `The equipment model ${j.assembly_name ?? ''} is not approved yet; an invoice needs an approved equipment model.`.replace('  ', ' '),
-        fix: 'Purchase approves the equipment model in Stock › Equipment models.', fix_role: 'PURCHASE', fix_label: 'Open equipment models', fix_href: '/p/stock/equipment' };
     }
     add({ key: 'RAISE_INVOICE', title: 'Raise the repair invoice', detail: `Dispatched to ${j.customer_name}.`, role: 'FINANCE', label: 'Preview invoice',
       href: `/f/repair-invoices/new/${batch[0].id}`, blocker });
   } else if (inv && inv.invoice_status !== 'PAID' && inv.invoice_status !== 'CANCELLED') {
     add({ key: 'RECORD_PAYMENT', title: `Collect payment for ${inv.invoice_number}`, role: 'FINANCE', label: 'Record payment', href: `/f/repair-invoices/${inv.id}` });
+  }
+
+  // authorised against a quote the invoice will refuse (partly accepted / quote-level charges): say so now, not at the invoice
+  if (invoiceRefused && !(dispatched && !inv)) {
+    add({ key: 'RESOLVE_INVOICE_TERMS', title: authTerms!.blocker_kind === 'PARTIAL_ACCEPTANCE'
+        ? 'Invoice will be refused: the job is authorised for part of the quote' : 'Invoice will be refused: the quote needs revising',
+      role: 'PURCHASE', label: 'Revise quote', href: P('quote'), blocker: termsBlock(authTerms!) });
   }
 
   // a NO_FAULT_FOUND / NOT_REPAIRABLE unit can be closed with no charge by Sales (BR-08 waiver, not on a live invoice)

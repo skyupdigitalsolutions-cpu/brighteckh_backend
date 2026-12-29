@@ -27,7 +27,7 @@ export class Br12Service {
   private rethrow(e: unknown): never {
     if (e instanceof HttpException) throw e;
     const m = (e as Error).message || 'request failed';
-    if (/INSUFFICIENT_STOCK/.test(m)) throw new ConflictException('INSUFFICIENT_STOCK: no confirmed stock for the replacement');
+    if (/INSUFFICIENT_STOCK/.test(m)) throw new ConflictException('Not enough free stock for the replacement: the main store has no confirmed stock of this item to ship.');
     if (/not found in this company|not found$/.test(m)) throw new NotFoundException(m);
     if (/requires the configured role|only an active|only Finance|only Purchase|cannot approve their own|maker-checker/.test(m)) {
       throw new ForbiddenException(m);

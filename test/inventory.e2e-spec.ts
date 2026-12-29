@@ -53,10 +53,10 @@ describe('Inventory ledger integrity', () => {
     const before = await balances(f.companyId, item, f.purchase);
     fails(await post('issues', {
       ...base(), qty: before.main + 1, from_location_id: f.loc.MAIN_STORE, to_location_id: f.loc.ENGINEER_HELD,
-    }), 409, /INSUFFICIENT_STOCK/);
+    }), 409, /Not enough free stock/);
     fails(await post('consumptions', {
       ...base(), qty: before.held + 1, from_location_id: f.loc.ENGINEER_HELD, to_location_id: f.loc.CONSUMED,
-    }), 409, /INSUFFICIENT_STOCK/);
+    }), 409, /Not enough free stock/);
     expect(await balances(f.companyId, item, f.purchase)).toEqual(before);
   });
 
@@ -69,13 +69,13 @@ describe('Inventory ledger integrity', () => {
     expect(after.main).toBe(before.main);
     expect(after.allocatable).toBe(before.allocatable - 5);
 
-    fails(await post('reservations', { ...base(), qty: after.allocatable + 1 }), 409, /INSUFFICIENT_STOCK/);
+    fails(await post('reservations', { ...base(), qty: after.allocatable + 1 }), 409, /Not enough free stock/);
   });
 
   it('unapproved (DRAFT) items cannot be transacted', async () => {
     const draft = await createItem(f.purchase, false, 'draft');
     fails(await post('receipts', { ...base(), item_id: draft, qty: 1, to_location_id: f.loc.MAIN_STORE }),
-      400, /MISSING_ITEM_APPROVAL/);
+      400, /not approved yet/);
   });
 
   it('journal is append-only at the DB layer', async () => {

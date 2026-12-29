@@ -228,7 +228,30 @@ describe('053 buy-to-order sourcing, new parts, unquoted reminder, external engi
     expect(ok(await api('get', `/sales-orders/${s.so.id}`, P())).customer_accepted).toBe(true);
     const auth = ok(await api('post', `/sales-order-lines/${sol}/sourcing-authorisations`, P(), body));
     expect(auth.authorisation_status).toBe('APPROVED');
+
+    // Pre-flight (29 Dec 2026): the customer goes back to negotiating after the sourcing was approved. The PO guard (053) would
+    // refuse, so the sourcing list, the Next step and the POST all give the same plain reason up front (never the generic text).
+    ok(await api('post', `/sales-quote-revisions/${s.rev}/responses`, S(), { response_kind: 'NEGOTIATING' }));
+    const pre = ok(await api('get', `/sales-orders/${s.so.id}/sourcing-authorisations`, P())).find((r: any) => r.id === auth.id);
+    expect(pre).toMatchObject({ blocker_kind: 'ACCEPTANCE', po_id: null });
+    expect(pre.raise_po_blocker).toMatch(/only after the customer accepts the quotation/);
+    const nsPre = ok(await api('get', `/next-step/SALES_ORDER/${s.so.id}`, P()));
+    const raise = [nsPre.primary, ...nsPre.also].find((t: any) => t?.key === 'RAISE_PO');
+    expect(raise.blocker).toMatchObject({ fix_role: 'SALES' });
+    expect(raise.blocker.reason).toMatch(/customer accepts/);
+    expect(raise.viewer_can_act).toBe(false);
+    fails(await api('post', `/sales-orders/${s.so.id}/purchase-orders`, P(), { sourcing_authorisation_ids: [auth.id] }), 400,
+      /only after the customer accepts the quotation/);
+    ok(await api('post', `/sales-quote-revisions/${s.rev}/responses`, S(), { response_kind: 'ACCEPTED' }));
+    expect(ok(await api('get', `/sales-orders/${s.so.id}/sourcing-authorisations`, P())).find((r: any) => r.id === auth.id).raise_po_blocker).toBeNull();
+
     const po = ok(await api('post', `/sales-orders/${s.so.id}/purchase-orders`, P(), { sourcing_authorisation_ids: [auth.id] }));
+    // a line already on a PO: the list names the PO, and a second raise is refused with the reason (was a duplicate-key error)
+    const onPo = ok(await api('get', `/sales-orders/${s.so.id}/sourcing-authorisations`, P())).find((r: any) => r.id === auth.id);
+    expect(onPo).toMatchObject({ blocker_kind: 'EXISTING_PO', po_id: po.id, po_status: 'DRAFT' });
+    expect(onPo.raise_po_blocker).toMatch(/already on draft supplier PO PO-[A-Z]+-\d{6}\. Release that PO/);
+    fails(await api('post', `/sales-orders/${s.so.id}/purchase-orders`, P(), { sourcing_authorisation_ids: [auth.id] }), 400,
+      /already on draft supplier PO .* Release that PO instead/);
     expect(po.purchase_purpose ?? po.header?.purchase_purpose ?? 'SALES_ORDER').toBe('SALES_ORDER');
   });
 

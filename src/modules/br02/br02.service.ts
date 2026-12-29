@@ -250,8 +250,11 @@ export class Br02Service {
          LEFT JOIN inward_equipment_groups g ON g.id = u.group_id
          LEFT JOIN assemblies a ON a.id = g.assembly_id
         WHERE j.id = $1`, [id])).rows[0];
+    // pre-flight for the header's "Cancel job": the same function cancelJob refuses with (041), so the button shows it up front
+    const cancelBlocker = ['CANCELLED', 'CLOSED'].includes(job.status) ? null
+      : (await this.pg.query(`SELECT br02_job_cancel_blocker($1) AS b`, [id])).rows[0].b as string | null;
     return {
-      ...job, current_assignment: assignment.rows[0] ?? null,
+      ...job, current_assignment: assignment.rows[0] ?? null, cancel_blocker: cancelBlocker,
       warranty_months: w.warranty_months, warranty_term_source: w.own ? 'ASSEMBLY' : 'DEFAULT',
     };
   }

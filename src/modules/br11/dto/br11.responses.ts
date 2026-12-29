@@ -97,13 +97,20 @@ export class OrderInvoiceRef {
   @ApiProperty({ description: PAISE }) amount_paid_paise!: string;
 }
 
+/** Order line + pre-flight facts the order screen needs before a click. */
+export class SalesOrderLineDetail extends Br11VSalesOrderLinesRow {
+  @ApiProperty({ description: 'A product invoice would refuse this item (no usable HSN code, common/item-hsn.ts).' }) item_hsn_missing!: boolean;
+  @ApiProperty({ description: 'Free stock of the item in the main store now (fdn_allocatable: on hand minus active reservations). '
+    + 'Reserve is refused beyond it.' }) allocatable_qty!: string;
+}
+
 export class SalesOrderDetail extends Br11SalesOrdersRow {
   @ApiProperty({ type: CustomerContext, nullable: true, description: 'The customer as the master holds it now (live, not a copy)' })
   customer!: CustomerContext | null;
   @ApiProperty({ description: "053: the customer's newest response on the quote revision is ACCEPTED / PART_ACCEPTED (a supplier PO needs it)" })
   customer_accepted!: boolean;
-  @ApiProperty({ type: [Br11VSalesOrderLinesRow], description: 'Per line: accepted / reserved / sourced / shipped / delivered / invoiced' })
-  lines!: Br11VSalesOrderLinesRow[];
+  @ApiProperty({ type: [SalesOrderLineDetail], description: 'Per line: accepted / reserved / sourced / shipped / delivered / invoiced + free stock' })
+  lines!: SalesOrderLineDetail[];
   @ApiProperty({ type: [Br11OrderAuthorisationEventsRow] }) authorisations!: Br11OrderAuthorisationEventsRow[];
   @ApiProperty({ type: Br11OrderPaymentConditionsRow, nullable: true }) payment_terms!: Br11OrderPaymentConditionsRow | null;
   @ApiProperty({ type: [Br11InventoryReservationRequestsRow] }) reservations!: Br11InventoryReservationRequestsRow[];

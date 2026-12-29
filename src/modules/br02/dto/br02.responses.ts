@@ -23,6 +23,8 @@ export class InwardReceiptDetail extends InwardReceiptsRow {
 export class JobDetail extends ServiceJobsRow {
   @ApiProperty({ type: JobAssignmentsRow, nullable: true, description: 'Current assignment, null if unassigned' })
   current_assignment!: JobAssignmentsRow | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Why POST /jobs/:id/cancel would be refused now (br02_job_cancel_blocker, same text); null = it can be cancelled.' })
+  cancel_blocker!: string | null;
   @ApiProperty({ type: 'integer', description: 'Warranty term in months used for this job (br08_job_warranty_months: the '
     + "equipment model's own term, else the 3-month default). Read at call time, not snapshotted." })
   warranty_months!: number;

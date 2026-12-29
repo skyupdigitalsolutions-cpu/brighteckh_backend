@@ -37,7 +37,7 @@ const RMA_HREF: Partial<Record<ActRole, (id: string) => string>> = {
 };
 const rmaHref = (role: ActRole | null, id: string) => (role && RMA_HREF[role] ? RMA_HREF[role]!(id) : null);
 
-export function returnCaseNextStep(c: View, actor: Actor): NextStepResponse {
+export async function returnCaseNextStep(db: PoolClient, c: View, actor: Actor): Promise<NextStepResponse> {
   const id = c.id as string;
   const t = (x: TaskIn) => task(actor, x);
   const base = { kind: 'RETURN_CASE' as const, id, record_number: c.rma_number ?? null, status: c.status as string };
@@ -118,12 +118,25 @@ export function returnCaseNextStep(c: View, actor: Actor): NextStepResponse {
     }
     for (const d of disps.filter((x) => !x.done)) {
       const cr = d.credit_request;
+      // br08_guard_customer_refund (031): refund <= credit-note remainder AND money received on the invoice less refunds already posted
+      const refundable = d.disposition === 'REFUND' && cr?.br08_credit_note_id ? Number((await db.query(`
+        SELECT GREATEST(0, LEAST(cn.total_paise - COALESCE((SELECT sum(r.amount_paise) FROM br08_customer_refunds r WHERE r.credit_note_id = cn.id), 0),
+                                 i.amount_paid_paise - COALESCE((SELECT sum(r.amount_paise) FROM br08_customer_refunds r JOIN br08_credit_notes x ON x.id = r.credit_note_id
+                                                                  WHERE x.invoice_id = i.id), 0)))::bigint AS n
+          FROM br08_credit_notes cn JOIN br08_invoices i ON i.id = cn.invoice_id WHERE cn.id = $1`, [cr.br08_credit_note_id])).rows[0]?.n ?? 0) : 0;
+      const o0 = d.disposition === 'REPLACE' ? d.replacement_outward : null;
+      // the replacement ships from main stock: fdn_reserve at dispatch refuses when nothing is free
+      const replFree = o0 && o0.status === 'DRAFT' ? Number((await db.query(`SELECT fdn_allocatable($1, $2)::numeric AS n`, [o0.company_id, o0.item_id])).rows[0].n) : null;
       if ((d.disposition === 'CREDIT' || d.disposition === 'REFUND') && cr && !cr.br08_credit_note_id) {
         tasks.push(t({ key: 'ISSUE_RETURN_CREDIT_NOTE', title: 'Issue the sales-return credit note', detail: `Against invoice ${cr.invoice_number ?? ''}.`.trim(),
           role: 'FINANCE', label: 'Issue credit note', href: rmaHref('FINANCE', id) }));
       } else if (d.disposition === 'REFUND' && cr && n(cr.refunded_paise) < n(cr.credit_note_total_paise)) {
         tasks.push(t({ key: 'POST_RETURN_REFUND', title: 'Refund the customer', detail: `Credit note ${cr.credit_note_number ?? ''} is issued; post the bank refund.`.trim(),
-          role: 'FINANCE', label: 'Post refund', href: rmaHref('FINANCE', id) }));
+          role: 'FINANCE', label: 'Post refund', href: rmaHref('FINANCE', id),
+          blocker: refundable > 0 ? null : {
+            reason: `Nothing can be refunded yet: the customer has not paid invoice ${cr.invoice_number ?? ''}, and a refund can't exceed what was received.`.replace('  ', ' '),
+            fix: 'Finance records the customer\'s payment on the invoice first (or settles the credit outside a refund: open decision).', fix_role: 'FINANCE',
+            fix_label: 'Open receipts', fix_href: '/f/receipts' } }));
       } else if (d.disposition === 'REPLACE') {
         const o = d.replacement_outward;
         tasks.push(t({
@@ -131,6 +144,10 @@ export function returnCaseNextStep(c: View, actor: Actor): NextStepResponse {
           title: !o ? 'Send the replacement to the customer' : o.status === 'DRAFT' ? 'Dispatch the replacement' : 'Record delivery of the replacement',
           detail: !o ? 'Create the replacement outward; it ships from main stock at no charge.' : o.status === 'DRAFT' ? 'Needs the packing photo and the custody handover.' : null,
           role: 'PURCHASE', label: !o ? 'Create outward' : o.status === 'DRAFT' ? 'Dispatch' : 'Record delivery', href: rmaHref('PURCHASE', id),
+          blocker: replFree != null && replFree < Number(o.qty) ? {
+            reason: `The main store has ${replFree} free of the ${Number(o.qty)} needed for the replacement, so dispatch would be refused.`,
+            fix: 'Purchase gets the stock in (supplier PO or a restock), then dispatches.', fix_role: 'PURCHASE', fix_label: 'Open stock', fix_href: '/p/stock',
+          } : null,
         }));
       } else if (d.disposition === 'REPAIR_INWARD' && d.repair_link && !d.repair_link.service_job_id) {
         tasks.push(t({ key: 'LINK_REPAIR_JOB', title: 'Link the repair job',
@@ -237,10 +254,18 @@ export async function supplierReturnNextStep(db: PoolClient, c: View, actor: Act
 
   // AUTHORISED
   const draft = outwards.find((o) => o.status === 'DRAFT');
+  // handover refuses an unpacked line or one with no PACKING_PHOTO (br13 handover, 032)
+  const unpacked = draft ? (await db.query(`
+    SELECT count(*) FILTER (WHERE ol.packed_at IS NULL)::int AS unpacked,
+           count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM br13_evidence e WHERE e.outward_line_id = ol.id AND e.evidence_kind = 'PACKING_PHOTO'))::int AS no_photo
+      FROM br13_outward_lines ol WHERE ol.outward_id = $1`, [draft.id])).rows[0] : null;
   if (!shipped) {
     tasks.push(t(draft ? {
       key: 'HAND_OVER_OUTWARD', title: `Hand over ${draft.outward_number ?? 'the outward'} to the supplier`,
-      detail: 'Every line needs its pack check and a packing photo; handover posts the stock out.', role: 'PURCHASE', label: 'Hand over', href: srnHref('PURCHASE', id),
+      detail: unpacked && (unpacked.unpacked || unpacked.no_photo)
+        ? `Before handover: ${[unpacked.unpacked ? `${plural(unpacked.unpacked, 'line')} to pack-check` : '', unpacked.no_photo ? `${plural(unpacked.no_photo, 'line')} without a packing photo` : ''].filter(Boolean).join(', ')}.`
+        : 'Every line is packed and photographed; handover posts the stock out.',
+      role: 'PURCHASE', label: 'Hand over', href: srnHref('PURCHASE', id),
     } : {
       key: 'CREATE_SUPPLIER_OUTWARD', title: 'Send the goods back to the supplier', detail: 'Create the vendor outward for the lines still here.',
       role: 'PURCHASE', label: 'Create outward', href: srnHref('PURCHASE', id),

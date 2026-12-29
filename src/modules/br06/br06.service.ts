@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import { InventoryService } from '../inventory/inventory.service';
+import { salesPoPreflight } from '../../common/preflight/sales-po';
 import {
   AcknowledgePoDto, AddGrnLineMediaDto, CreateGrnDto, CreatePoDto, CreateSalesOrderPoDto, CreateSalesSourcingDto,
   PostGrnLineDto, RecordShipmentDto,
@@ -195,7 +196,12 @@ export class Br06Service {
       `SELECT a.* FROM br06_sales_sourcing_authorisations a
          JOIN br11_sales_order_lines l ON l.id=a.sales_order_line_id
         WHERE l.sales_order_id=$1 ORDER BY a.authorised_at`, [salesOrderId]);
-    return r.rows;
+    const pre = new Map((await salesPoPreflight(this.pg, salesOrderId)).map((p) => [p.id, p]));
+    return r.rows.map((a) => {
+      const p = pre.get(a.id);
+      return { ...a, line_no: p?.line_no ?? null, item_code: p?.item_code ?? null, po_id: p?.po_id ?? null, po_number: p?.po_number ?? null,
+        po_status: p?.po_status ?? null, raise_po_blocker: p?.raise_po_blocker ?? null, blocker_kind: p?.blocker_kind ?? null };
+    });
   }
 
   private async ownedSalesOrder(salesOrderId: string, actor: Actor) {
@@ -210,6 +216,11 @@ export class Br06Service {
         const so = (await client.query(`SELECT * FROM br11_sales_orders WHERE id=$1`, [salesOrderId])).rows[0];
         if (!so) throw new NotFoundException('sales order not found');
         if (so.company_id !== actor.companyId) throw new ForbiddenException('sales order belongs to another company');
+
+        // pre-flight: the same sentence the order screen and its Next step show before the click (common/preflight/sales-po.ts)
+        const pre = await salesPoPreflight(client, salesOrderId, dto.sourcing_authorisation_ids);
+        const refused = pre.find((p) => p.raise_po_blocker);
+        if (refused) throw new BadRequestException(refused.raise_po_blocker);
 
         const auths: any[] = [];
         for (const id of dto.sourcing_authorisation_ids) {

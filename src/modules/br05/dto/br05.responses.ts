@@ -39,6 +39,8 @@ export class QuoteResponseEvent extends Br05CustomerResponseEventsRow {
   @ApiProperty({ format: 'uuid', description: SRC.quote_id }) quote_id!: string;
   @ApiProperty({ description: SRC.quote_number }) quote_number!: string;
   @ApiProperty({ type: 'integer', description: SRC.revision_no }) revision_no!: number;
+  @ApiProperty({ description: 'Sum of the revision\'s net line values (pre-tax) = what a repair invoice bills. An order allocated for a '
+    + 'different amount can be authorised, but its invoice is refused (partial acceptance, B-147).' }) quote_total_pre_tax!: string;
 }
 
 /** Element of GET /jobs/:id/order-allocations (accepted_quote_revision_id is the BR-05 ref id). */
@@ -47,4 +49,9 @@ export class OrderAllocation extends Br05OrderJobAllocationsRow {
   @ApiProperty({ format: 'uuid', description: SRC.quote_id }) quote_id!: string;
   @ApiProperty({ description: SRC.quote_number }) quote_number!: string;
   @ApiProperty({ type: 'integer', description: SRC.revision_no }) revision_no!: number;
+  @ApiProperty({ description: 'Sum of the quote revision line values (pre-tax, rupees) -- what a repair invoice bills.' }) quote_total_pre_tax!: string;
+  @ApiProperty({ type: String, nullable: true, description: 'Why the repair invoice for this allocation will be refused (same checks as the invoice: '
+    + 'authorised amount <> quote total = partly accepted, quote-level freight / inspection fee, no lines); null = they pass. Known from allocation on.' })
+  invoice_blocker!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: ['PARTIAL_ACCEPTANCE', 'REVISION_CHARGES', 'NO_LINES'] }) invoice_blocker_kind!: string | null;
 }

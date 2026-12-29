@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
-  Br06GrnLinesRow, Br06GrnsRow, Br06PoLinesRow, Br06SupplierPurchaseOrdersRow,
+  Br06GrnLinesRow, Br06GrnsRow, Br06PoLinesRow, Br06SalesSourcingAuthorisationsRow, Br06SupplierPurchaseOrdersRow,
 } from '../../../common/swagger/rows.generated';
 
 /** GET /purchase-orders/:id */
@@ -87,4 +87,17 @@ export class PurchaseOrderReadDetail extends Br06SupplierPurchaseOrdersRow {
   @ApiProperty({ type: [PurchaseOrderShipment], description: 'Newest first (shipped_at)' }) shipments!: PurchaseOrderShipment[];
   @ApiProperty({ type: [PurchaseOrderGrnSummary], description: 'GRNs on this PO, newest first' }) grns!: PurchaseOrderGrnSummary[];
   @ApiProperty({ type: [PurchaseOrderReadLine], description: 'Ordered by line_no' }) lines!: PurchaseOrderReadLine[];
+}
+
+/** GET /sales-orders/:id/sourcing-authorisations row: the authorisation + its live PO + why "Raise PO" would be refused now. */
+export class SalesSourcingPreflightRow extends Br06SalesSourcingAuthorisationsRow {
+  @ApiProperty({ type: Number }) line_no!: number;
+  @ApiProperty({ type: String, nullable: true }) item_code!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'The live (not cancelled) supplier PO this authorisation is on.' }) po_id!: string | null;
+  @ApiProperty({ type: String, nullable: true }) po_number!: string | null;
+  @ApiProperty({ type: String, nullable: true }) po_status!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Why POST /sales-orders/:id/purchase-orders would refuse this authorisation now (same text); null = can be raised.' })
+  raise_po_blocker!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: ['ORDER', 'ACCEPTANCE', 'AUTHORISATION', 'ITEM', 'EXISTING_PO'] })
+  blocker_kind!: string | null;
 }

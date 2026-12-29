@@ -1444,6 +1444,36 @@ Tests: `test/br11.e2e-spec.ts` (next-step assertions at every stage enquiry -> c
   line type). Not a hard block before invoicing: B-146. Tests: `test/br11.e2e-spec.ts` (quote stage + invoice queue test), UI
   `e2e/next-step.spec.ts` "Missing HSN code".
 
+- **Pre-flight: no surprise refusal at the last step (29 Dec 2026, no migration).** Every final action's blocker is predicted from the
+  SAME rule the server enforces, shown on the Next-step card AND on / next to the button before the click.
+  - Shared rules in `src/common/preflight/`: `sales-po.ts` (`salesPoPreflight`: a line already on a live PO, sourcing not APPROVED,
+    order not VERIFIED / PART_DELIVERED, customer acceptance (053), no approved catalogue bridge) is used by `GET
+    /sales-orders/:id/sourcing-authorisations` (`raise_po_blocker`, `blocker_kind`, `po_id` / `po_number` / `po_status`), the RAISE_PO
+    step and `POST /sales-orders/:id/purchase-orders` (refuses with the same sentence; was a duplicate-key error).
+    `repair-invoice-terms.ts` (`repairInvoiceTerms`: revision freight / fee, no lines, allocation ≠ quote line total = partial
+    acceptance, B-147) is used by `GET /jobs/:id/order-allocations` (`quote_total_pre_tax`, `invoice_blocker(_kind)`) and the JOB
+    next step (VERIFY_ALLOCATION / AUTHORISE_JOB `warning`, RESOLVE_INVOICE_TERMS task, INVOICE stage `blocked`). `GET
+    /jobs/:id/quote-responses` adds `quote_total_pre_tax`.
+  - `NextStepTask.warning` (heads-up that does not block the step, e.g. "this invoice will be refused later"); `stages()` rows take
+    `blocked`. UI: `NextStepCard` renders it; `useStepBlocker(kind, id, key)` (src/api/nextStep.ts) gives a page the blocker of a step
+    for its button (Close order, Issue revision).
+  - Other gaps closed: sales invoice step uses the Finance queue's blocked reason in both branches; closure needs invoiced = due
+    (accepted − short-closed, 039) (B-148); no POD offered on a short-closed line; Confirm advance needs a receipt with room
+    (br11_guard_payment_condition arithmetic); outward dispatch lists unpicked / unphotographed lines and stock no longer on hand;
+    quote issue mirrors the issue guard (customer, items, validity vs `br08_local_today`); repair reserve vs the release's recheck
+    and its snapshot cap; repair PO needs a compliant offer; issue parts needs an ACTIVE ledger reservation + stock on hand; an
+    open repair session comes before test / handoff; allocation against a superseded / expired revision; GSTIN without state; return
+    refund cap (031) and replacement stock; BR-13 pack / photo before handover. `GET /jobs/:id` adds `cancel_blocker`
+    (br02_job_cancel_blocker); `GET /sales-orders/:id` lines add `allocatable_qty`; authorise expiry is a SQL date compare (was a
+    JS local-midnight compare that refused a quote on its last valid day).
+  - Ledger codes become sentences (`inventory.service.ts` mapErr: INSUFFICIENT_STOCK 409 "Not enough free stock…", item not approved,
+    other company, quantity). UI `plainFailure`: the generic "tell your System Admin" text is for 5xx only; a 4xx without a
+    usable message gets a specific sentence (409 = changed / done already, DB rule texts, else "refused because the record changed
+    or a required detail is missing").
+  - Tests: `test/buy-to-order.e2e-spec.ts` (acceptance withdrawn + PO already raised), `test/br11.e2e-spec.ts`, `test/flow.e2e-spec.ts`
+    (₹250 of ₹900 allocation -> warnings -> blocked job -> fixed by a full allocation), UI `e2e/next-step.spec.ts` "Pre-flight".
+    Decisions B-147..B-150.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

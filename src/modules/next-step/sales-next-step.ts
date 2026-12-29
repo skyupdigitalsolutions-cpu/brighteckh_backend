@@ -3,6 +3,7 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { ITEM_HSN_MISSING } from '../../common/item-hsn';
+import { salesPoPreflight } from '../../common/preflight/sales-po';
 import { formatMoneyPaise } from '../../common/money-format';
 import type { SalesSupplyDeskService } from '../purchase-desk/sales-supply-desk.service';
 import {
@@ -75,7 +76,7 @@ function hsnBlocker(gaps: HsnGap[]): BlockerIn {
 export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskService, id: string, actor: Actor): Promise<NextStepResponse> {
   const o = (await c.query(`
     SELECT o.id, o.company_id, o.status, o.sales_order_number, o.customer_id, o.quote_id, o.quote_revision_id,
-           sq.quote_number, qr.revision_no, qr.validity_until < current_date AS quote_expired,
+           sq.quote_number, qr.revision_no, qr.validity_until < br08_local_today(o.company_id) AS quote_expired,
            to_char(qr.validity_until, 'DD Mon YYYY') AS quote_valid_until,
            NOT EXISTS (SELECT 1 FROM br11_quote_revisions r2 WHERE r2.quote_id = qr.quote_id AND r2.revision_no > qr.revision_no
                          AND r2.revision_status = 'ISSUED') AS quote_latest,
@@ -159,7 +160,7 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
   const advancePending = o.terms && o.advance_kind !== 'NOT_REQUIRED' && !o.finance_confirmed_at;
   const cover = lines.filter((l) => l.toCover > 0);
   const toShip = lines.filter((l) => l.reserved > 0);
-  const toDeliver = lines.filter((l) => l.shipped > l.delivered);
+  const toDeliver = lines.filter((l) => l.shipped > l.delivered && Number(l.short_closed ?? 0) === 0);   // 039: no POD after short-close
 
   if (cover.length > 0) {
     const what = cover.length === 1 ? `line ${cover[0].line_no} (${cover[0].descr ?? 'item'})` : plural(cover.length, 'line');
@@ -168,19 +169,44 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
         detail: 'Stock can\'t be reserved or bought for this order until the payment terms the customer agreed (advance or none) are recorded.',
         href: orderHref('PURCHASE') }));
     } else if (advancePending) {
-      tasks.push(task(v, { key: 'CONFIRM_ADVANCE', title: 'Confirm the customer\'s advance', role: 'FINANCE', label: 'Confirm advance',
+      const room = (await c.query(`
+        SELECT EXISTS (SELECT 1 FROM br08_payment_receipts r
+                        WHERE r.company_id = $1 AND r.customer_id = $2
+                          AND r.amount_paise - COALESCE((SELECT sum(pc.required_amount_paise) FROM br11_order_payment_conditions pc
+                                                          WHERE pc.br08_receipt_id = r.id), 0) >= $3) AS ok`,
+        [o.company_id, o.customer_id, o.required_amount_paise ?? 0])).rows[0].ok as boolean;
+      const noReceipt: BlockerIn | null = room ? null : {
+        reason: `No payment from the customer covers the advance${o.required_amount_paise ? ` of ${formatMoneyPaise(o.required_amount_paise)}` : ''} yet (a payment already backing another order's advance counts only once).`,
+        fix: 'Finance records the customer\'s payment in Receipts, then confirms the advance against it.', fix_role: 'FINANCE',
+        fix_label: 'Open receipts', fix_href: '/f/receipts',
+      };
+      tasks.push(task(v, { key: 'CONFIRM_ADVANCE', blocker: noReceipt, title: 'Confirm the customer\'s advance', role: 'FINANCE', label: 'Confirm advance',
         detail: `The agreed terms need an advance${o.required_amount_paise ? ` of ${formatMoneyPaise(o.required_amount_paise)}` : ''}. Stock can't be reserved or bought until Finance links the customer's payment.`,
         href: `/f/advances?order=${id}` }));
     } else {
       const reservable = cover.filter((l) => l.allocatable > 0);
       if (reservable.length > 0) {
         tasks.push(task(v, { key: 'RESERVE_STOCK', title: `Reserve stock for ${reservable.length === cover.length ? what : plural(reservable.length, 'line')}`, role: 'PURCHASE',
-          label: 'Reserve stock', detail: 'Stock is available in the main store. Reserve it so it is held for this order.', href: orderHref('PURCHASE') }));
+          label: 'Reserve stock', href: orderHref('PURCHASE'),
+          // fdn_reserve refuses more than is free: say how much is free when it is less than what is needed
+          detail: reservable.some((l) => l.allocatable < l.toCover)
+            ? `Only part is in stock: ${reservable.filter((l) => l.allocatable < l.toCover).map((l) => `line ${l.line_no} has ${l.allocatable} of ${l.toCover} free`).join(', ')}. Reserve what is free, then buy the rest from a supplier.`
+            : 'Stock is available in the main store. Reserve it so it is held for this order.' }));
       } else {
         const po = await sourcingState(c, id);
         if (po.unraised > 0) {
+          // the action's own pre-flight (common/preflight/sales-po.ts): same sentence POST /sales-orders/:id/purchase-orders refuses with
+          const pf = (await salesPoPreflight(c, id)).find((p) => !p.po_id && p.raise_po_blocker);
+          const raiseBlock: BlockerIn | null = !pf ? null : pf.blocker_kind === 'ACCEPTANCE' ? {
+            reason: pf.raise_po_blocker!, fix: 'Sales records the customer\'s acceptance on the quote.', fix_role: 'SALES', fix_key: 'RECORD_RESPONSE',
+            fix_label: 'Record acceptance', fix_href: o.quote_id ? `/s/product-quotes/${o.quote_id}` : null,
+          } : pf.blocker_kind === 'ITEM' ? {
+            reason: pf.raise_po_blocker!, fix: 'Purchase approves the item in Stock › Item Master.', fix_role: 'PURCHASE', fix_label: 'Open Item Master',
+            fix_href: '/p/stock/items',
+          } : { reason: pf.raise_po_blocker!, fix: 'Purchase checks the order and its sourcing lines.', fix_role: 'PURCHASE', fix_href: orderHref('PURCHASE') };
           tasks.push(task(v, { key: 'RAISE_PO', title: 'Raise the supplier PO', role: 'PURCHASE', label: 'Raise PO',
-            detail: `${plural(po.unraised, 'approved sourcing line')} ${po.unraised === 1 ? 'has' : 'have'} no supplier PO yet.`, href: orderHref('PURCHASE') }));
+            detail: `${plural(po.unraised, 'approved sourcing line')} ${po.unraised === 1 ? 'has' : 'have'} no supplier PO yet.`, href: orderHref('PURCHASE'),
+            blocker: raiseBlock }));
         } else if (po.open) {
           const p = po.open;
           if (p.po_status === 'DRAFT' || p.po_status === 'RELEASED') {
@@ -210,9 +236,24 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
       SELECT DISTINCT b.id, b.outward_number FROM br11_outward_batches b JOIN br11_outward_lines ol ON ol.outward_batch_id = b.id
         JOIN br11_sales_order_lines sl ON sl.id = ol.sales_order_line_id
        WHERE sl.sales_order_id = $1 AND b.status = 'DRAFT' LIMIT 1`, [id])).rows[0];
+    // dispatchOutward refuses unless every line is PICKED with a packing PHOTO, and the ledger ISSUE needs the stock on hand
+    const ready = draft ? (await c.query(`
+      SELECT count(*) FILTER (WHERE l.status <> 'PICKED')::int AS unpicked,
+             count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM br11_packing_evidence p WHERE p.outward_line_id = l.id AND p.evidence_kind = 'PHOTO'))::int AS no_photo,
+             string_agg(DISTINCT i.item_code, ', ') FILTER (WHERE COALESCE((SELECT sum(b.qty_on_hand) FROM fdn_inventory_balances b
+                 JOIN fdn_inventory_locations loc ON loc.id = b.location_id
+                WHERE b.company_id = l.company_id AND b.item_id = l.item_id AND loc.role = 'MAIN_STORE'), 0) < l.outward_qty) AS short_items
+        FROM br11_outward_lines l JOIN fdn_item_master i ON i.id = l.item_id WHERE l.outward_batch_id = $1`, [draft.id])).rows[0] : null;
+    const todo = ready ? [ready.unpicked ? `${plural(ready.unpicked, 'line')} to pick` : '', ready.no_photo ? `${plural(ready.no_photo, 'line')} without a packing photo` : '']
+      .filter(Boolean).join(', ') : '';
     tasks.push(draft
       ? task(v, { key: 'DISPATCH_OUTWARD', title: 'Pick, pack and dispatch the outward', role: 'PURCHASE', label: 'Open outward',
-        detail: 'A draft outward exists: confirm picking, add a packing photo per line, then dispatch.', href: `/p/supply/outwards/${draft.id}` })
+        detail: todo ? `Before dispatch: ${todo}.` : 'Every line is picked and photographed: dispatch it.', href: `/p/supply/outwards/${draft.id}`,
+        blocker: ready?.short_items ? {
+          reason: `The main store no longer holds enough of ${ready.short_items} to ship this outward, so dispatch would be refused.`,
+          fix: 'Purchase checks the stock (a stock adjustment may have used it), cancels this outward and reserves again once stock is back.',
+          fix_role: 'PURCHASE', fix_label: 'Open outward', fix_href: `/p/supply/outwards/${draft.id}`,
+        } : null })
       : task(v, { key: 'CREATE_OUTWARD', title: `Dispatch the reserved stock (${plural(toShip.length, 'line')})`, role: 'PURCHASE', label: 'Create outward',
         detail: 'Stock is reserved. Create the outward to pick, pack and ship it to the customer.', href: `/p/supply/outwards?create=${id}` }));
   }
@@ -228,12 +269,17 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
   }
   // invoice (br11_order_invoice_pending = the Finance queue READY rule; blocked reasons come from the same queue)
   if (o.invoice_pending) {
-    // br11_order_invoice_pending does not look at item HSN, but br08_build_sales_invoice refuses the line: say so on the step itself
+    // br11_order_invoice_pending ignores item HSN, the company profile, customer approval and item status; br08_build_sales_invoice
+    // refuses on each, and the Finance queue's readiness mirrors them -> the step carries the same reason
     const now = hsnGaps.filter((g) => g.invoiceable_now);
     hsnShown = now.length > 0;
+    const qq = await desk.invoiceQueue({ search: o.sales_order_number, page: 1, page_size: 10 } as never, actor as never);
+    const qrow = (qq.rows as { sales_order_id: string; readiness: string; blocked_reason: string | null }[]).find((r) => r.sales_order_id === id);
+    const queueBlock = qrow?.readiness === 'BLOCKED' && qrow.blocked_reason && !qrow.blocked_reason.toLowerCase().includes('hsn')
+      ? invoiceBlocker(qrow.blocked_reason, o.customer_id) : null;
     tasks.push(task(v, { key: 'RAISE_INVOICE', title: 'Raise the product invoice', role: 'FINANCE', label: 'Preview invoice',
-      detail: now.length ? null : 'Goods have reached the invoice point. Finance previews and issues the invoice.', href: `/f/invoices/preview/${id}`,
-      blocker: now.length ? hsnBlocker(now) : null }));
+      detail: now.length || queueBlock ? null : 'Goods have reached the invoice point. Finance previews and issues the invoice.', href: `/f/invoices/preview/${id}`,
+      blocker: queueBlock ?? (now.length ? hsnBlocker(now) : null) }));
   } else if (o.sales_order_number) {
     const q = await desk.invoiceQueue({ search: o.sales_order_number, page: 1, page_size: 10 } as never, actor as never);
     const row = (q.rows as { sales_order_id: string; readiness: string; blocked_reason: string | null }[]).find((r) => r.sales_order_id === id);
@@ -256,10 +302,15 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
   // closure (br11_guard_closure_review): every live line delivered = invoiced = effective qty, >= 1 live invoice, paid if the policy says
   const allDelivered = lines.every((l) => l.delivered >= l.eff);
   const allInvoiced = lines.every((l) => l.invoiced >= l.eff);
+  const overInvoiced = lines.filter((l) => l.invoiced > l.eff);   // invoiced, then short-closed: 039 needs invoiced = effective qty
   if (allDelivered && allInvoiced && invoices.length > 0) {
     const payBlock: BlockerIn | null = o.full_pay == null ? {
       reason: 'The closure rule is not set up: the company has not said whether full payment is needed before an order closes.',
       fix: 'A system admin sets "payment before closure" in Sales policy.', fix_role: 'SYSTEM_ADMIN', fix_label: 'Open sales policy', fix_href: '/a/sales-policy',
+    } : overInvoiced.length > 0 ? {
+      reason: `${overInvoiced.map((l) => `Line ${l.line_no} was invoiced for ${l.invoiced} but only ${l.eff} is due after the short-close`).join('; ')}. `
+        + 'An order closes only when invoiced and delivered quantities match, and a part-quantity product credit note does not exist yet.',
+      fix: 'There is no way to correct this yet: it needs a client decision (B-148). Ask your admin.', fix_role: null,
     } : o.full_pay && unpaid.length > 0 ? {
       reason: 'Company policy needs every invoice paid before the order closes.', fix: 'Finance records the customer\'s payment.',
       fix_role: 'FINANCE', fix_key: 'RECORD_PAYMENT', fix_label: 'Record payment', fix_href: `/f/invoices/${unpaid[0].id}`,
@@ -319,7 +370,10 @@ function salesOrderStages(o: Record<string, any>, lines: { eff: number; toCover:
 export async function salesQuoteNextStep(c: PoolClient, id: string, actor: Actor): Promise<NextStepResponse> {
   const q = (await c.query(`
     SELECT sq.id, sq.company_id, sq.quote_number, sq.enquiry_id, en.sales_owner_id, own.full_name AS owner_name,
-           lr.id AS revision_id, lr.revision_no, lr.revision_status, lr.validity_until < current_date AS expired,
+           lr.id AS revision_id, lr.revision_no, lr.revision_status, lr.validity_until < br08_local_today(sq.company_id) AS expired,
+           cu.customer_name, cu.status AS customer_status, cfg.customer_approval_authority_role AS customer_approver,
+           (SELECT count(*)::int FROM br11_quote_lines ql JOIN fdn_item_master i ON i.id = ql.item_id
+             WHERE ql.revision_id = lr.id AND i.status NOT IN ('APPROVED','ACTIVE')) AS unapproved_items,
            to_char(lr.validity_until, 'DD Mon YYYY') AS valid_until,
            (SELECT count(*)::int FROM br11_quote_lines ql WHERE ql.revision_id = lr.id) AS lines,
            (SELECT max(sent_at) FROM br11_quote_dispatch_events d WHERE d.revision_id = lr.id) AS sent_at,
@@ -327,6 +381,8 @@ export async function salesQuoteNextStep(c: PoolClient, id: string, actor: Actor
            so.id AS order_id, so.sales_order_number, so.status AS order_status
       FROM br11_sale_quotations sq
       JOIN br11_sales_enquiries en ON en.id = sq.enquiry_id
+      JOIN customers cu ON cu.id = sq.customer_id
+      LEFT JOIN company_policy_config cfg ON cfg.company_id = sq.company_id
       LEFT JOIN employees own ON own.id = en.sales_owner_id
       JOIN LATERAL (SELECT * FROM br11_quote_revisions WHERE quote_id = sq.id ORDER BY revision_no DESC LIMIT 1) lr ON true
       LEFT JOIN LATERAL (SELECT response_kind FROM br11_customer_quote_responses WHERE revision_id = lr.id ORDER BY received_at DESC, id DESC LIMIT 1) resp ON true
@@ -362,8 +418,22 @@ export async function salesQuoteNextStep(c: PoolClient, id: string, actor: Actor
   } : null;
   const t: NextStepTask[] = [];
   if (q.revision_status === 'DRAFT') {
+    // the issue guard (br11 quote revision trigger, 018): customer APPROVED, every line item APPROVED / ACTIVE, validity not in the past
+    const approver = (q.customer_approver ?? 'PURCHASE') as ActRole;
+    const issueBlock: BlockerIn | null = q.lines === 0 ? null : q.customer_status !== 'APPROVED' ? {
+      reason: `${q.customer_name} is not approved yet, and a quote can only be issued to an approved customer.`,
+      fix: 'The customer approver approves the customer.', fix_role: approver, fix_label: 'Open customers',
+      fix_href: approver === 'PURCHASE' ? '/p/stock/customers' : null,
+    } : q.unapproved_items > 0 ? {
+      reason: `${plural(q.unapproved_items, 'line')} ${q.unapproved_items === 1 ? 'uses an item' : 'use items'} not approved in the Item Master, and a quote can only be issued for approved items.`,
+      fix: 'Purchase approves the item in Stock › Item Master.', fix_role: 'PURCHASE', fix_label: 'Open Item Master', fix_href: '/p/stock/items',
+    } : q.expired ? {
+      reason: `The validity date (${q.valid_until}) is already in the past.`, fix: 'Purchase sets a future validity date on the draft before issuing.',
+      fix_role: 'PURCHASE', fix_href: pHref,
+    } : null;
     t.push(task(v, { key: 'ISSUE_QUOTE', title: q.lines > 0 ? 'Finish pricing and issue the quote' : 'Price the quote lines', role: 'PURCHASE', label: 'Open quote builder',
-      detail: q.lines > 0 ? `Revision ${q.revision_no} has ${plural(q.lines, 'line')}. Issue it so Sales can send it.` : 'Add a priced line for each item the customer asked for.', href: pHref }));
+      detail: q.lines > 0 ? `Revision ${q.revision_no} has ${plural(q.lines, 'line')}. Issue it so Sales can send it.` : 'Add a priced line for each item the customer asked for.', href: pHref,
+      blocker: issueBlock }));
   } else if (!sent) {
     t.push(task(v, { key: 'SEND_QUOTE', title: 'Send the quote to the customer', role: 'SALES', label: 'Record sent',
       detail: q.owner_name ? `Sales owner: ${q.owner_name}.` : null, href: sHref, blocker: expiredBlock }));

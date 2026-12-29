@@ -8,15 +8,20 @@ import { ReceiptDto, InventoryReserveDto, IssueDto, ConsumeDto, ReturnDto, Suppl
  * journal + materialised balances under row lock, idempotent on idempotency_key).
  * BR-04/05/06/07 call these endpoints; they never touch balances directly.
  */
+/** The ledger's INSUFFICIENT_STOCK, in plain words (stock reserved for other orders / jobs is not free). */
+export const INSUFFICIENT_STOCK_TEXT = 'Not enough free stock of this item: the store does not hold that quantity once stock already reserved for other orders and jobs is set aside.';
+
 @Injectable()
 export class InventoryService {
   constructor(private readonly pg: PgService) {}
 
   private mapErr(e: unknown): never {
     const m = (e as Error).message || '';
-    if (m.includes('INSUFFICIENT_STOCK')) throw new ConflictException('INSUFFICIENT_STOCK');
-    if (m.includes('MISSING_ITEM_APPROVAL')) throw new BadRequestException('MISSING_ITEM_APPROVAL');
-    if (m.includes('COMPANY_MISMATCH')) throw new BadRequestException('COMPANY_MISMATCH');
+    // plain sentences (the ledger raises bare codes); tests match the sentence, the UI shows it as is
+    if (m.includes('INSUFFICIENT_STOCK')) throw new ConflictException(INSUFFICIENT_STOCK_TEXT);
+    if (m.includes('MISSING_ITEM_APPROVAL')) throw new BadRequestException('This item is not approved yet, so no stock can be moved or reserved for it. Purchase approves it in the Item Master first.');
+    if (m.includes('COMPANY_MISMATCH')) throw new BadRequestException('That stock location belongs to another company.');
+    if (m.includes('INVALID_QTY')) throw new BadRequestException('Quantity must be more than zero.');
     throw new BadRequestException(m);
   }
 

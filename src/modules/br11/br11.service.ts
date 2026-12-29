@@ -402,7 +402,8 @@ export class Br11Service {
   async getOrder(orderId: string, actor: Actor) {
     const so = await this.owned(this.pg, 'br11_sales_orders', orderId, actor);
     const [lines, auths, terms, resv, outward, changes, closure, invoices] = await Promise.all([
-      this.pg.query(`SELECT v.*, (SELECT ${ITEM_HSN_MISSING('i')} FROM fdn_item_master i WHERE i.id = v.item_id) AS item_hsn_missing
+      this.pg.query(`SELECT v.*, (SELECT ${ITEM_HSN_MISSING('i')} FROM fdn_item_master i WHERE i.id = v.item_id) AS item_hsn_missing,
+               trim_scale(fdn_allocatable(v.company_id, v.item_id))::text AS allocatable_qty
                        FROM br11_v_sales_order_lines v WHERE v.sales_order_id=$1 ORDER BY v.line_no`, [orderId]),
       this.pg.query(`SELECT * FROM br11_order_authorisation_events WHERE sales_order_id=$1 ORDER BY created_at`, [orderId]),
       this.pg.query(`SELECT * FROM br11_order_payment_conditions WHERE sales_order_id=$1`, [orderId]),
@@ -477,11 +478,11 @@ export class Br11Service {
       await this.write(async (c) => {
         const after = (await c.query(
           `UPDATE br11_inventory_reservation_requests SET state='FAILED', error_message=$2 WHERE id=$1 AND state='REQUESTED' RETURNING *`,
-          [req.id, `inventory ledger: ${msg}`])).rows[0];
+          [req.id, msg])).rows[0];
         await this.audit(c, actor, 'br11_inventory_reservation_requests', req.id, 'BR11_RESERVATION_FAILED', req, after);
       });
       if (e instanceof HttpException) throw e;
-      throw new BadRequestException(`inventory ledger rejected the reservation: ${msg}`);
+      throw new BadRequestException(`The stock could not be reserved: ${msg}`);
     }
     return this.write(async (c) => {
       const after = (await c.query(

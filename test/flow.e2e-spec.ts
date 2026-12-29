@@ -364,18 +364,51 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(await accepted()).toMatchObject({ link: `/p/jobs/${s.job}/authorisation`, resolved_at: null });
       // the customer's email authority was verified earlier: the next step is allocating it to this job
       expect((await ns()).primary).toMatchObject({ key: 'ALLOCATE_ORDER', role: 'PURCHASE', href: `/p/jobs/${s.job}/authorisation` });
+      const respRow = ok(await api('get', `/jobs/${s.job}/quote-responses`, P())).find((r: any) => r.quote_revision_id === s.quoteRef);
+      expect(Number(respRow.quote_total_pre_tax)).toBe(900);
+
+      // Pre-flight (29 Dec 2026, B-147): a second customer order allocated for PART of the quote (₹250 of ₹900). The repair invoice
+      // would refuse it (br08_build_invoice), so the warning shows at allocation / verify / authorise, and once authorised the job's
+      // Next step is blocked with the reason + fix -- long before anyone reaches the invoice.
+      const o2 = ok(await api('post', `/jobs/${s.job}/customer-authority`, P(), {
+        authority_type: 'EMAIL_AUTHORISATION', customer_email_sender: 'buyer2@example.com', customer_email_received_at: new Date().toISOString() }));
+      ok(await api('post', `/customer-authority/${o2.id}/verify`, P(), {}));
+      const part = ok(await api('post', `/jobs/${s.job}/order-allocations`, P(), {
+        order_id: o2.id, quote_revision_ref_id: s.quoteRef, allocated_pre_tax: 250 }));
+      const partRow = ok(await api('get', `/jobs/${s.job}/order-allocations`, P())).find((x: any) => x.id === part.id);
+      expect(partRow).toMatchObject({ invoice_blocker_kind: 'PARTIAL_ACCEPTANCE' });
+      expect(Number(partRow.quote_total_pre_tax)).toBe(900);
+      expect(partRow.invoice_blocker).toMatch(/authorised for ₹250\.00 but quote .* totals ₹900\.00/);
+      const nV = await ns();
+      expect(nV.primary).toMatchObject({ key: 'VERIFY_ALLOCATION', blocker: null, viewer_can_act: true });
+      expect(nV.primary.warning.reason).toMatch(/partly accepted quote is not decided/);
+      ok(await api('post', `/order-allocations/${part.id}/verify`, P()));
+      const nAu = await ns();
+      expect(nAu.primary).toMatchObject({ key: 'AUTHORISE_JOB', blocker: null });
+      expect(nAu.primary.warning).toMatchObject({ fix_role: 'PURCHASE', fix_key: 'REVISE_QUOTE' });
+      ok(await api('post', `/jobs/${s.job}/authorisations`, P(), { order_job_allocation_id: part.id }));
+      const nP = await ns();
+      const resolve = [nP.primary, ...nP.also].find((t: any) => t?.key === 'RESOLVE_INVOICE_TERMS');
+      expect(resolve).toMatchObject({ role: 'PURCHASE', title: expect.stringMatching(/Invoice will be refused/) });
+      expect(resolve.blocker.reason).toMatch(/authorised for ₹250\.00/);
+      expect(nP.steps.find((x: any) => x.key === 'INVOICE')).toMatchObject({ state: 'blocked' });
+
+      // the fix: the order for the full quote total, verified and authorised again (supersedes the partial authorisation)
       const alloc = ok(await api('post', `/jobs/${s.job}/order-allocations`, P(), {
         order_id: s.order, quote_revision_ref_id: s.quoteRef, allocated_pre_tax: 900,
       }));
       s.alloc = alloc.id;
       ok(await api('post', `/order-allocations/${s.alloc}/verify`, P()));
-      expect((await ns()).primary).toMatchObject({ key: 'AUTHORISE_JOB', blocker: null });
+      const fullRow = ok(await api('get', `/jobs/${s.job}/order-allocations`, P())).find((x: any) => x.id === s.alloc);
+      expect(fullRow).toMatchObject({ invoice_blocker: null, invoice_blocker_kind: null });
       const a = ok(await api('post', `/jobs/${s.job}/authorisations`, P(), { order_job_allocation_id: s.alloc }));
       expect(a.authorisation_kind).toBe('EMAIL_AUTHORISATION');
       expect((await accepted()).resolved_reason).toBe('Handled');
       const nA = await ns();
       expect(nA.primary).toMatchObject({ key: 'RECHECK_STOCK', role: 'PURCHASE' });
       expect(nA.steps.find((x: any) => x.key === 'AUTHORISATION').state).toBe('done');
+      expect([nA.primary, ...nA.also].some((t: any) => t?.key === 'RESOLVE_INVOICE_TERMS')).toBe(false);
+      expect(nA.steps.find((x: any) => x.key === 'INVOICE').state).not.toBe('blocked');
     });
 
     it('quote-response + allocation reads name the BR-04 revision behind the BR-05 ref', async () => {
@@ -788,7 +821,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       }), 400, /exceeds snapshot availability/);
       fails(await api('post', '/inventory/reservations', P(), {
         company_id: f.companyId, item_id: s.item, uom: 'NOS', qty: 1, reference_id: s.reservation,
-      }, { 'Idempotency-Key': `it-${RUN}-quarantine-probe` }), 409, /INSUFFICIENT_STOCK/);
+      }, { 'Idempotency-Key': `it-${RUN}-quarantine-probe` }), 409, /Not enough free stock/);
     });
 
     it('job-tab reads (BR-04 / BR-05): each list shows the job records; Purchase only (coverage audit 1 Dec 2026)', async () => {

@@ -31,7 +31,7 @@ export class Br13Service {
     if (e instanceof HttpException) throw e;
     const m = (e as Error).message || 'request failed';
     if (/Idempotency-Key already used/.test(m)) throw new ConflictException(m);
-    if (/INSUFFICIENT_STOCK/.test(m)) throw new ConflictException('INSUFFICIENT_STOCK: the ledger no longer holds this stock');
+    if (/INSUFFICIENT_STOCK/.test(m)) throw new ConflictException('Not enough stock: the store no longer holds this quantity of the item, so it cannot be handed to the supplier.');
     if (/not found in this company|not found$/.test(m)) throw new NotFoundException(m);
     if (/requires the configured role|only an active|maker-checker/.test(m)) throw new ForbiddenException(m);
     throw new BadRequestException(m);

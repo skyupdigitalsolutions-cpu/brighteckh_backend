@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
+import { repairInvoiceTerms } from '../../common/preflight/repair-invoice-terms';
 import { InventoryService } from '../inventory/inventory.service';
 import {
   AuthoriseJobDto, CreateOrderAllocationDto, CustomerAuthorityDto, RepairQuoteResponseDto, ReleaseJobDto,
@@ -126,7 +127,9 @@ export class Br05Service {
     const r = await this.pg.query(
       // + the BR-04 revision behind the BR-05 ref (read-only join; no column changed).
       `SELECT e.*, b.source_br04_quote_id AS source_br04_quote_revision_id,
-              q.id AS quote_id, q.quote_number, qr.revision_no
+              q.id AS quote_id, q.quote_number, qr.revision_no,
+              -- what a repair invoice bills (br08_build_invoice: sum of the revision's net line values); the allocation should match it
+              trim_scale((SELECT COALESCE(sum(l.net_line_pre_tax), 0) FROM br04_customer_quote_lines l WHERE l.quote_revision_id = qr.id))::text AS quote_total_pre_tax
          FROM br05_customer_response_events e
          JOIN br05_quote_revision_refs b ON b.id=e.quote_revision_id
          JOIN br04_customer_quote_revisions qr ON qr.id=b.source_br04_quote_id
@@ -287,7 +290,11 @@ export class Br05Service {
          JOIN br04_customer_quotes q ON q.id=qr.quote_id
         WHERE a.job_id=$1 ORDER BY a.created_at DESC`, [jobId],
     );
-    return r.rows;
+    const terms = new Map((await repairInvoiceTerms(this.pg, jobId, { all: true })).map((t) => [t.allocation_id, t]));
+    return r.rows.map((a) => {
+      const t = terms.get(a.id);
+      return { ...a, quote_total_pre_tax: t?.quote_total_pre_tax ?? null, invoice_blocker: t?.invoice_blocker ?? null, invoice_blocker_kind: t?.blocker_kind ?? null };
+    });
   }
 
   // ---------------------------------------------------------------- job authorisation
@@ -316,19 +323,21 @@ export class Br05Service {
         // Explicit, clearly-worded pre-check for the confirmed rule: a quote that
         // never reached Sales/customer cannot authorise a job. The DB trigger
         // (br05_guard_job_authorisation) enforces this independently as a backstop.
-        const quote = await client.query<{ quote_status: string; valid_until: string | null }>(
-          `SELECT r.quote_status, r.valid_until FROM br05_quote_revision_refs b
+        // expiry compared as dates in SQL (same rule as br05_guard_job_authorisation: valid_until < current_date); a JS Date of a pg
+        // date is local midnight, which refused the quote all day on its last valid day
+        const quote = await client.query<{ quote_status: string; valid_until: string | null; expired: boolean }>(
+          `SELECT r.quote_status, r.valid_until, r.valid_until < current_date AS expired FROM br05_quote_revision_refs b
              JOIN br04_customer_quote_revisions r ON r.id=b.source_br04_quote_id
             WHERE b.id=$1`,
           [allocation.rows[0].accepted_quote_revision_id],
         );
         if (!quote.rows[0] || !['SENT', 'ACCEPTED'].includes(quote.rows[0].quote_status)) {
           throw new BadRequestException(
-            'the BR-04 quote behind this allocation was never released to Sales/customer (must be SENT or ACCEPTED)',
+            'The quote this order is allocated against was never sent to the customer, so it cannot authorise the job. Allocate the order to the quote revision that was sent.',
           );
         }
-        if (quote.rows[0].valid_until && new Date(quote.rows[0].valid_until) < new Date()) {
-          throw new BadRequestException('the BR-04 quote has expired (valid_until is in the past)');
+        if (quote.rows[0].expired) {
+          throw new BadRequestException('The quote this order is allocated against has expired. Issue a revised quote and have the customer accept it.');
         }
 
         await client.query(
@@ -563,7 +572,7 @@ export class Br05Service {
       );
     } catch (e) {
       throw new BadRequestException(
-        `reservation proposed (${proposed.reservation.id}) but the inventory ledger rejected it: ${(e as Error).message}`,
+        `The parts could not be reserved: ${(e as Error).message}`,
       );
     }
 

@@ -4,7 +4,7 @@ import {
   Br06GrnLineMediaRow, Br06GrnLinesRow, Br06GrnsRow, Br06SalesSourcingAuthorisationsRow, Br06SupplierPurchaseOrdersRow,
 } from '../../common/swagger/rows.generated';
 import {
-  GrnDetail, PurchaseOrderDetail, PurchaseOrderReadDetail,
+  GrnDetail, PurchaseOrderDetail, PurchaseOrderReadDetail, SalesSourcingPreflightRow,
 } from './dto/br06.responses';
 import { ApiAuth, ApiStdErrors } from '../../common/swagger/api-docs';
 import { Br06Service } from './br06.service';
@@ -94,8 +94,10 @@ export class Br06Controller {
 
   @Get('sales-orders/:id/sourcing-authorisations')
   @Roles(Role.PURCHASE)
-  @ApiOperation({ summary: 'Sourcing authorisations for a Sales Order (includes supplier price -- Purchase only)' })
-  @ApiOkResponse({ type: [Br06SalesSourcingAuthorisationsRow] })
+  @ApiOperation({ summary: 'Sourcing authorisations for a Sales Order (includes supplier price -- Purchase only)',
+    description: 'Each row adds the live supplier PO it is on and `raise_po_blocker`: the exact reason POST /sales-orders/:id/purchase-orders '
+      + 'would refuse it now (already on a PO, customer acceptance not recorded, order not open, item not orderable), null = can be raised.' })
+  @ApiOkResponse({ type: [SalesSourcingPreflightRow] })
   listSalesSourcing(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
     return this.svc.listSalesSourcing(id, actor);
   }

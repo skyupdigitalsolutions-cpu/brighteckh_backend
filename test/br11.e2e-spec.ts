@@ -310,9 +310,12 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         advance_kind: 'FIXED_AMOUNT', required_amount_paise: 50000, accepted_terms_evidence_uri: 's3://it/terms.pdf' }));
       fails(await api('post', `/sales-order-lines/${s.sol}/reservations`, P(), { qty: 2 }, { 'Idempotency-Key': idem() }),
         400, /require an advance/);
+      // pre-flight: no customer payment covers the advance yet, so confirming would be refused -> blocked with the fix (Finance)
       const nA = await ns('SALES_ORDER', s.so.id, F());
-      expect(nA.primary).toMatchObject({ key: 'CONFIRM_ADVANCE', role: 'FINANCE', viewer_can_act: true, href: `/f/advances?order=${s.so.id}` });
+      expect(nA.primary).toMatchObject({ key: 'CONFIRM_ADVANCE', role: 'FINANCE', viewer_can_act: false, href: `/f/advances?order=${s.so.id}` });
       expect(nA.primary.detail).toMatch(/₹500\.00/);
+      expect(nA.primary.blocker).toMatchObject({ fix_role: 'FINANCE', fix_href: '/f/receipts' });
+      expect(nA.primary.blocker.reason).toMatch(/No payment from the customer covers the advance of ₹500\.00/);
 
       // Finance advances queue: the order's recorded terms need an advance Finance hasn't confirmed yet.
       const pending = await desk('orders', `advance_pending=true&search=${encodeURIComponent(`PO-${RUN}`)}`, F());
@@ -331,6 +334,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       // Receipt list (the advance picker): full coverage available before any confirmation; Finance / Management only.
       fails(await api('get', `/payments?customer_id=${f.customerId}`, P()), 403);
       fails(await api('get', `/payments?customer_id=${f.customerId}`, S()), 403);
+      expect((await ns('SALES_ORDER', s.so.id, F())).primary).toMatchObject({ key: 'CONFIRM_ADVANCE', viewer_can_act: true, blocker: null });
       const before = ok(await api('get', `/payments?customer_id=${f.customerId}&search=${encodeURIComponent(`ADV-${RUN}`)}`, F()));
       expect(before.rows).toHaveLength(1);
       expect(before.rows[0]).toMatchObject({
@@ -365,7 +369,7 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
   describe('11B stock: real ledger reservation + BR-06 SALES_ORDER supplier PO', () => {
     it('no stock yet: the ledger rejects the reservation and the request is recorded FAILED', async () => {
       fails(await api('post', `/sales-order-lines/${s.sol}/reservations`, P(), { qty: 2 }, { 'Idempotency-Key': idem() }),
-        409, /INSUFFICIENT_STOCK/);
+        409, /Not enough free stock/);
       const so = ok(await api('get', `/sales-orders/${s.so.id}`, S()));
       expect(so.reservations.map((r: any) => r.state)).toEqual(['FAILED']);
     });
@@ -394,7 +398,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       expect(await dbRejects(c,
         `INSERT INTO br06_po_lines(po_id,line_no,item_bridge_id,quantity,uom,unit_price) VALUES ($1,9,$2,1,'NOS',1)`,
         [s.po.id, s.bridge])).toMatch(/br06_po_line_source_check|sourcing authorisation/);
-      fails(await api('post', `/sales-orders/${s.so.id}/purchase-orders`, P(), { sourcing_authorisation_ids: [s.sourcing.id] }), 400);
+      fails(await api('post', `/sales-orders/${s.so.id}/purchase-orders`, P(), { sourcing_authorisation_ids: [s.sourcing.id] }), 400,
+        /already on draft supplier PO/);
       expect((await ns('SALES_ORDER', s.so.id)).primary).toMatchObject({ key: 'RELEASE_PO', href: `/p/orders/${s.po.id}` });
     });
 
