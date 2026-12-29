@@ -251,6 +251,7 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-157 | Quote valid-until in the past | 11A, BR-04 | Quote create / revise | **DEFAULT**: a validity date before today (company timezone) is refused at entry; the repair quote validity itself stays optional | OK? |
 | B-158 | Supplier quotation request channel | 058 | RFQ / enquiry → Send to supplier | **DEFAULT**: Purchase picks Email or WhatsApp per send; the request is logged to the outbox (SUPPRESSED while messages are off). Needs an approved RFQ_QUOTE_REQUEST template + provider credentials (section 4 items 8-9) before anything goes out. No PDF of the RFQ is attached | Template wording + approve |
 | B-159 | Old free-typed repair RFQ suppliers | 058 | RFQ → Suppliers | **DEFAULT**: invitations saved before 29 Dec 2026 with a typed supplier name stay as they are (offers / POs on them still work); every NEW invitation must pick a Supplier Master supplier | OK? |
+| B-160 | Stock that arrives after the job was released | BR-05 (001) | Job → Authorisation → Reserve | **DEFAULT** (as the schema stands): a reservation is capped at what the release's stock recheck saw and a job has one release per authorisation, so a part whose GRN posts after the release is reserved by "Recheck stock now" = authorise again on the same verified customer order → fresh recheck → release → reserve (each step audited) | OK, or should a fresh recheck + new release be allowed under the same authorisation (needs a change to the client-reviewed 001 schema)? |
 
 ### Repair, sales delivery, job control and notifications (added 9 December 2026)
 
@@ -342,4 +343,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 157 open decisions (section 3) and 11 items of information to supply (section 4).**
+**Totals: 158 open decisions (section 3) and 11 items of information to supply (section 4).**
