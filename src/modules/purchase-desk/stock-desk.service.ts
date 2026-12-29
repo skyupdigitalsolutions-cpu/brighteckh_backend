@@ -277,6 +277,8 @@ function itemRow(r: any) {
     created_at: r.created_at, created_by_name: r.created_by_name,
     tech_approved_at: r.tech_approved_at, tech_approved_by_name: r.tech_approved_by_name,
     bom_usage_count: r.bom_usage_count,
+    // product invoices refuse an item with no valid HSN (common/item-hsn.ts); the list flags it so nobody finds out at invoicing
+    hsn_tax: r.hsn_tax ?? null, hsn_valid: /^[0-9]{4,8}$/.test(r.hsn_tax ?? ''),
   };
 }
 

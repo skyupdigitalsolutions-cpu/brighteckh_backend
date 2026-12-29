@@ -26,7 +26,7 @@ describe('Nav tab badges (047)', () => {
       '/p/returns/supplier', '/p/sourcing', '/p/stock/customers', '/p/supply/enquiries', '/p/supply/orders', '/p/supply/quotes', '/p/warranty']);
     expect(await keys(f.sales)).toEqual(['/s/customers', '/s/product-quotes', '/s/returns', '/s/to-send', '/s/warranty']);
     expect(await keys(f.stores)).toEqual(['/st/grns', '/st/receive']);
-    expect(await keys(f.finance)).toEqual(['/f', '/f/advances', '/f/masters/customers', '/f/receipts', '/f/repair-invoices', '/f/returns',
+    expect(await keys(f.finance)).toEqual(['/f', '/f/advances', '/f/masters', '/f/masters/customers', '/f/receipts', '/f/repair-invoices', '/f/returns',
       '/f/supplier-ap', '/f/supplier-ap/returns', '/f/warranty', '/f/warranty/credit-requests']);
     expect(await keys(f.engineer)).toEqual(['/jobs', '/jobs/returns', '/jobs/warranty']);
     expect(await keys(f.mgmt)).toEqual(['/mg/approvals', '/mg/masters/customers']);

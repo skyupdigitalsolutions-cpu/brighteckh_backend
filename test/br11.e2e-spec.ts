@@ -52,6 +52,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       `SELECT dispatched_at + interval '1 millisecond' AS t FROM br11_outward_batches WHERE id=$1`, [id])).rows[0].t).toISOString();
     f = await setupFixtures(c);
     s.item = await createItem(f.purchase, true, 'sale-product');
+    // a sellable item carries its HSN (Finance sets it); '8532' = the test GST rate's own HSN, so invoice lines read the same either way
+    ok(await api('patch', `/masters/items/${s.item}`, f.finance, { hsn_tax: '8532' }));
     s.draftItem = await createItem(f.purchase, false, 'sale-unapproved');
     s.bridge = await bridge(c, s.item, 'APPROVED');
     s.pendingCustomer = (await c.query(
@@ -196,6 +198,34 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       });
       fails(await api('post', `/sales-quote-revisions/${s.rev1.id}/dispatch`, P(), { channel: 'EMAIL', recipient: 'buyer@it.example' }), 403);
       expect((await ns('SALES_QUOTE', s.quote.id, S())).primary).toMatchObject({ key: 'SEND_QUOTE', role: 'SALES', viewer_can_act: true, href: `/s/product-quotes/${s.quote.id}` });
+      // missing HSN is raised on the QUOTE already (long before invoicing): a parallel Finance task + the Finance badge / dashboard
+      // leaf + the HSN screen's "needed" view; the quote line carries the flag. Nothing else about the step changes.
+      expect(keys(await ns('SALES_QUOTE', s.quote.id, S()))).not.toContain('SET_ITEM_HSN');
+      await c.query(`UPDATE fdn_item_master SET hsn_tax = NULL WHERE id = $1`, [s.item]);
+      try {
+        const code = (await c.query(`SELECT trim(item_code) AS c FROM fdn_item_master WHERE id=$1`, [s.item])).rows[0].c;
+        const nH = await ns('SALES_QUOTE', s.quote.id, F());
+        expect(nH.primary).toMatchObject({ key: 'SEND_QUOTE', blocker: null });
+        expect(nH.also.find((x: any) => x.key === 'SET_ITEM_HSN')).toMatchObject({
+          role: 'FINANCE', viewer_can_act: true, href: `/f/masters?search=${encodeURIComponent(code)}`, title: 'Add the HSN code for 1 item before invoicing' });
+        expect(nH.also.find((x: any) => x.key === 'SET_ITEM_HSN').detail).toContain(code);
+        const hsn = ok(await api('get', `/masters/items-hsn?needed_for_sales=true&search=${encodeURIComponent(code)}`, F()));
+        expect(hsn.rows).toHaveLength(1);
+        expect(hsn.rows[0]).toMatchObject({ id: s.item, hsn_needed: true, hsn_valid: false });
+        expect(hsn.rows[0].open_sales).toBeGreaterThanOrEqual(1);
+        expect(hsn.open_sales_missing_hsn).toBeGreaterThanOrEqual(1);
+        const leaf = ok(await api('get', '/notifications/nav-counts', F())).tabs.find((t: any) => t.key === '/f/masters');
+        expect(leaf).toMatchObject({ parent: '/f/masters', label: 'Items on open sales missing an HSN code' });
+        expect(leaf.pending).toBeGreaterThanOrEqual(1);
+        const quote = ok(await api('get', `/sales-quotes/${s.quote.id}`, P()));
+        expect(quote.revisions.at(-1).lines[0].item_hsn_missing).toBe(true);
+        const items = ok(await api('get', `/stock/items?search=${encodeURIComponent(code)}`, P()));
+        expect(items.rows.find((r: any) => r.id === s.item)).toMatchObject({ hsn_tax: null, hsn_valid: false });
+      } finally {
+        ok(await api('patch', `/masters/items/${s.item}`, f.finance, { hsn_tax: '8532' }));
+      }
+      expect(keys(await ns('SALES_QUOTE', s.quote.id, F()))).not.toContain('SET_ITEM_HSN');
+      expect(ok(await api('get', `/sales-quotes/${s.quote.id}`, P())).revisions.at(-1).lines[0].item_hsn_missing).toBe(false);
       ok(await api('post', `/sales-quote-revisions/${s.rev1.id}/dispatch`, S(), { channel: 'EMAIL', recipient: 'buyer@it.example' }));
       expect(await deskRow('quotes', s.quote.quote_number)).toMatchObject({ stage: 'WITH_CUSTOMER', last_sent_channel: 'EMAIL' });
       expect((await ns('SALES_QUOTE', s.quote.id, S())).primary).toMatchObject({ key: 'RECORD_RESPONSE', role: 'SALES' });
@@ -621,11 +651,23 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
         const q = await desk('invoice-queue', `search=${encodeURIComponent(s.soNumber)}`, F());
         expect(q.rows[0]).toMatchObject({ readiness: 'BLOCKED' });
         expect(q.rows[0].blocked_reason).toContain(`item ${item.item_code.trim()} (line 1) has no HSN code`);
+        // the order's Next step says the same on the invoice step itself (br11_order_invoice_pending alone would call it ready),
+        // names the item and sends the fix to Finance's HSN screen; the order line carries the flag
+        const nI = await ns('SALES_ORDER', s.so.id, F());
+        const inv = [nI.primary, ...nI.also].find((x: any) => x.key === 'RAISE_INVOICE');
+        expect(inv.blocker).toMatchObject({ fix_role: 'FINANCE', fix_key: 'SET_ITEM_HSN',
+          fix_href: `/f/masters?search=${encodeURIComponent(item.item_code.trim())}` });
+        expect(inv.blocker.reason).toBe(`Item ${item.item_code.trim()} (line 1) has no HSN code, and a product invoice cannot be issued for an item without one.`);
+        expect(keys(nI)).not.toContain('SET_ITEM_HSN');   // the blocker already says it: no duplicate task
+        expect(ok(await api('get', `/sales-orders/${s.so.id}`, F())).lines[0].item_hsn_missing).toBe(true);
       } finally {
         await c.query(`UPDATE br08_gst_rate_config SET hsn_sac = '8532' WHERE is_active AND quote_line_type = 'PRODUCT_SALE'`);
         await c.query(`UPDATE fdn_item_master SET hsn_tax = $2 WHERE id = $1`, [item.item_id, item.hsn_tax]);
       }
       expect((await desk('invoice-queue', `search=${encodeURIComponent(s.soNumber)}`, F())).rows[0].readiness).toBe('READY');
+      const after = await ns('SALES_ORDER', s.so.id, F());
+      expect([after.primary, ...after.also].find((x: any) => x.key === 'RAISE_INVOICE').blocker).toBeNull();
+      expect(ok(await api('get', `/sales-orders/${s.so.id}`, F())).lines[0].item_hsn_missing).toBe(false);
     });
 
     it('cash bill (028): a no-GSTIN customer gets a non-GST product bill (CB series, amount only); the queue says CASH_BILL', async () => {

@@ -3,6 +3,7 @@ import { ORPHAN_SQL } from '../purchase-desk/sales-quotes.service';
 import { PgService } from '../../common/database/pg.service';
 import { Br10Service } from '../br10/br10.service';
 import { resolveStale } from './resolve-stale';
+import { OPEN_SALE_ITEMS_MISSING_HSN } from '../../common/item-hsn';
 
 interface Actor { id: string; role: string; companyId: string }
 
@@ -159,6 +160,10 @@ export const SOURCES: Record<string, Source[]> = {
     { key: '/f/warranty/credit-requests', parent: '/f/warranty', label: 'Warranty credit-note requests', sql:
       WARRANTY_TASKS(['CREDIT_NOTE_PENDING']) },
     { key: '/f/masters/customers', parent: '/f/masters', label: 'Customers to approve', sql: CUSTOMER_APPROVALS },
+    // one row per item an open product sale (live order line still to invoice / open quote) needs that has no usable HSN code:
+    // the product invoice refuses such a line (br08_build_sales_invoice), so Finance sets it before anyone reaches invoicing
+    { key: '/f/masters', parent: '/f/masters', label: 'Items on open sales missing an HSN code', sql: `
+      SELECT h.ts FROM (${OPEN_SALE_ITEMS_MISSING_HSN}) h` },
   ],
   ENGINEER: [
     { key: '/jobs', parent: '/jobs', label: 'Jobs to accept, reports to revise, parts to request / acknowledge', sql:

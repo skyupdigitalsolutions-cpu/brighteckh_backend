@@ -2,6 +2,7 @@
 // -> invoice -> payment -> closure. Read-only; every rule mirrors the DB guard that would refuse the action (cited per step).
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { ITEM_HSN_MISSING } from '../../common/item-hsn';
 import { formatMoneyPaise } from '../../common/money-format';
 import type { SalesSupplyDeskService } from '../purchase-desk/sales-supply-desk.service';
 import {
@@ -36,13 +37,38 @@ export function invoiceBlocker(reason: string, customerId: string): BlockerIn {
   }
   if (r.includes('hsn')) {
     return { reason: `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`.replace(/: add it there before invoicing\.$/, '.'),
-      fix: 'Finance adds the item\'s HSN code in Masters › HSN codes.', fix_role: 'FINANCE', fix_label: 'Open HSN codes', fix_href: '/f/masters' };
+      fix: 'Finance adds the item\'s HSN code in Masters › HSN codes.', fix_role: 'FINANCE', fix_key: 'SET_ITEM_HSN', fix_label: 'Open HSN codes',
+      fix_href: `${HSN_SCREEN}?view=NEEDED` };
   }
   if (r.includes('item master')) {
     return { reason: `${reason.charAt(0).toUpperCase()}${reason.slice(1)}: only approved / active items can be invoiced.`,
       fix: 'Purchase approves the item in Stock › Items.', fix_role: 'PURCHASE', fix_label: 'Open items', fix_href: '/p/stock' };
   }
   return { reason: `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`, fix: 'Finance checks the invoice preview for details.', fix_role: 'FINANCE' };
+}
+
+// ------------------------------------------------------------------ missing HSN (raised early, not at the invoice screen)
+interface HsnGap { line_no: number; item_code: string; invoiceable_now?: boolean }
+const HSN_SCREEN = '/f/masters';
+const hsnHref = (gaps: HsnGap[]) => (new Set(gaps.map((g) => g.item_code)).size === 1
+  ? `${HSN_SCREEN}?search=${encodeURIComponent(gaps[0].item_code)}` : `${HSN_SCREEN}?view=NEEDED`);
+const hsnList = (gaps: HsnGap[]) => {
+  const codes = [...new Set(gaps.map((g) => g.item_code))];
+  return codes.length <= 3 ? codes.join(', ') : `${codes.slice(0, 3).join(', ')} and ${codes.length - 3} more`;
+};
+/** Parallel Finance task: items on this sale have no HSN code and the product invoice will refuse them (common/item-hsn.ts). */
+function hsnTask(v: string, gaps: HsnGap[]) {
+  const n = new Set(gaps.map((g) => g.item_code)).size;
+  return task(v, { key: 'SET_ITEM_HSN', title: `Add the HSN code for ${plural(n, 'item')} before invoicing`, role: 'FINANCE', label: 'Open HSN codes',
+    detail: `${hsnList(gaps)}: a product invoice refuses an item with no HSN code. Set it now so invoicing is not held up later.`, href: hsnHref(gaps) });
+}
+/** Blocker on the invoice step itself when an item to invoice NOW has no HSN code. */
+function hsnBlocker(gaps: HsnGap[]): BlockerIn {
+  const g = gaps[0];
+  return { reason: new Set(gaps.map((x) => x.item_code)).size === 1
+      ? `Item ${g.item_code} (line ${g.line_no}) has no HSN code, and a product invoice cannot be issued for an item without one.`
+      : `Items ${hsnList(gaps)} have no HSN code, and a product invoice cannot be issued for an item without one.`,
+    fix: 'Finance adds the HSN code in Masters › HSN codes.', fix_role: 'FINANCE', fix_key: 'SET_ITEM_HSN', fix_label: 'Open HSN codes', fix_href: hsnHref(gaps) };
 }
 
 // ================================================================== SALES ORDER
@@ -87,6 +113,19 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
         toCover: Math.max(0, eff - n(l.shipped) - n(l.reserved) - n(l.pending)) };
     });
 
+  // lines still to invoice whose item has no usable HSN; `invoiceable_now` only when the invoice trigger is set (the qty function
+  // raises otherwise) -- the same quantity the invoice preview would bill now
+  const hsnGaps: HsnGap[] = ['CANCELLED', 'CLOSED'].includes(o.status) ? [] : (await c.query(`
+    SELECT l.line_no, i.item_code,
+           CASE WHEN p.invoice_trigger IN ('ADVANCE','DISPATCH','DELIVERY')
+                THEN br11_line_invoiceable_qty(l.id) - br11_line_invoiced_qty(l.id) > 0 ELSE false END AS invoiceable_now
+      FROM br11_sales_order_lines l JOIN fdn_item_master i ON i.id = l.item_id
+      LEFT JOIN br11_company_policies p ON p.company_id = l.company_id
+     WHERE l.sales_order_id = $1 AND l.line_status <> 'CANCELLED' AND ${ITEM_HSN_MISSING('i')}
+       AND l.accepted_qty - br11_line_short_closed_qty(l.id) - br11_line_invoiced_qty(l.id) > 0
+     ORDER BY l.line_no`, [id])).rows;
+  let hsnShown = false;
+
   // ---------------------------------------------------------------- finished
   if (o.status === 'CANCELLED') return respond(base, [], [], { title: 'Order cancelled', detail: 'Nothing more to do on this order.' });
   if (o.status === 'CLOSED') {
@@ -111,6 +150,7 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
       tasks.push(task(v, { key: 'VERIFY_ORDER', title: 'Verify the order against the quote', role: 'PURCHASE', label: 'Verify order',
         detail: `Check the attached authorisation against ${quoteRef}. The order number is assigned when it is verified.`, href: orderHref('PURCHASE'), blocker: quoteBlock }));
     }
+    if (hsnGaps.length) tasks.push(hsnTask(v, hsnGaps));
     return respond(base, tasks, salesOrderStages(o, lines, {}), null);
   }
 
@@ -188,12 +228,17 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
   }
   // invoice (br11_order_invoice_pending = the Finance queue READY rule; blocked reasons come from the same queue)
   if (o.invoice_pending) {
+    // br11_order_invoice_pending does not look at item HSN, but br08_build_sales_invoice refuses the line: say so on the step itself
+    const now = hsnGaps.filter((g) => g.invoiceable_now);
+    hsnShown = now.length > 0;
     tasks.push(task(v, { key: 'RAISE_INVOICE', title: 'Raise the product invoice', role: 'FINANCE', label: 'Preview invoice',
-      detail: 'Goods have reached the invoice point. Finance previews and issues the invoice.', href: `/f/invoices/preview/${id}` }));
+      detail: now.length ? null : 'Goods have reached the invoice point. Finance previews and issues the invoice.', href: `/f/invoices/preview/${id}`,
+      blocker: now.length ? hsnBlocker(now) : null }));
   } else if (o.sales_order_number) {
     const q = await desk.invoiceQueue({ search: o.sales_order_number, page: 1, page_size: 10 } as never, actor as never);
     const row = (q.rows as { sales_order_id: string; readiness: string; blocked_reason: string | null }[]).find((r) => r.sales_order_id === id);
     if (row?.readiness === 'BLOCKED' && row.blocked_reason && lines.some((l) => l.shipped > l.invoiced)) {
+      hsnShown = row.blocked_reason.toLowerCase().includes('hsn');
       tasks.push(task(v, { key: 'RAISE_INVOICE', title: 'Raise the product invoice', role: 'FINANCE', label: 'Preview invoice',
         detail: null, href: `/f/invoices/preview/${id}`, blocker: invoiceBlocker(row.blocked_reason, o.customer_id) }));
     }
@@ -233,6 +278,7 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
     tasks.push(task(v, { key: 'DECIDE_CHANGE', title: `Decide ${plural(o.change_pending, 'change request')}`, role: 'PURCHASE', label: 'Decide',
       detail: 'The customer asked for a change on this order.', href: orderHref('PURCHASE') }));
   }
+  if (hsnGaps.length && !hsnShown) tasks.push(hsnTask(v, hsnGaps));   // flagged early, alongside whatever step is current
   const blocked = !!tasks[0]?.blocker;
   return respond(base, tasks, salesOrderStages(o, lines, { blocked, termsNeeded, advancePending, invoices: invoices.length, unpaid: unpaid.length }),
     { title: 'Nothing to do right now', detail: 'Waiting for the next event on this order.' });
@@ -333,6 +379,11 @@ export async function salesQuoteNextStep(c: PoolClient, id: string, actor: Actor
     t.push(task(v, { key: 'CREATE_ORDER', title: 'Draft the sales order', role: 'SALES', label: 'Create order',
       detail: 'The customer accepted. Lines and prices are copied from the quote.', href: sHref, blocker: expiredBlock }));
   }
+  // an item on this quote has no HSN code: Finance can set it now, long before the order reaches invoicing
+  const gaps: HsnGap[] = (await c.query(`
+    SELECT ql.line_no, i.item_code FROM br11_quote_lines ql JOIN fdn_item_master i ON i.id = ql.item_id
+     WHERE ql.revision_id = $1 AND ${ITEM_HSN_MISSING('i')} ORDER BY ql.line_no`, [q.revision_id])).rows;
+  if (gaps.length) t.push(hsnTask(v, gaps));
   return respond(base, t, steps, null, continues);
 }
 

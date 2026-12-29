@@ -1433,6 +1433,17 @@ Tests: `test/br11.e2e-spec.ts` (next-step assertions at every stage enquiry -> c
   Tests: `test/br12.e2e-spec.ts`, `test/br13.e2e-spec.ts`, `test/flow.e2e-spec.ts` (BR-09 block). UI: card on `/p|/s|/f/returns/:id`,
   `/p/returns/supplier/:id`, `/f/supplier-ap/returns/:id`, `/p|/s|/f/warranty/:id` with the page drawers bound by key.
 
+- **Missing HSN raised early (29 Dec 2026, no migration)** (`src/common/item-hsn.ts` = ONE rule, shared): an item a product invoice
+  would refuse (no `^[0-9]{4,8}$` `hsn_tax` and no fallback HSN on the active PRODUCT_SALE rate row, `br08_build_sales_invoice`) is
+  flagged wherever it appears instead of only at the invoice: `item_hsn_missing` on `GET /sales-orders/:id` and `/sales-quotes/:id`
+  lines, `hsn_tax` / `hsn_valid` on `GET /stock/items`, `GET /masters/items-hsn?needed_for_sales=true` (+ `open_sales`, `hsn_needed`,
+  `open_sales_missing_hsn`; company from the token), Finance nav leaf `/f/masters` "Items on open sales missing an HSN code" (open
+  sale = live order line still to invoice, or the latest DRAFT / ISSUED revision of a quote with no live order), and a parallel
+  FINANCE step `SET_ITEM_HSN` on the SALES_QUOTE / SALES_ORDER next step. On the order's RAISE_INVOICE step the missing HSN of a line
+  invoiceable NOW is the blocker (`br11_order_invoice_pending` alone ignores HSN). Repair invoices never read item HSN (SAC by quote
+  line type). Not a hard block before invoicing: B-146. Tests: `test/br11.e2e-spec.ts` (quote stage + invoice queue test), UI
+  `e2e/next-step.spec.ts` "Missing HSN code".
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

@@ -53,10 +53,12 @@ export class MastersController {
   }
 
   @ApiOperation({ summary: 'Items with their HSN codes (Purchase / Finance HSN screen)',
-    description: '`search`, `status`, `missing_hsn=true`, paging. `live_items_missing_hsn` = APPROVED / ACTIVE items without a valid HSN '
-      + '(product invoicing refuses those lines).' })
+    description: '`search`, `status`, `missing_hsn=true`, `needed_for_sales=true`, paging. `live_items_missing_hsn` = APPROVED / ACTIVE items '
+      + 'without a valid HSN (product invoicing refuses those lines). `open_sales_missing_hsn` = items an OPEN product sale of the caller\'s '
+      + 'company needs (live order line still to invoice, or open quote) with no usable HSN = the Finance task / badge count; each row '
+      + 'carries `open_sales` (how many open orders / quotes use it) and `hsn_needed` (on an open sale AND no usable HSN).' })
   @Roles(Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT)
-  @Get('items-hsn') hsnList(@Query() q: ItemHsnListQueryDto) { return this.svc.hsnList(q); }
+  @Get('items-hsn') hsnList(@Query() q: ItemHsnListQueryDto, @CurrentActor() actor: AuthUser) { return this.svc.hsnList(q, actor.companyId); }
 
   @ApiOperation({ summary: 'Edit an item HSN code and operational fields',
     description: 'PURCHASE: hsn_tax, short_description, reorder_min_qty, lead_time_days, storage_instructions, inspection_criteria. '

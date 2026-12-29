@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { customerContext } from '../../common/context/party-context';
+import { ITEM_HSN_MISSING } from '../../common/item-hsn';
 import { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -263,7 +264,9 @@ export class Br11Service {
     const ids = revs.map((r) => r.id);
     const [lines, sent, responses] = await Promise.all([
       this.pg.query(
-        `SELECT l.*, fdn_allocatable(l.company_id, l.item_id) AS ledger_allocatable_qty
+        // item_hsn_missing: a product invoice would refuse this item (no usable HSN, common/item-hsn.ts) -- flagged from the quote on
+        `SELECT l.*, fdn_allocatable(l.company_id, l.item_id) AS ledger_allocatable_qty,
+                (SELECT ${ITEM_HSN_MISSING('i')} FROM fdn_item_master i WHERE i.id = l.item_id) AS item_hsn_missing
            FROM br11_quote_lines l WHERE l.revision_id = ANY($1::uuid[]) ORDER BY l.line_no`, [ids]),
       this.pg.query(`SELECT * FROM br11_quote_dispatch_events WHERE revision_id = ANY($1::uuid[]) ORDER BY sent_at`, [ids]),
       this.pg.query(`SELECT * FROM br11_customer_quote_responses WHERE revision_id = ANY($1::uuid[]) ORDER BY received_at`, [ids]),
@@ -399,7 +402,8 @@ export class Br11Service {
   async getOrder(orderId: string, actor: Actor) {
     const so = await this.owned(this.pg, 'br11_sales_orders', orderId, actor);
     const [lines, auths, terms, resv, outward, changes, closure, invoices] = await Promise.all([
-      this.pg.query(`SELECT * FROM br11_v_sales_order_lines WHERE sales_order_id=$1 ORDER BY line_no`, [orderId]),
+      this.pg.query(`SELECT v.*, (SELECT ${ITEM_HSN_MISSING('i')} FROM fdn_item_master i WHERE i.id = v.item_id) AS item_hsn_missing
+                       FROM br11_v_sales_order_lines v WHERE v.sales_order_id=$1 ORDER BY v.line_no`, [orderId]),
       this.pg.query(`SELECT * FROM br11_order_authorisation_events WHERE sales_order_id=$1 ORDER BY created_at`, [orderId]),
       this.pg.query(`SELECT * FROM br11_order_payment_conditions WHERE sales_order_id=$1`, [orderId]),
       this.pg.query(

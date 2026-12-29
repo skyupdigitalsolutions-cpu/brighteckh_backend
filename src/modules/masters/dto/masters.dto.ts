@@ -81,6 +81,8 @@ export class ItemDuplicateCheckDto {
 export class ItemHsnListQueryDto extends PageQueryDto {
   @ApiPropertyOptional({ description: 'true = only items with no valid HSN code' })
   @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() missing_hsn?: boolean;
+  @ApiPropertyOptional({ description: 'true = only items an OPEN product sale needs that have no usable HSN code (the Finance task list)' })
+  @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() needed_for_sales?: boolean;
   @ApiPropertyOptional({ description: 'Item Master status (one value); omitted = all' })
   @IsOptional() @IsIn(['DRAFT', 'UNDER_REVIEW', 'APPROVED', 'ACTIVE', 'ON_HOLD', 'INACTIVE', 'SUPERSEDED']) status?: string;
 }

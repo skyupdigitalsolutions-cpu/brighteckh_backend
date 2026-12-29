@@ -10,6 +10,7 @@ import {
   CreateItemDto, CreateAssemblyDto, AddBomLineDto, ITEM_EDITABLE, ItemHsnListQueryDto, UpdateItemDto,
 } from './dto/masters.dto';
 import { likeTerm, paging } from '../purchase-desk/purchase-desk.service';
+import { ITEM_HSN_MISSING, OPEN_SALE_ITEM_USES, OPEN_SALE_ITEMS_MISSING_HSN } from '../../common/item-hsn';
 
 interface Actor { id: string; role: string; companyId: string }
 const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -122,24 +123,32 @@ export class MastersService {
   }
 
   /** Items for the HSN screen (Purchase / Finance / Management): code, name, status, UOM, HSN + whether it is invoice-ready. */
-  async hsnList(q: ItemHsnListQueryDto) {
+  async hsnList(q: ItemHsnListQueryDto, companyId: string) {
     const { page, pageSize, offset } = paging(q);
     const like = likeTerm(q.search);
-    const where = `($1::text IS NULL OR i.item_code ILIKE $1 OR i.standard_name ILIKE $1 OR i.short_description ILIKE $1 OR i.hsn_tax ILIKE $1)
-      AND ($2::text IS NULL OR i.status = $2)
-      AND (NOT $3 OR i.hsn_tax IS NULL OR i.hsn_tax !~ '^[0-9]{4,8}$')`;
-    const p = [like, q.status ?? null, !!q.missing_hsn];
-    const [rows, total, missing] = await Promise.all([
+    // $1 = company (the open-sales uses are company-scoped; items are global); `uses` = open product sales per item (common/item-hsn.ts)
+    const withUses = `WITH uses AS (SELECT item_id, count(DISTINCT record_id)::int AS n FROM (${OPEN_SALE_ITEM_USES}) u GROUP BY item_id)`;
+    const where = `($2::text IS NULL OR i.item_code ILIKE $2 OR i.standard_name ILIKE $2 OR i.short_description ILIKE $2 OR i.hsn_tax ILIKE $2)
+      AND ($3::text IS NULL OR i.status = $3)
+      AND (NOT $4 OR i.hsn_tax IS NULL OR i.hsn_tax !~ '^[0-9]{4,8}$')
+      AND (NOT $5 OR (us.n > 0 AND ${ITEM_HSN_MISSING('i')}))`;
+    const p = [companyId, like, q.status ?? null, !!q.missing_hsn, !!q.needed_for_sales];
+    const [rows, total, missing, needed] = await Promise.all([
       this.pg.query(
-        `SELECT i.id, i.item_code, i.standard_name, i.short_description, i.record_type, i.base_uom, i.status, i.hsn_tax,
-                (i.hsn_tax ~ '^[0-9]{4,8}$') IS TRUE AS hsn_valid, i.updated_at
-           FROM fdn_item_master i WHERE ${where}
-          ORDER BY (i.status IN ('APPROVED','ACTIVE')) DESC, i.item_code LIMIT $4 OFFSET $5`, [...p, pageSize, offset]),
-      this.pg.query(`SELECT count(*)::int AS n FROM fdn_item_master i WHERE ${where}`, p),
+        `${withUses}
+         SELECT i.id, i.item_code, i.standard_name, i.short_description, i.record_type, i.base_uom, i.status, i.hsn_tax,
+                (i.hsn_tax ~ '^[0-9]{4,8}$') IS TRUE AS hsn_valid, i.updated_at,
+                COALESCE(us.n, 0) AS open_sales, (COALESCE(us.n, 0) > 0 AND ${ITEM_HSN_MISSING('i')}) AS hsn_needed
+           FROM fdn_item_master i LEFT JOIN uses us ON us.item_id = i.id WHERE ${where}
+          ORDER BY (COALESCE(us.n, 0) > 0 AND ${ITEM_HSN_MISSING('i')}) DESC, (i.status IN ('APPROVED','ACTIVE')) DESC, i.item_code
+          LIMIT $6 OFFSET $7`, [...p, pageSize, offset]),
+      this.pg.query(`${withUses} SELECT count(*)::int AS n FROM fdn_item_master i LEFT JOIN uses us ON us.item_id = i.id WHERE ${where}`, p),
       this.pg.query(`SELECT count(*)::int AS n FROM fdn_item_master i
                       WHERE i.status IN ('APPROVED','ACTIVE') AND (i.hsn_tax IS NULL OR i.hsn_tax !~ '^[0-9]{4,8}$')`),
+      this.pg.query(`SELECT count(*)::int AS n FROM (${OPEN_SALE_ITEMS_MISSING_HSN}) h`, [companyId]),
     ]);
-    return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize, live_items_missing_hsn: missing.rows[0].n };
+    return { rows: rows.rows, total: total.rows[0].n, page, page_size: pageSize, live_items_missing_hsn: missing.rows[0].n,
+      open_sales_missing_hsn: needed.rows[0].n };
   }
 
   /** Active BR-01A classes for the create pickers. */

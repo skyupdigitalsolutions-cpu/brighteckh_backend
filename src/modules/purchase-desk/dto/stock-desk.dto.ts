@@ -161,6 +161,8 @@ export class StockItemRow {
   @nullableStr(undefined, 'date-time') tech_approved_at!: string | null;
   @nullableStr('employees.full_name of tech_approved_by_id') tech_approved_by_name!: string | null;
   @int('Distinct assemblies whose LATEST BOM revision has this item') bom_usage_count!: number;
+  @ApiProperty({ type: String, nullable: true, description: 'Item HSN code as stored' }) hsn_tax!: string | null;
+  @ApiProperty({ description: 'HSN is 4-8 digits (a product invoice refuses the item otherwise)' }) hsn_valid!: boolean;
 }
 
 export class StockItemsPage extends PageMeta {
@@ -196,7 +198,6 @@ export class StockItemAvailability {
 
 export class StockItemDetail extends StockItemRow {
   @nullableStr() criticality!: string | null;
-  @nullableStr() hsn_tax!: string | null;
   @ApiProperty({ type: 'string', format: 'decimal', nullable: true }) reorder_min_qty!: string | null;
   @ApiProperty({ type: 'integer', nullable: true }) lead_time_days!: number | null;
   @ApiProperty() batch_tracking!: boolean;
