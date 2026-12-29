@@ -19,6 +19,7 @@ import {
  * is set TEMPORARILY and restored afterwards -- test values, not decisions.
  */
 const pastIso = () => new Date(Date.now() - 5000).toISOString();
+const PH = [{ file_uri: 's3://it/receipt-condition.jpg', file_name: 'condition.jpg' }];   // mandatory receipt photo (29 Dec 2026)
 
 describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection -> disposition -> resolution -> closure)', () => {
   let c: Client;
@@ -108,8 +109,8 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       customer_id: f.customerId, dispatch_mode: 'COURIER', carrier_name: 'IT Courier', recipient_name: 'IT Stores',
       destination_address: 'IT customer site', lines: [{ reservation_request_id: res.id }] }));
     const ol = out.lines[0].id;
-    ok(await api('post', `/sales-outward-lines/${ol}/pick`, P(), { verification_note: 'qty 6 checked' }));
-    ok(await api('post', `/sales-outward-lines/${ol}/packing-evidence`, P(), { evidence_kind: 'PHOTO', file_uri: `s3://it/r12-pack-${RUN}.jpg`, file_name: 'p.jpg' }));
+    ok(await api('post', `/sales-outward-lines/${ol}/pick`, P(), { verification_note: 'qty 6 checked',
+      packing_photo_uri: `s3://it/r12-pack-${RUN}.jpg`, packing_photo_name: 'p.jpg' }));
     ok(await api('post', `/sales-outwards/${out.id}/dispatch`, P(), { tracking_reference: `AWB-R12-${RUN}` }));
     const dispatchedAt = (await c.query(`SELECT dispatched_at + interval '1 millisecond' AS t FROM br11_outward_batches WHERE id=$1`, [out.id])).rows[0].t;
     ok(await api('post', `/sales-outward-lines/${ol}/delivery`, P(), {
@@ -237,7 +238,7 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
 
     it('reject-before-receipt: REJECTED closes only after Sales communicates it, with no receipt / GRN fabricated', async () => {
       ok(await api('post', `/return-cases/${s.L.id}/decision`, P(), { decision: 'REJECTED', reason: 'over the remaining quantity' }));
-      fails(await api('post', `/return-cases/${s.L.id}/receipts`, P(), { lines: [{ return_line_id: s.L.lines[0].id, qty: 1, condition: 'GOOD' }] }),
+      fails(await api('post', `/return-cases/${s.L.id}/receipts`, P(), { lines: [{ return_line_id: s.L.lines[0].id, qty: 1, condition: 'GOOD', photos: PH }] }),
         400, /AUTHORISED RMA/);
       fails(await api('post', `/return-cases/${s.L.id}/close`, P(), { reason: 'rejected' }), 400, /not communicated the rejection/);
       expect((await ns(s.L.id, S())).primary).toMatchObject({ key: 'SEND_RETURN_OUTCOME', role: 'SALES', viewer_can_act: true, href: `/s/returns/${s.L.id}` });
@@ -263,7 +264,11 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
   // ============================================================== 12B
   describe('12B receipt -> photo gate -> quarantine ledger -> inspection', () => {
     it('receipt: Purchase only; only THIS RMA\'s lines; no over-receipt; RREC-<CODE>-000001', async () => {
-      const body = (lines: any[]) => ({ source_document_uri: `s3://it/dc-${RUN}.pdf`, lines });
+      const body = (lines: any[]) => ({ source_document_uri: `s3://it/dc-${RUN}.pdf`, lines: lines.map((l) => ({ photos: PH, ...l })) });
+      // mandatory upfront: a received line needs its condition photo (verification refuses one without, 12B-03)
+      fails(await api('post', `/return-cases/${s.A.id}/receipts`, P(), body([{ return_line_id: s.Aline, qty: 1, condition: 'GOOD', photos: [] }])),
+        400, /Add at least one condition photo for each received line/);
+      fails(await api('post', `/return-cases/${s.A.id}/receipts`, P(), { lines: [{ return_line_id: s.Aline, qty: 1, condition: 'GOOD' }] }), 400, /photo/i);
       fails(await api('post', `/return-cases/${s.A.id}/receipts`, S(), body([{ return_line_id: s.Aline, qty: 1, condition: 'GOOD' }])), 403);
       fails(await api('post', `/return-cases/${s.A.id}/receipts`, P(), body([{ return_line_id: s.W.lines[0].id, qty: 1, condition: 'GOOD' }])),
         400, /belongs to another RMA/);
@@ -277,10 +282,13 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       expect(s.R1).toMatchObject({ status: 'RECEIVED', receiving_company_id: f.companyId });
       s.R1L = s.R1.lines[0];
       expect(s.R1L).toMatchObject({ status: 'PENDING_VERIFICATION', received_qty: '2.0000', postings: [], dispositions: [] });
+      // the photo came with the receipt: verification is not blocked by a missing photo
+      expect(s.R1L.evidence).toEqual([expect.objectContaining({ evidence_kind: 'RECEIPT_PHOTO', file_uri: PH[0].file_uri })]);
+      expect(keys(await ns(s.A.id))).not.toContain('ADD_RECEIPT_PHOTO');
     });
 
     it('cross-company receipt needs an APPROVED custody exception; the custody approver is CLIENT-UNCONFIRMED (blocked)', async () => {
-      const body = { receiving_company_id: s.companyB, lines: [{ return_line_id: s.Aline, qty: 1, condition: 'GOOD' }] };
+      const body = { receiving_company_id: s.companyB, lines: [{ return_line_id: s.Aline, qty: 1, condition: 'GOOD', photos: PH }] };
       fails(await api('post', `/return-cases/${s.A.id}/receipts`, P(), body), 400, /APPROVED custody exception/);
       const x = ok(await api('post', `/return-cases/${s.A.id}/custody-exceptions`, P(), {
         receiving_company_id: s.companyB, custody_evidence_uri: `s3://it/custody-${RUN}.pdf` }));
@@ -292,6 +300,8 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
     });
 
     it('photo gate: verification blocked without a photo per line; Sales cannot add a receipt photo', async () => {
+      // the receipt carried its photo; removing it (allowed before verification) brings the DB gate back
+      ok(await api('post', `/return-evidence/${s.R1L.evidence[0].id}/remove`, P()));
       fails(await api('post', `/return-receipts/${s.R1.id}/verify`, P()), 400, /no condition photo/);
       // the photo gate shows up front on the case's next step, with the fix
       const nv = (await ns(s.A.id)).primary;
@@ -416,7 +426,7 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
 
     it('closure with a partially received line is refused; R2 receives the last unit', async () => {
       fails(await api('post', `/return-cases/${s.A.id}/close`, P(), { reason: 'x' }), 400, /not fully received/);
-      const a = ok(await api('post', `/return-cases/${s.A.id}/receipts`, P(), { lines: [{ return_line_id: s.Aline, qty: 1, condition: 'GOOD' }] }));
+      const a = ok(await api('post', `/return-cases/${s.A.id}/receipts`, P(), { lines: [{ return_line_id: s.Aline, qty: 1, condition: 'GOOD', photos: PH }] }));
       s.R2 = a.receipts[1];
       s.R2L = s.R2.lines[0];
       ok(await api('post', `/return-cases/${s.A.id}/evidence`, P(), { evidence_kind: 'RECEIPT_PHOTO', file_uri: `s3://it/rr2-${RUN}.jpg`, receipt_line_id: s.R2L.id }));
@@ -566,7 +576,7 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
 
     it('the defective unit arrives later: REPLACE settles the advance request; the unsent remainder is closed short; W closes', async () => {
       const wl = s.W.lines[0].id;
-      const a = ok(await api('post', `/return-cases/${s.W.id}/receipts`, P(), { lines: [{ return_line_id: wl, qty: 1, condition: 'DAMAGED' }] }));
+      const a = ok(await api('post', `/return-cases/${s.W.id}/receipts`, P(), { lines: [{ return_line_id: wl, qty: 1, condition: 'DAMAGED', photos: PH }] }));
       const r = a.receipts[0];
       ok(await api('post', `/return-cases/${s.W.id}/evidence`, P(), { evidence_kind: 'RECEIPT_PHOTO', file_uri: `s3://it/rw-${RUN}.jpg`, receipt_line_id: r.lines[0].id }));
       ok(await api('post', `/return-receipts/${r.id}/verify`, P()));
@@ -595,7 +605,7 @@ describe('BR-12 customer returns / RMA (request -> RMA -> receipt -> inspection 
       // a fresh RMA of 1 (6 delivered; A 3 + W 2 - 1 closed short = 4 authorised)
       const R = ok(await register(1));
       ok(await api('post', `/return-cases/${R.id}/decision`, P(), { decision: 'APPROVED', reason: 'unit failed in service' }));
-      const rcv = ok(await api('post', `/return-cases/${R.id}/receipts`, P(), { lines: [{ return_line_id: R.lines[0].id, qty: 1, condition: 'GOOD' }] }));
+      const rcv = ok(await api('post', `/return-cases/${R.id}/receipts`, P(), { lines: [{ return_line_id: R.lines[0].id, qty: 1, condition: 'GOOD', photos: PH }] }));
       const rl = rcv.receipts[0].lines[0];
       ok(await api('post', `/return-cases/${R.id}/evidence`, P(), { evidence_kind: 'RECEIPT_PHOTO', file_uri: `s3://it/rr-${RUN}.jpg`, receipt_line_id: rl.id }));
       ok(await api('post', `/return-receipts/${rcv.receipts[0].id}/verify`, P()));

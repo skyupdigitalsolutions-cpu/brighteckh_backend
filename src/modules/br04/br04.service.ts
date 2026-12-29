@@ -6,6 +6,7 @@ import {
   CreateQuoteDto, CreateRfqDto, MarkOfferValidityDto, RecordOfferDto, ReleaseToSalesDto, ReviseQuoteDto,
   StockCheckDto, SupplierInviteDto,
 } from './dto/br04.dto';
+import { assertValidityNotPast } from '../../common/preflight/quote-validity';
 
 interface Actor { id: string; role: string; companyId: string }
 
@@ -470,6 +471,7 @@ export class Br04Service {
         );
 
         await this.validateOfferRefs(client, actor.companyId, dto.reference_offer_line_id, dto.procurement_offer_line_id);
+        await assertValidityNotPast(client, actor.companyId, dto.valid_until);
 
         const revision = await client.query(
           `INSERT INTO br04_customer_quote_revisions
@@ -555,6 +557,7 @@ export class Br04Service {
           higherDiscountApprovedAt = new Date().toISOString();
         }
 
+        await assertValidityNotPast(client, actor.companyId, dto.valid_until);
         const estimateRevision = await client.query(
           `INSERT INTO br04_estimate_revisions (estimate_id,revision_no,quoted_pre_tax_total,priced_by_id,revision_reason)
            VALUES ($1,$2,$3,$4,$5) RETURNING *`,

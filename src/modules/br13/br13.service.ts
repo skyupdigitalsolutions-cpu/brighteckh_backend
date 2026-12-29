@@ -83,8 +83,20 @@ export class Br13Service {
     try {
       await this.pg.tx(async (c) => {
         id = (await c.query(`SELECT br13_register_case($1,$2,$3,$4,$5,$6::jsonb) AS id`, [
-          actor.companyId, actor.id, dto.po_id, dto.grn_id, dto.problem_description, JSON.stringify(dto.lines),
+          actor.companyId, actor.id, dto.po_id, dto.grn_id, dto.problem_description,
+          JSON.stringify(dto.lines.map(({ defect_photos: _p, ...l }) => l)),
         ])).rows[0].id;
+        // Mandatory upfront: the defect photos authorisation needs are saved with the registration. br13_register_case numbers
+        // the lines in input order (line_no = index + 1).
+        const byNo = new Map<number, string>((await c.query(
+          `SELECT rl.line_no, cl.id FROM br13_case_lines cl JOIN br06_supplier_return_lines rl ON rl.id = cl.br06_return_line_id
+            WHERE cl.case_id = $1`, [id])).rows.map((r) => [Number(r.line_no), r.id]));
+        for (const [i, l] of dto.lines.entries()) {
+          for (const p of l.defect_photos ?? []) {
+            await c.query(`SELECT br13_add_evidence($1,$2,$3,$4,NULL,'DEFECT_PHOTO',$5,$6)`,
+              [actor.companyId, actor.id, id, byNo.get(i + 1), p.file_uri, p.file_name ?? null]);
+          }
+        }
         await this.audit(c, actor, 'br13_cases', id, 'BR13_SUPPLIER_RETURN_REGISTERED', dto);
       });
     } catch (e) { this.rethrow(e); }
@@ -138,9 +150,19 @@ export class Br13Service {
 
   async pack(outwardLineId: string, dto: PackOutwardLineDto, actor: Actor) {
     const caseId = await this.caseOf('outward_line', outwardLineId, actor);
-    return this.write(caseId, actor, 'BR13_OUTWARD_LINE_PACKED', this.one(
-      `SELECT br13_pack_outward_line($1,$2,$3,$4,$5,$6)`,
-      [actor.companyId, actor.id, outwardLineId, dto.part_number, dto.serial ?? null, dto.qty]));
+    return this.write(caseId, actor, 'BR13_OUTWARD_LINE_PACKED', async (c) => {
+      // Mandatory upfront: the packing photo is taken at the pack (same Purchase user); handover refuses a line without one.
+      const photo = dto.packing_photo_uri?.trim() || null;
+      const has = (await c.query(`SELECT EXISTS (SELECT 1 FROM br13_evidence WHERE outward_line_id = $1 AND evidence_kind = 'PACKING_PHOTO') AS x`,
+        [outwardLineId])).rows[0].x;
+      if (!photo && !has) throw new BadRequestException('Packing photo is required to pack this line: handover refuses a line without one.');
+      if (photo) {
+        await c.query(`SELECT br13_add_evidence($1,$2,$3,NULL,$4,'PACKING_PHOTO',$5,$6)`,
+          [actor.companyId, actor.id, caseId, outwardLineId, photo, dto.packing_photo_name?.trim() || 'packing-photo']);
+      }
+      return (await c.query(`SELECT br13_pack_outward_line($1,$2,$3,$4,$5,$6)`,
+        [actor.companyId, actor.id, outwardLineId, dto.part_number, dto.serial ?? null, dto.qty])).rows[0];
+    });
   }
 
   async handover(outwardId: string, dto: HandoverOutwardDto, actor: Actor) {

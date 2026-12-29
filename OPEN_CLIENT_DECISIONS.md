@@ -247,6 +247,8 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-153 | Customer PO on a product invoice | 057, BR-11 | Product invoice | **DEFAULT**: the invoice prints the customer PO from the VERIFIED purchase-order evidence (as before). The order screen shows the PO typed on the order, else the one on the evidence, and the evidence drawer now reuses the order's PO number instead of asking again, so the two stay equal | If the two ever differ (older orders), which should print? |
 | B-154 | Issued documents keep the reference they were issued with | 057, CLAUDE §4t | Issued invoices / delivery challans | **DEFAULT**: an issued invoice keeps its own frozen copy of the customer PO (legal snapshot); correcting the PO afterwards changes every live screen but not an issued invoice. Delivery challans and invoices read the customer's DC no. live | Should a correction after issue require a credit note + re-issue? |
 | B-155 | Supplier quote no. on a product-sales PO | 057, 053 | Purchase / Stores / Finance PO screens | **DEFAULT**: a buy-to-order PO shows the supplier's quote number only when the priced quote line was costed on that same supplier's offer; a repair PO shows the quote numbers of the offers its lines came from | OK? |
+| B-156 | Payment terms required at sales-order verification | 11B-02, 053 | Purchase → Sales order → Verify | **DEFAULT** (29 Dec 2026): verify now also records the customer's payment terms (advance or "no advance") unless the company advance policy is NONE or terms already exist. Recorded terms still can't be changed afterwards | OK? |
+| B-157 | Quote valid-until in the past | 11A, BR-04 | Quote create / revise | **DEFAULT**: a validity date before today (company timezone) is refused at entry; the repair quote validity itself stays optional | OK? |
 
 ### Repair, sales delivery, job control and notifications (added 9 December 2026)
 
@@ -338,4 +340,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 153 open decisions (section 3) and 11 items of information to supply (section 4).**
+**Totals: 155 open decisions (section 3) and 11 items of information to supply (section 4).**

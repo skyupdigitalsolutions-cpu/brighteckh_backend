@@ -272,6 +272,13 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       fails(await api('post', `/jobs/${s.job}/quotes`, f.sales, { quote_type: 'ITEM', lines }), 403);
     });
 
+    it('mandatory upfront: a validity date already in the past is refused at entry (an expired quote can never be authorised)', async () => {
+      const lines = [{ line_type: 'REPAIR_SERVICE', line_description: 'x', quantity: 1, uom: 'NOS', net_unit_price_pre_tax: 1 }];
+      fails(await api('post', `/quotes/${s.quote}/revise`, P(), { revision_reason: 'past date', lines, valid_until: '2020-01-01' }),
+        400, /Valid until can't be in the past/);
+      fails(await api('post', `/jobs/${s.job}/quotes`, P(), { quote_type: 'ITEM', lines, valid_until: '2020-01-01' }), 400, /Valid until can't be in the past/);
+    });
+
     const revLines = (repair: number) => [
       { line_type: 'MATERIAL', line_description: 'Capacitor', quantity: 8, uom: 'NOS', net_unit_price_pre_tax: 100 },
       { line_type: 'REPAIR_SERVICE', line_description: 'Repair', quantity: 1, uom: 'NOS', net_unit_price_pre_tax: repair },

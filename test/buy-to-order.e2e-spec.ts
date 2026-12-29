@@ -207,8 +207,8 @@ describe('053 buy-to-order sourcing, new parts, unquoted reminder, external engi
       lines: [{ quote_line_id: s.ql1, accepted_qty: 4 }, { quote_line_id: s.ql2, accepted_qty: 2 }] }));
     const ev = ok(await api('post', `/sales-orders/${s.so.id}/authorisations`, S(), {
       source_kind: 'CUSTOMER_PO', source_reference: `PO-BTO-${RUN}`, received_at: pastIso(), evidence_uri: `s3://it/bto-po-${RUN}.pdf` }));
-    ok(await api('post', `/sales-orders/${s.so.id}/verify`, P(), { authorisation_event_id: ev.id }));
-    ok(await api('post', `/sales-orders/${s.so.id}/payment-terms`, P(), { advance_kind: 'NOT_REQUIRED', accepted_terms_evidence_uri: 's3://it/terms.pdf' }));
+    ok(await api('post', `/sales-orders/${s.so.id}/verify`, P(), { authorisation_event_id: ev.id,
+      payment_terms: { advance_kind: 'NOT_REQUIRED', accepted_terms_evidence_uri: 's3://it/terms.pdf' } }));
     const so = ok(await api('get', `/sales-orders/${s.so.id}`, P()));
     expect(so.customer_accepted).toBe(false);
     const sol = so.lines.find((l: any) => l.line_no === 1).sales_order_line_id;

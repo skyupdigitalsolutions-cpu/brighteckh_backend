@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { customerContext } from '../../common/context/party-context';
 import { ITEM_HSN_MISSING } from '../../common/item-hsn';
 import { PoolClient } from 'pg';
@@ -10,6 +10,7 @@ import {
   ListQueryDto, OrderAuthorisationDto, PackingEvidenceDto, PaymentTermsDto, PickDto, QuoteDispatchDto, QuoteLineDto,
   QuoteResponseDto, ReasonDto, ReserveDto, SalesPolicyDto, TrackingEventDto, VerifyOrderDto,
 } from './dto/br11.dto';
+import { assertValidityNotPast } from '../../common/preflight/quote-validity';
 
 interface Actor { id: string; role: string; companyId: string }
 type Queryable = { query: (text: string, params?: any[]) => Promise<{ rows: any[] }> };
@@ -168,6 +169,7 @@ export class Br11Service {
   // ================================================================ 11A quotation
 
   private async insertRevision(c: PoolClient, quoteId: string, dto: CreateRevisionDto | CreateSalesQuoteDto, actor: Actor) {
+    await assertValidityNotPast(c, actor.companyId, dto.validity_until);
     return (await c.query(
       `INSERT INTO br11_quote_revisions(company_id,quote_id,revision_no,currency_code,validity_until,payment_terms_snapshot,
          delivery_terms_snapshot,warranty_terms_snapshot,tax_terms_snapshot,revision_reason,created_by_id)
@@ -352,6 +354,20 @@ export class Br11Service {
       const before = await this.owned(c, 'br11_sales_orders', orderId, actor, true);
       const ev = await this.owned(c, 'br11_order_authorisation_events', dto.authorisation_event_id, actor, true);
       if (ev.sales_order_id !== orderId) throw new BadRequestException('authorisation evidence belongs to another Sales Order');
+      // Mandatory upfront: payment terms are Purchase's (same role, same screen); every later stock / sourcing step refuses
+      // without them unless the company advance policy is NONE (br11_assert_advance_cleared), so they are collected here.
+      const st = (await c.query(
+        `SELECT (SELECT p.advance_policy FROM br11_company_policies p WHERE p.company_id = $2) AS advance_policy,
+                EXISTS (SELECT 1 FROM br11_order_payment_conditions pc WHERE pc.sales_order_id = $1) AS has_terms`,
+        [orderId, actor.companyId])).rows[0] as { advance_policy: string | null; has_terms: boolean };
+      if (dto.payment_terms && st.has_terms) {
+        throw new BadRequestException('Payment terms are already recorded for this order; verify without sending them again.');
+      }
+      if (!dto.payment_terms && !st.has_terms && st.advance_policy !== 'NONE') {
+        throw new BadRequestException(
+          'Payment terms are required to verify this order: record the advance the customer agreed to (or "no advance").');
+      }
+      if (dto.payment_terms) await this.insertPaymentTerms(c, orderId, dto.payment_terms, actor);
       await c.query(`UPDATE br11_order_authorisation_events SET verified_status='VERIFIED', verified_by_id=$2 WHERE id=$1`,
         [ev.id, actor.id]);
       const after = (await c.query(`UPDATE br11_sales_orders SET status='VERIFIED', verified_by_id=$2 WHERE id=$1 RETURNING *`,
@@ -376,6 +392,16 @@ export class Br11Service {
   async recordPaymentTerms(orderId: string, dto: PaymentTermsDto, actor: Actor) {
     return this.write(async (c) => {
       await this.owned(c, 'br11_sales_orders', orderId, actor);
+      await c.query(`SELECT id FROM br11_sales_orders WHERE id=$1 FOR UPDATE`, [orderId]);
+      if ((await c.query(`SELECT 1 FROM br11_order_payment_conditions WHERE sales_order_id=$1`, [orderId])).rowCount) {
+        throw new ConflictException('Payment terms are already recorded for this order (recorded terms cannot be changed).');
+      }
+      return this.insertPaymentTerms(c, orderId, dto, actor);
+    });
+  }
+
+  private async insertPaymentTerms(c: PoolClient, orderId: string, dto: PaymentTermsDto, actor: Actor) {
+    {
       const r = (await c.query(
         `INSERT INTO br11_order_payment_conditions(company_id,sales_order_id,advance_kind,required_amount_paise,required_percent,
            accepted_terms_evidence_uri,recorded_by_id)
@@ -384,7 +410,7 @@ export class Br11Service {
           dto.accepted_terms_evidence_uri, actor.id])).rows[0];
       await this.audit(c, actor, 'br11_order_payment_conditions', r.id, 'BR11_PAYMENT_TERMS_RECORDED', null, r);
       return r;
-    });
+    }
   }
 
   async confirmAdvance(orderId: string, dto: ConfirmAdvanceDto, actor: Actor) {
@@ -561,6 +587,21 @@ export class Br11Service {
   async pick(lineId: string, dto: PickDto, actor: Actor) {
     return this.write(async (c) => {
       const before = await this.ownedOutwardLine(c, lineId, actor, true);
+      // Mandatory upfront: the packing photo is taken by the same Purchase user at the same bench; dispatch refuses a line
+      // without one (11C-02), so the pick requires it unless the line already has a PHOTO.
+      const photo = dto.packing_photo_uri?.trim() || null;
+      const hasPhoto = (await c.query(
+        `SELECT EXISTS (SELECT 1 FROM br11_packing_evidence WHERE outward_line_id=$1 AND evidence_kind='PHOTO') AS x`, [lineId])).rows[0].x;
+      if (!photo && !hasPhoto) {
+        throw new BadRequestException('Packing photo is required to confirm the pick: dispatch refuses a line without one.');
+      }
+      if (photo) {
+        const ev = (await c.query(
+          `INSERT INTO br11_packing_evidence(company_id,outward_line_id,evidence_kind,file_uri,file_name,captured_by_id)
+           VALUES ($1,$2,'PHOTO',$3,$4,$5) RETURNING *`,
+          [actor.companyId, lineId, photo, dto.packing_photo_name?.trim() || 'packing-photo', actor.id])).rows[0];
+        await this.audit(c, actor, 'br11_packing_evidence', ev.id, 'BR11_PACKING_EVIDENCE_ADDED', null, ev);
+      }
       const after = (await c.query(
         `UPDATE br11_outward_lines SET status='PICKED', verification_note=$2, serial_numbers=$3, pick_confirmed_by_id=$4
           WHERE id=$1 RETURNING *`, [lineId, dto.verification_note, dto.serial_numbers ?? null, actor.id])).rows[0];

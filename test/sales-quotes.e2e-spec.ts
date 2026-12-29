@@ -67,7 +67,7 @@ describe('Sales desk reads (G-S1 /sales/quotes, G-S2 sent fields)', () => {
 
     // BR-04 / BR-05 fixtures, one quote per job.
     s.q = {};
-    for (const n of NAMES) await quote(n, n === 'aw' ? { valid_until: '2026-12-01', freight_charge: 150 } : { valid_until: '2027-06-30' });
+    for (const n of NAMES) await quote(n, n === 'aw' ? { valid_until: '2027-01-15', freight_charge: 150 } : { valid_until: '2027-06-30' });
 
     // "rerel": rev0 sent + ACCEPTED, then revised and re-released -> TO_SEND on rev1, no response on rev1.
     await release('rerel'); await send('rerel'); await respond('rerel', 'ACCEPTED');
@@ -148,7 +148,7 @@ describe('Sales desk reads (G-S1 /sales/quotes, G-S2 sent fields)', () => {
         quote_number: s.q.aw.quote_number, quote_type: 'ITEM', job_id: s.jobs.aw.id, job_number: s.jobs.aw.job_number,
         customer_id: f.customerId, customer_name: `IT Customer ${RUN}`, customer_code: `IT-CUST-${RUN}`,
         serial_number: `SN-SQ-${RUN}`, observed_make: `MK${RUN}`, observed_model: `MD${RUN}`, assembly_name: `IT Drive ${RUN}`,
-        latest_revision_id: s.q.aw.revision.id, revision_no: 0, quote_status: 'SENT', valid_until: '2026-12-01',
+        latest_revision_id: s.q.aw.revision.id, revision_no: 0, quote_status: 'SENT', valid_until: '2027-01-15',
         revised_pre_tax: '12000.00', tax_total: '2160.00', freight_charge: '150.00',
         assigned_sales_id: S(), released_by_id: P(), released_by_name: `IT PUR ${RUN}`,
         sent_by_id: S(), sent_by_name: `IT SAL ${RUN}`, sent_at: new Date(sentRow.changed_at).toISOString(),
@@ -206,7 +206,7 @@ describe('Sales desk reads (G-S1 /sales/quotes, G-S2 sent fields)', () => {
       const two = await list('stage=ACCEPTED,REJECTED');
       expect(two.rows.map((r) => r.quote_id).sort()).toEqual([s.q.acc.id, s.q.rej.id].sort());
       expect(two.counts_by_stage).toEqual(ALL);
-      expect((await list('valid_until_before=2026-12-02')).counts_by_stage).toEqual(ALL);
+      expect((await list('valid_until_before=2027-01-16')).counts_by_stage).toEqual(ALL);
     });
 
     it('counts_by_stage respects search', async () => {
@@ -226,8 +226,8 @@ describe('Sales desk reads (G-S1 /sales/quotes, G-S2 sent fields)', () => {
     });
 
     it('valid_until_before is strict and drops null valid_until', async () => {
-      expect((await list('valid_until_before=2026-12-02')).rows.map((r) => r.quote_id)).toEqual([s.q.aw.id]);
-      expect((await list('valid_until_before=2026-12-01')).total).toBe(0);
+      expect((await list('valid_until_before=2027-01-16')).rows.map((r) => r.quote_id)).toEqual([s.q.aw.id]);
+      expect((await list('valid_until_before=2027-01-15')).total).toBe(0);
       // rerel's rev 1 was revised without valid_until (null) -> excluded; every other quote is 2027-06-30 or earlier.
       const late = (await list('valid_until_before=2027-07-01&page_size=100')).rows.map((r) => r.quote_id);
       expect(late).toHaveLength(8);

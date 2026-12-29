@@ -145,8 +145,8 @@ describe('051 handoff alerts: bell + deep link + sub-tab and pill badges, cleare
       const out = ok(await api('post', '/sales-outwards', f.purchase, { customer_id: f.customerId, dispatch_mode: 'COURIER', carrier_name: 'IT',
         recipient_name: 'IT', destination_address: 'IT site', lines: [{ reservation_request_id: res.id }] }));
       const ol = out.lines[0].id;
-      ok(await api('post', `/sales-outward-lines/${ol}/pick`, f.purchase, { verification_note: 'ok' }));
-      ok(await api('post', `/sales-outward-lines/${ol}/packing-evidence`, f.purchase, { evidence_kind: 'PHOTO', file_uri: `s3://it/ha-pack-${RUN}.jpg`, file_name: 'p.jpg' }));
+      ok(await api('post', `/sales-outward-lines/${ol}/pick`, f.purchase, { verification_note: 'ok',
+        packing_photo_uri: `s3://it/ha-pack-${RUN}.jpg`, packing_photo_name: 'p.jpg' }));
       ok(await api('post', `/sales-outwards/${out.id}/dispatch`, f.purchase, { tracking_reference: `AWB-HA-${RUN}` }));
       const at = (await c.query(`SELECT dispatched_at + interval '1 millisecond' AS t FROM br11_outward_batches WHERE id=$1`, [out.id])).rows[0].t;
       ok(await api('post', `/sales-outward-lines/${ol}/delivery`, f.purchase, { delivery_status: 'DELIVERED', delivered_qty: 2, received_by_name: 'IT',

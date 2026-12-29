@@ -38,7 +38,7 @@ const register = {
   customer_id: id(), sales_order_id: id(), case_type: 'DEFECTIVE', source_channel: 'EMAIL', complaint_summary: 'Bulged can',
   lines: [{ sales_order_line_id: id(), qty: 1, reason: 'Bulged can on arrival' }],
 };
-const receipt = { lines: [{ return_line_id: id(), qty: 1, condition: 'DAMAGED' }] };
+const receipt = { lines: [{ return_line_id: id(), qty: 1, condition: 'DAMAGED', photos: [{ file_uri: '/api/uploads/x', file_name: 'can.jpg' }] }] };
 const disposition = { disposition: 'RESTOCK', qty: 1, reason: 'No fault found' };
 const advance = { qty: 1, explanation: 'Line down', customer_consent_uri: '/api/uploads/x', commercial_risk_reference: 'PO 123' };
 const outward = { replacement_request_id: id(), dispatch_mode: 'CUSTOMER_PICKUP', recipient_name: 'Stores', destination_address: 'Peenya' };
@@ -76,6 +76,10 @@ const BR12: Case[] = [
     'lines.0.return_line_id': { msg: /Line 1: Return line is required/ },
     'lines.0.qty': { msg: /Line 1: Qty is required/ },
     'lines.0.condition': { msg: /Line 1: Condition is required/ },
+    'lines.0.photos': { msg: /Line 1: Photos is required|condition photo/ },   // mandatory upfront (29 Dec 2026): verify needs it
+  }),
+  ...missing('purchase', `/return-cases/${id()}/receipts`, { lines: [{ ...receipt.lines[0], photos: [] }] }, {
+    'lines.0.photos': { msg: /Line 1: Photos is required|condition photo for each received line/ },   // mandatory upfront (29 Dec 2026)
   }),
   ...missing('engineer', `/return-receipt-lines/${id()}/inspection`, { outcome: 'NO_FAULT', observed_fault: 'none' }, {
     outcome: { msg: /Outcome is required/ }, observed_fault: { msg: /Observed fault is required/, text: true },
@@ -122,7 +126,8 @@ const BR12: Case[] = [
 // ---------------------------------------------------------------- BR-13 bodies
 const srRegister = {
   po_id: id(), grn_id: id(), problem_description: 'Wrong part',
-  lines: [{ grn_line_id: id(), source_location: 'MAIN_STORE', qty: 1, reason_code: 'WRONG_ITEM', narrative: 'Ordered 6ES7' }],
+  lines: [{ grn_line_id: id(), source_location: 'MAIN_STORE', qty: 1, reason_code: 'WRONG_ITEM', narrative: 'Ordered 6ES7',
+    defect_photos: [{ file_uri: '/api/uploads/x', file_name: 'defect.jpg' }] }],
 };
 const remedy = { remedy_kind: 'REPLACEMENT', qty: 1, reason: 'Supplier will replace' };
 const invoice = {
@@ -140,6 +145,7 @@ const BR13: Case[] = [
     'lines.0.qty': { msg: /Line 1: Qty is required/ },
     'lines.0.reason_code': { msg: /Line 1: Reason code is required/ },
     'lines.0.narrative': { msg: /Line 1: Narrative is required/, text: true },
+    'lines.0.defect_photos': { msg: /Line 1: Defect photos is required|defect photo/ },   // mandatory upfront (29 Dec 2026)
   }),
   ...missing('purchase', `/supplier-returns/${id()}/decision`, { decision: 'APPROVED', reason: 'ok' }, {
     decision: { msg: /Decision is required/ }, reason: { msg: /Reason is required/, text: true },

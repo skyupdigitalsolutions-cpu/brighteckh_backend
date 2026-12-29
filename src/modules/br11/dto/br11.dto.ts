@@ -171,11 +171,6 @@ export class OrderAuthorisationDto {
   @ApiProperty() @IsNotBlank({ message: 'Evidence document is required.' }) @IsString() evidence_uri!: string;
 }
 
-export class VerifyOrderDto {
-  @ApiProperty({ description: 'The PENDING authorisation evidence Purchase checked against the quote + customer' })
-  @IsUUID() authorisation_event_id!: string;
-}
-
 export class PaymentTermsDto {
   @ApiProperty({ enum: ['NOT_REQUIRED', 'FIXED_AMOUNT', 'PERCENTAGE', 'FULL'],
     description: '11B-02 (NOT APPROVED as a policy): the terms THIS order was accepted on. No blanket advance.' })
@@ -192,6 +187,16 @@ export class PaymentTermsDto {
   @RequiredValue('Advance percent is required for percentage terms.') @IsNumber() @Min(0.0001) @Max(100)
   required_percent?: number;
   @ApiProperty() @IsNotBlank({ message: 'Accepted terms evidence is required.' }) @IsString() accepted_terms_evidence_uri!: string;
+}
+
+export class VerifyOrderDto {
+  @ApiProperty({ description: 'The PENDING authorisation evidence Purchase checked against the quote + customer' })
+  @IsUUID() authorisation_event_id!: string;
+  @ApiPropertyOptional({ type: () => PaymentTermsDto, description: 'Mandatory upfront (29 Dec 2026): REQUIRED when the company advance '
+    + 'policy is not NONE and the order has no recorded terms yet (reservation / sourcing refuse without them, '
+    + 'br11_assert_advance_cleared). Recorded in the same transaction as the verification.' })
+  @IsOptional() @ValidateNested() @Type(() => PaymentTermsDto)
+  payment_terms?: PaymentTermsDto;
 }
 
 export class ConfirmAdvanceDto {
@@ -243,6 +248,12 @@ export class PickDto {
   @ApiProperty({ description: 'Item / part / quantity verification performed (11C-02)' }) @IsNotBlank() @IsString() verification_note!: string;
   @ApiPropertyOptional({ type: [String], description: 'Required (one per unit) when the item is serial-tracked' })
   @IsOptional() @IsArray() @ArrayMaxSize(1000) @ArrayUnique() @IsString({ each: true }) serial_numbers?: string[];
+  @ApiPropertyOptional({ description: 'Mandatory upfront (29 Dec 2026): a packing PHOTO of this line (an /api/uploads file). REQUIRED '
+    + 'unless the line already has one: dispatch refuses a line without a packing photo (11C-02). Saved as PHOTO packing evidence '
+    + 'in the same transaction as the pick.' })
+  @IsOptional() @IsString() @MaxLength(1000) packing_photo_uri?: string;
+  @ApiPropertyOptional({ description: 'File name of the packing photo (default "packing-photo").' })
+  @IsOptional() @IsString() @MaxLength(255) packing_photo_name?: string;
 }
 
 export class DispatchOutwardDto {

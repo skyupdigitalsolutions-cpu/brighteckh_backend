@@ -167,6 +167,26 @@ Still different on purpose / flagged (not changed):
 - No UI to set `supplier_writeoff_authority_role`, `cross_company_custody_authority_role`, `canonical_supplier_master_live`
   (PUT /company-config has no caller), and no UI for BR-12 cross-company custody exceptions.
 
+## Mandatory upfront (29 Dec 2026)
+
+Rule: anything a later step (or the Next-step card) refuses without is required at the step that ENTERS it, when the same role owns
+it. Each flip below has the asterisk + "Still needed" + disabled submit in the UI and a plain 400 from the server. Values owned by a
+different role (or the customer) are NOT forced on the wrong role: they keep the early flag + task + Next-step blocker.
+
+| Step (role) | Field now required | Before | Refused later by | Next-step blocker removed |
+|---|---|---|---|---|
+| Sales order verify (Purchase) | Payment terms (advance kind + evidence; amount / % per kind), unless already recorded or the company `advance_policy` is NONE | separate step after verify | reservation / sourcing (`br11_assert_advance_cleared`) | RECORD_PAYMENT_TERMS (legacy orders only) |
+| Sales outward pick (Purchase) | Packing photo per line (unless one exists) | separate evidence call | dispatch | dispatch "no packing photo" |
+| BR-12 return receipt (Purchase) | ≥ 1 condition photo per received line | separate evidence call | receipt verify | ADD_RECEIPT_PHOTO |
+| BR-13 supplier return register (Purchase) | ≥ 1 defect photo per physical line (not NOT_RECEIVED) | separate evidence call | authorisation | ADD_DEFECT_PHOTO |
+| BR-13 vendor outward pack (Purchase) | Packing photo per line (unless one exists) | separate evidence call | handover | handover "no packing photo" |
+| Repair quote create / revise, product quote / revision (Purchase) | Valid-until not in the past (field stays optional on repair quotes) | accepted | authorisation / quote issue (expired quote) | expired quote at entry |
+
+Kept as cross-role flags (not forced): item HSN (Finance), customer acceptance (customer, recorded by Sales), configured approvals
+(RMA / supplier-return / write-off / claim roles), engineer opinion on WARRANTY_DEFECT lines (Engineer), invoice trigger / GST config
+(admin), repair revision freight / partial authorisation (B-147). Already upfront: GRN line photos, customer state with a GSTIN,
+conditional reasons.
+
 ## Decisions for Brightech (NOT enforced — tick to switch on)
 | # | Process | Field | Question |
 |---|---|---|---|

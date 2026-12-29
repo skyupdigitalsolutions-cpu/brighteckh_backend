@@ -30,6 +30,11 @@ const text = (max: number, message?: string) => (t: object, k: string) => {
 const filled = (v: unknown) => v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === '');
 const optText = (max: number) => (t: object, k: string) => { IsOptional()(t, k); IsString()(t, k); MaxLength(max)(t, k); };
 
+export class Br13PhotoDto {
+  @ApiProperty({ example: '/api/uploads/<id>' }) @text(1000, 'Photo file is required.') file_uri!: string;
+  @ApiPropertyOptional() @optText(255) file_name?: string;
+}
+
 export class SupplierReturnLineInputDto {
   @ApiProperty({ format: 'uuid', description: 'Line of the source GRN' }) @IsUUID() grn_line_id!: string;
   @ApiProperty({ enum: SOURCE_LOCATIONS, description: 'MAIN_STORE / QUARANTINE = posted stock; UNPOSTED = received but never stocked on a posted GRN line; NOT_RECEIVED = shortage correction (reason SHORTAGE_CORRECTION only)' })
@@ -37,6 +42,13 @@ export class SupplierReturnLineInputDto {
   @ApiProperty(QTY) @qty() qty!: number;
   @ApiProperty({ enum: REASON_CODES }) @IsIn(REASON_CODES) reason_code!: string;
   @ApiProperty({ example: 'Wrong part number supplied (ordered 6ES7, received 6EP1)' }) @text(2000) narrative!: string;
+  @ApiPropertyOptional({ type: [Br13PhotoDto], description: 'Mandatory upfront (29 Dec 2026): REQUIRED (>= 1) for a physical line (every source '
+    + 'location except NOT_RECEIVED). Authorisation refuses a physical line without a DEFECT_PHOTO; saved as DEFECT_PHOTO evidence in '
+    + 'the same transaction as the registration.' })
+  @ValidateIf((o) => o.source_location !== 'NOT_RECEIVED' || filled(o.defect_photos))
+  @IsArray() @ArrayMinSize(1, { message: 'Add at least one defect photo for each line being sent back.' }) @ArrayMaxSize(20)
+  @ValidateNested({ each: true }) @Type(() => Br13PhotoDto)
+  defect_photos?: Br13PhotoDto[];
 }
 
 export class RegisterSupplierReturnDto {
@@ -108,6 +120,10 @@ export class PackOutwardLineDto {
   @ApiProperty({ description: 'Must equal the returned item code' }) @text(120) part_number!: string;
   @ApiPropertyOptional({ description: 'Serial(s) packed, when the part is serialised' }) @optText(200) serial?: string;
   @ApiProperty({ ...QTY, description: 'Must equal the outward line quantity' }) @qty() qty!: number;
+  @ApiPropertyOptional({ description: 'Mandatory upfront (29 Dec 2026): a PACKING_PHOTO of this line (an /api/uploads file). REQUIRED unless '
+    + 'the line already has one: handover refuses a line without a packing photo. Saved in the same transaction as the pack.' })
+  @optText(1000) packing_photo_uri?: string;
+  @ApiPropertyOptional() @optText(255) packing_photo_name?: string;
 }
 
 export class HandoverOutwardDto {

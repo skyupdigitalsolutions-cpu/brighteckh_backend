@@ -1504,6 +1504,19 @@ invoice preview; line part numbers); UI `e2e/references.spec.ts`. Decisions B-15
   make from the enquiry line; RFQ supplier-offer drawer fills part / make from the requested part. Kit: `src/ui/references.tsx`
   (`PartNo`, `SupplierRefsCell`, `supplierRefLine`, `customerRefsLine`). Prints: GRN, PO, delivery challan, sales challan, invoice.
 
+## 4zb. Mandatory upfront (29 Dec 2026, no migration)
+
+Rule: a value a later step refuses without is REQUIRED at the step that enters it when the same role owns it; a value owned by
+another role / the customer keeps the early flag + task + Next-step blocker (never forced on the wrong role). Catalogue +
+reasons: `MANDATORY_FIELDS.md` "Mandatory upfront". Decisions B-156 / B-157.
+- `POST /sales-orders/:id/verify` takes `payment_terms` (PaymentTermsDto): required unless terms exist or `advance_policy` = NONE;
+  sent when terms exist = 400. `POST /sales-orders/:id/payment-terms` (legacy orders) = 409 when terms exist.
+- `POST /sales-outward-lines/:id/pick` + `POST /supplier-outward-lines/:id/pack` take `packing_photo_uri` / `_name` (required unless
+  the line already has one; saved in the same tx). BR-12 receipt lines take `photos[]` (≥ 1, saved as RECEIPT_PHOTO evidence);
+  BR-13 register lines take `defect_photos[]` (≥ 1 per physical line, saved as DEFECT_PHOTO).
+- Quote validity (`src/common/preflight/quote-validity.ts` `assertValidityNotPast`, vs `br08_local_today`): BR-04 create / revise,
+  BR-11 quotation + revision.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

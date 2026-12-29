@@ -143,6 +143,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
     it('only PURCHASE prices a quote (SALES 403); quote numbered SQ-<CODE>-000001, separate from the BR-04 QT series', async () => {
       quoteTerms.validity_until = s.validity;
       fails(await api('post', '/sales-quotes', S(), { enquiry_id: s.enq.id, ...quoteTerms }), 403);
+      // mandatory upfront: a validity date in the past is refused when typed (issue would refuse the quote later)
+      fails(await api('post', '/sales-quotes', P(), { enquiry_id: s.enq.id, ...quoteTerms, validity_until: '2020-01-01' }), 400, /Valid until can't be in the past/);
       s.quote = ok(await api('post', '/sales-quotes', P(), { enquiry_id: s.enq.id, ...quoteTerms }));
       expect(s.quote.quote_number).toMatch(/^SQ-BLR-\d{6}$/);
       s.rev0 = s.quote.revisions[0];
@@ -288,26 +290,31 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       const ev = ok(await api('post', `/sales-orders/${s.so.id}/authorisations`, S(), {
         source_kind: 'CUSTOMER_PO', source_reference: `PO-${RUN}`, received_at: pastIso(), evidence_uri: `s3://it/po-${RUN}.pdf` }));
       fails(await api('post', `/sales-orders/${s.so.id}/verify`, S(), { authorisation_event_id: ev.id }), 403);
-      expect((await ns('SALES_ORDER', s.so.id, S())).primary).toMatchObject({ key: 'VERIFY_ORDER', role: 'PURCHASE', viewer_can_act: false });
-      const v = ok(await api('post', `/sales-orders/${s.so.id}/verify`, P(), { authorisation_event_id: ev.id }));
+      const nV = await ns('SALES_ORDER', s.so.id, S());
+      expect(nV.primary).toMatchObject({ key: 'VERIFY_ORDER', role: 'PURCHASE', viewer_can_act: false });
+      expect(nV.primary.detail).toMatch(/record the payment terms/);
+      // mandatory upfront: no advance policy loaded here, so verifying without the order's payment terms is refused (and
+      // nothing changes); the terms ride on the verification so RECORD_PAYMENT_TERMS can never surface later
+      fails(await api('post', `/sales-orders/${s.so.id}/verify`, P(), { authorisation_event_id: ev.id }), 400, /Payment terms are required to verify this order/);
+      fails(await api('post', `/sales-orders/${s.so.id}/verify`, P(), { authorisation_event_id: ev.id,
+        payment_terms: { advance_kind: 'FIXED_AMOUNT', accepted_terms_evidence_uri: 's3://it/terms.pdf' } }), 400, /Advance amount is required/);
+      expect(ok(await api('get', `/sales-orders/${s.so.id}`, P())).status).toBe('DRAFT');
+      const v = ok(await api('post', `/sales-orders/${s.so.id}/verify`, P(), { authorisation_event_id: ev.id,
+        payment_terms: { advance_kind: 'FIXED_AMOUNT', required_amount_paise: 50000, accepted_terms_evidence_uri: 's3://it/terms.pdf' } }));
+      expect(v.payment_terms).toMatchObject({ advance_kind: 'FIXED_AMOUNT', required_amount_paise: '50000' });
       expect(v.status).toBe('VERIFIED');
       expect(v.sales_order_number).toMatch(/^SO-BLR-\d{6}$/);
       expect(await dbRejects(c, `UPDATE br11_sales_order_lines SET accepted_qty=1 WHERE id=$1`, [s.sol])).toMatch(/immutable/);
       expect(await dbRejects(c, `UPDATE br11_sales_orders SET status='DELIVERED' WHERE id=$1`, [s.so.id])).toMatch(/not allowed directly/);
     });
 
-    it('11B-02: no blanket advance -- reservation waits for THIS order\'s recorded terms; a required advance needs Finance', async () => {
-      // up-front: the order's next step says terms are needed BEFORE any reservation is attempted
+    it('11B-02: no blanket advance -- THIS order\'s terms were recorded at verification; a required advance needs Finance', async () => {
+      // the terms came with the verification, so the "Record payment terms" blocker never appears
       const nT = await ns('SALES_ORDER', s.so.id);
-      expect(nT).toMatchObject({ title: 'Record payment terms to continue' });
-      expect(nT.primary).toMatchObject({ key: 'RECORD_PAYMENT_TERMS', role: 'PURCHASE', viewer_can_act: true, href: `/p/supply/orders/${s.so.id}` });
-      expect(nT.steps.find((x: any) => x.key === 'TERMS').state).toBe('current');
-      fails(await api('post', `/sales-order-lines/${s.sol}/reservations`, P(), { qty: 2 }, { 'Idempotency-Key': idem() }),
-        400, /payment terms .* not recorded/);
+      expect(keys(nT)).not.toContain('RECORD_PAYMENT_TERMS');
+      expect(nT.steps.find((x: any) => x.key === 'TERMS').state).toBe('done');
       fails(await api('post', `/sales-orders/${s.so.id}/payment-terms`, S(), {
         advance_kind: 'FIXED_AMOUNT', required_amount_paise: 50000, accepted_terms_evidence_uri: 's3://it/terms.pdf' }), 403);
-      ok(await api('post', `/sales-orders/${s.so.id}/payment-terms`, P(), {
-        advance_kind: 'FIXED_AMOUNT', required_amount_paise: 50000, accepted_terms_evidence_uri: 's3://it/terms.pdf' }));
       fails(await api('post', `/sales-order-lines/${s.sol}/reservations`, P(), { qty: 2 }, { 'Idempotency-Key': idem() }),
         400, /require an advance/);
       // pre-flight: no customer payment covers the advance yet, so confirming would be refused -> blocked with the fix (Finance)
@@ -487,19 +494,24 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       destination_address: 'IT customer site, Peenya', lines: [{ reservation_request_id: resv }],
     });
 
-    it('C01: dispatch is blocked without a packing PHOTO (and nothing leaves the ledger)', async () => {
+    it('C01: the pick needs a packing PHOTO (mandatory upfront), so dispatch never meets a missing photo; nothing leaves the ledger', async () => {
       s.out1 = ok(await api('post', '/sales-outwards', P(), outwardBody(s.resA.id)));
       s.oline1 = s.out1.lines[0].id;
       expect(Number(s.out1.lines[0].outward_qty)).toBe(4);
       // 29 Dec 2026: the line says whether the item is serial-tracked, so the pick form asks for serials only when the guard needs them
       expect(ok(await api('get', `/sales-outwards/${s.out1.id}`, P())).lines[0].serial_tracking).toBe(false);
-      ok(await api('post', `/sales-outward-lines/${s.oline1}/pick`, P(), { verification_note: 'part no + qty 4 checked' }));
-      fails(await api('post', `/sales-outwards/${s.out1.id}/dispatch`, P(), {}), 400, /PHOTO/);
+      // dispatch before the pick is refused (nothing posted)
+      fails(await api('post', `/sales-outwards/${s.out1.id}/dispatch`, P(), {}), 400, /PHOTO|pick-verified/);
+      fails(await api('post', `/sales-outward-lines/${s.oline1}/pick`, P(), { verification_note: 'part no + qty 4 checked' }),
+        400, /Packing photo is required to confirm the pick/);
+      expect(ok(await api('get', `/sales-outwards/${s.out1.id}`, P())).lines[0].status).toBe('DRAFT');
+      ok(await api('post', `/sales-outward-lines/${s.oline1}/pick`, P(), { verification_note: 'part no + qty 4 checked',
+        packing_photo_uri: `s3://it/pick-${RUN}.jpg`, packing_photo_name: 'pick.jpg' }));
       expect((await balances(f.companyId, s.item, P())).main).toBe(6);
       const draft = (await desk('outwards', `status=DRAFT&search=${encodeURIComponent(s.soNumber)}`)).rows.find((r: any) => r.id === s.out1.id);
       expect(draft).toMatchObject({
         status: 'DRAFT', outward_number: null, carrier_name: 'IT Courier', lines_total: 1, lines_picked: 1,
-        lines_with_packing_evidence: 0, lines_delivered: 0, sales_orders: [{ sales_order_id: s.so.id, sales_order_number: s.soNumber }],
+        lines_with_packing_evidence: 1, lines_delivered: 0, sales_orders: [{ sales_order_id: s.so.id, sales_order_number: s.soNumber }],
       });
       expect((await ns('SALES_ORDER', s.so.id)).primary).toMatchObject({ key: 'DISPATCH_OUTWARD', href: `/p/supply/outwards/${s.out1.id}` });
     });
@@ -765,7 +777,8 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       const so2 = ok(await api('post', '/sales-orders', S(), { quote_revision_id: s.rev1.id, lines: [{ quote_line_id: s.qline.id, accepted_qty: 1 }] }));
       const ev = ok(await api('post', `/sales-orders/${so2.id}/authorisations`, S(), {
         source_kind: 'ORDER_CONFIRMATION', received_at: pastIso(), evidence_uri: `s3://it/oc-${RUN}.pdf` }));
-      ok(await api('post', `/sales-orders/${so2.id}/verify`, P(), { authorisation_event_id: ev.id }));
+      ok(await api('post', `/sales-orders/${so2.id}/verify`, P(), { authorisation_event_id: ev.id,
+        payment_terms: { advance_kind: 'NOT_REQUIRED', accepted_terms_evidence_uri: `s3://it/t2-${RUN}.pdf` } }));
       const cr = ok(await api('post', `/sales-orders/${so2.id}/change-requests`, S(), { change_kind: 'CANCELLATION', reason: 'duplicate order' }));
       const d = ok(await api('post', `/sales-change-requests/${cr.id}/decide`, P(), { decision: 'APPROVED' }));
       expect(d.order.status).toBe('CANCELLED');
@@ -884,8 +897,10 @@ describe('BR-11 Sales & Supply (enquiry -> quote -> SO -> reserve -> outward -> 
       const so3 = ok(await api('post', '/sales-orders', S(), { quote_revision_id: s.rev1.id, lines: [{ quote_line_id: s.qline.id, accepted_qty: 1 }] }));
       const ev = ok(await api('post', `/sales-orders/${so3.id}/authorisations`, S(), {
         source_kind: 'ORDER_CONFIRMATION', received_at: pastIso(), evidence_uri: `s3://it/oc3-${RUN}.pdf` }));
-      ok(await api('post', `/sales-orders/${so3.id}/verify`, P(), { authorisation_event_id: ev.id }));
-      ok(await api('post', `/sales-orders/${so3.id}/payment-terms`, P(), { advance_kind: 'NOT_REQUIRED', accepted_terms_evidence_uri: `s3://it/t3-${RUN}.pdf` }));
+      ok(await api('post', `/sales-orders/${so3.id}/verify`, P(), { authorisation_event_id: ev.id,
+        payment_terms: { advance_kind: 'NOT_REQUIRED', accepted_terms_evidence_uri: `s3://it/t3-${RUN}.pdf` } }));
+      // terms recorded once: a second set is refused (verification already carried them)
+      fails(await api('post', `/sales-orders/${so3.id}/payment-terms`, P(), { advance_kind: 'NOT_REQUIRED', accepted_terms_evidence_uri: `s3://it/t3b-${RUN}.pdf` }), 409);
       const line3 = ok(await api('get', `/sales-orders/${so3.id}`, P())).lines[0].sales_order_line_id;
 
       // sourcing authorisation: Purchase cancels it (Sales 403); a cancelled one cannot be cancelled again

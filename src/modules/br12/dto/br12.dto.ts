@@ -69,8 +69,18 @@ export class CustodyExceptionDto {
   @ApiProperty() @IsNotBlank() @IsString() @MaxLength(1000) custody_evidence_uri!: string;
 }
 
+export class ReceiptPhotoDto {
+  @ApiProperty({ example: '/api/uploads/<id>' }) @IsNotBlank({ message: 'Photo file is required.' }) @IsString() @MaxLength(1000) file_uri!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(255) file_name?: string;
+}
+
 export class ReceiptLineInputDto {
   @ApiProperty({ format: 'uuid', description: 'Line of THIS RMA' }) @IsUUID() return_line_id!: string;
+  @ApiProperty({ type: [ReceiptPhotoDto], description: 'Mandatory upfront (29 Dec 2026): at least one condition photo of the goods on this line. '
+    + 'Verification refuses a line without one (12B-03); saved as RECEIPT_PHOTO evidence in the same transaction as the receipt.' })
+  @IsArray() @ArrayMinSize(1, { message: 'Add at least one condition photo for each received line.' }) @ArrayMaxSize(20)
+  @ValidateNested({ each: true }) @Type(() => ReceiptPhotoDto)
+  photos!: ReceiptPhotoDto[];
   @ApiProperty(QTY) @IsNumber({ maxDecimalPlaces: 4 }) @Min(0.0001) qty!: number;
   @ApiProperty({ enum: CONDITIONS }) @IsIn(CONDITIONS) condition!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) serial?: string;

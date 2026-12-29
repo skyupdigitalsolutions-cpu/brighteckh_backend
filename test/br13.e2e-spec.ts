@@ -15,6 +15,7 @@ import {
  * set TEMPORARILY by this suite and restored afterwards -- test values, not decisions.
  */
 const pastIso = () => new Date(Date.now() - 5000).toISOString();
+const DP = [{ file_uri: 's3://it/r13-defect.jpg', file_name: 'defect.jpg' }];   // mandatory defect photo per physical line (29 Dec 2026)
 const RATE = 800; // rupees per unit on the PO (no tax on PO lines)
 const LINE2 = Math.round(2 * RATE * 100 * 755200 / 640000); // 2 units at the invoice tax ratio = 188800 paise
 
@@ -127,7 +128,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
 
     it('N16: only an ACTIVE Purchase employee registers (Sales 403; deactivated Purchase refused)', async () => {
       const body = { po_id: s.poA.id, grn_id: s.grn.id, problem_description: 'x',
-        lines: [{ grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 1, reason_code: 'OTHER', narrative: 'x' }] };
+        lines: [{ grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 1, reason_code: 'OTHER', narrative: 'x', defect_photos: DP }] };
       fails(await api('post', '/supplier-returns', f.sales, body), 403);
       const inactive = await employeeIn(c, f.companyId, 'PUR', 'PURCHASE', 'R13X');
       await tokenFor(inactive); // logged in while active
@@ -138,7 +139,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
     });
 
     it('N1 / N18: wrong company (404) and a GRN of another PO / supplier (400)', async () => {
-      const line = { grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 1, reason_code: 'OTHER', narrative: 'x' };
+      const line = { grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 1, reason_code: 'OTHER', narrative: 'x', defect_photos: DP };
       fails(await api('post', '/supplier-returns', s.bPurchase, { po_id: s.poA.id, grn_id: s.grn.id, problem_description: 'x', lines: [line] }), 404);
       fails(await api('post', '/supplier-returns', P(), { po_id: s.poB.id, grn_id: s.grn.id, problem_description: 'x', lines: [line] }), 400,
         /another purchase order \/ supplier/);
@@ -148,7 +149,14 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
 
     it('registers case A on the snapshot (no number yet); hard BR-06 limits refuse over-returns per source', async () => {
       const base = { po_id: s.poA.id, grn_id: s.grn.id, problem_description: 'Mixed problems on GRN' };
-      const L = (loc: string, qty: number, reason: string) => ({ grn_line_id: s.grnLine, source_location: loc, qty, reason_code: reason, narrative: `${reason} ${loc}` });
+      const L = (loc: string, qty: number, reason: string) => ({ grn_line_id: s.grnLine, source_location: loc, qty, reason_code: reason, narrative: `${reason} ${loc}`,
+        ...(loc !== 'NOT_RECEIVED' ? { defect_photos: [{ file_uri: `s3://it/r13-defect-${loc}-${RUN}.jpg`, file_name: `${loc}.jpg` }] } : {}) });
+      // mandatory upfront (29 Dec 2026): a physical line needs its defect photo at registration (authorisation refuses one without);
+      // a shortage line (nothing ships) does not
+      const { defect_photos: _dp, ...noPhoto } = L('MAIN_STORE', 1, 'WRONG_ITEM');
+      fails(await api('post', '/supplier-returns', P(), { ...base, lines: [noPhoto] }), 400, /Line 1: Defect photos is required|defect photo/);
+      fails(await api('post', '/supplier-returns', P(), { ...base, lines: [{ ...noPhoto, defect_photos: [] }] }), 400,
+        /Add at least one defect photo for each line being sent back/);
       fails(await api('post', '/supplier-returns', P(), { ...base, lines: [L('MAIN_STORE', 5, 'WRONG_ITEM')] }), 400, /exceeds the eligible 4/);
       fails(await api('post', '/supplier-returns', P(), { ...base, lines: [L('QUARANTINE', 3, 'DAMAGED')] }), 400, /exceeds the eligible 2/);
       fails(await api('post', '/supplier-returns', P(), { ...base, lines: [L('UNPOSTED', 3, 'EXCESS')] }), 400, /exceeds the eligible 2/);
@@ -163,6 +171,10 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       const src = (await c.query(`SELECT r.status, r.po_id FROM br06_supplier_returns r JOIN br13_cases c ON c.br06_supplier_return_id=r.id WHERE c.id=$1`, [s.caseA.id])).rows[0];
       expect(src).toEqual({ status: 'REQUESTED', po_id: s.poA.id });
       s.L = (no: number) => lineOf(s.caseA, no);
+      // the photos were saved with the registration (one DEFECT_PHOTO per physical line, none on the shortage line)
+      const photos = (await c.query(`SELECT cl.id, count(e.id)::int AS n FROM br13_case_lines cl
+          LEFT JOIN br13_evidence e ON e.case_line_id = cl.id AND e.evidence_kind = 'DEFECT_PHOTO' WHERE cl.case_id = $1 GROUP BY cl.id`, [s.caseA.id])).rows;
+      expect(Object.fromEntries(photos.map((r: any) => [r.id, r.n]))).toEqual({ [s.L(1).id]: 1, [s.L(2).id]: 1, [s.L(3).id]: 1, [s.L(4).id]: 0 });
     });
 
     it('N2: eligibility subtracts earlier returns and the ledger (reserved / issued stock) -> ON_HOLD', async () => {
@@ -170,10 +182,10 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
         [f.companyId, s.item, `it-r13-hold-${RUN}`, P()])).rows[0].id; // allocatable 4 -> 1
       const base = { po_id: s.poA.id, grn_id: s.grn.id, problem_description: 'Second claim' };
       fails(await api('post', '/supplier-returns', P(), { ...base,
-        lines: [{ grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 3, reason_code: 'WRONG_ITEM', narrative: 'x' }] }), 400,
+        lines: [{ grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 3, reason_code: 'WRONG_ITEM', narrative: 'x', defect_photos: DP }] }), 400,
       /exceeds the eligible 2/); // 4 accepted - 2 already on case A
       s.caseB = ok(await api('post', '/supplier-returns', P(), { ...base,
-        lines: [{ grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 2, reason_code: 'WRONG_ITEM', narrative: 'x' }] }));
+        lines: [{ grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 2, reason_code: 'WRONG_ITEM', narrative: 'x', defect_photos: DP }] }));
       expect(s.caseB.status).toBe('ON_HOLD');
       expect(s.caseB.hold_reason).toMatch(/MAIN_STORE allocatable 1 < 2/);
     });
@@ -187,13 +199,8 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       fails(await decide(P2()), 403, /requires the configured role FINANCE/);
       await setCfg({ supplier_return_authority_role: 'PURCHASE' });
       fails(await decide(P()), 403, /maker-checker/);
-      fails(await decide(P2()), 400, /line 1 has no defect photo/);
-      // every gate is on the next step before the decision is tried: photos first (Purchase fixes) ...
-      expect((await ns(id, P2())).primary.blocker).toMatchObject({ fix_role: 'PURCHASE', fix_key: 'ADD_DEFECT_PHOTO' });
-      for (const no of [1, 2, 3]) {
-        ok(await api('post', `/supplier-returns/${id}/evidence`, P(), {
-          evidence_kind: 'DEFECT_PHOTO', case_line_id: s.L(no).id, file_uri: `s3://it/r13-defect-${no}-${RUN}.jpg` }));
-      }
+      // the defect photos came with the registration, so "no defect photo" never reaches the authority
+      expect(JSON.stringify(await ns(id, P2()))).not.toMatch(/ADD_DEFECT_PHOTO/);
       fails(await api('post', `/supplier-returns/${id}/evidence`, P(), { evidence_kind: 'DEFECT_PHOTO', file_uri: 's3://x.jpg' }), 400);
       fails(await decide(P2()), 400, /WARRANTY_DEFECT\) needs an engineer opinion/);
       // ... then the engineer opinion (the engineer fixes it from the returns worklist)
@@ -272,22 +279,24 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
     });
 
     it('pack gate: part number = item code, qty = line qty', async () => {
-      fails(await api('post', `/supplier-outward-lines/${s.OL(1).id}/pack`, P(), { part_number: 'WRONG-PART', qty: 2 }), 400, /does not match the returned item/);
-      fails(await api('post', `/supplier-outward-lines/${s.OL(1).id}/pack`, P(), { part_number: s.itemCode, qty: 1 }), 400, /packed quantity/);
+      const ph = (no: number) => ({ packing_photo_uri: `s3://it/r13-pack-${no}-${RUN}.jpg`, packing_photo_name: `pack-${no}.jpg` });
+      // mandatory upfront: the packing photo is part of the pack (handover refuses a line without one)
+      fails(await api('post', `/supplier-outward-lines/${s.OL(1).id}/pack`, P(), { part_number: s.itemCode, qty: 2 }), 400, /Packing photo is required to pack this line/);
+      fails(await api('post', `/supplier-outward-lines/${s.OL(1).id}/pack`, P(), { part_number: 'WRONG-PART', qty: 2, ...ph(1) }), 400, /does not match the returned item/);
+      fails(await api('post', `/supplier-outward-lines/${s.OL(1).id}/pack`, P(), { part_number: s.itemCode, qty: 1, ...ph(1) }), 400, /packed quantity/);
+      // a refused pack saves no photo either (same transaction)
+      expect((await c.query(`SELECT count(*)::int AS n FROM br13_evidence WHERE outward_line_id=$1`, [s.OL(1).id])).rows[0].n).toBe(0);
       for (const no of [1, 2, 3]) {
-        ok(await api('post', `/supplier-outward-lines/${s.OL(no).id}/pack`, P(), { part_number: s.itemCode.toLowerCase(), serial: `SN-${no}`, qty: 2 }));
+        ok(await api('post', `/supplier-outward-lines/${s.OL(no).id}/pack`, P(), { part_number: s.itemCode.toLowerCase(), serial: `SN-${no}`, qty: 2, ...ph(no) }));
       }
     });
 
-    it('N4: handover refused while an outward line has no packing photo; COURIER needs tracking', async () => {
+    it('N4: every packed line already has its packing photo (handover never meets a missing one); COURIER needs tracking', async () => {
       const ho = { collected_by_name: 'IT Courier rider', handover_evidence_uri: `s3://it/r13-ho-${RUN}.pdf` };
-      for (const no of [1, 2]) {
-        ok(await api('post', `/supplier-returns/${s.caseA.id}/evidence`, P(), {
-          evidence_kind: 'PACKING_PHOTO', outward_line_id: s.OL(no).id, file_uri: `s3://it/r13-pack-${no}-${RUN}.jpg` }));
+      for (const no of [1, 2, 3]) {
+        expect((await c.query(`SELECT count(*)::int AS n FROM br13_evidence WHERE outward_line_id=$1 AND evidence_kind='PACKING_PHOTO'`,
+          [s.OL(no).id])).rows[0].n).toBe(1);
       }
-      fails(await api('post', `/supplier-outwards/${s.out.id}/handover`, P(), { ...ho, tracking_reference: 'AWB1' }), 400, /no packing photo/);
-      ok(await api('post', `/supplier-returns/${s.caseA.id}/evidence`, P(), {
-        evidence_kind: 'PACKING_PHOTO', outward_line_id: s.OL(3).id, file_uri: `s3://it/r13-pack-3-${RUN}.jpg` }));
       fails(await api('post', `/supplier-outwards/${s.out.id}/handover`, P(), ho), 400, /tracking reference/);
       s.beforeHandover = await balances(f.companyId, s.item, P());
       const cs = ok(await api('post', `/supplier-outwards/${s.out.id}/handover`, P(), { ...ho, tracking_reference: `AWB-R13-${RUN}` }));
@@ -397,7 +406,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
 
     it('a wrong replacement opens a NEW linked return off the replacement GRN', async () => {
       const cs = ok(await api('post', '/supplier-returns', P(), { po_id: s.poA.id, grn_id: s.repl.id, problem_description: 'Replacement is the wrong variant',
-        lines: [{ grn_line_id: s.repl.lines[0].id, source_location: 'MAIN_STORE', qty: 1, reason_code: 'WRONG_ITEM', narrative: '24V coil, ordered 230V' }] }));
+        lines: [{ grn_line_id: s.repl.lines[0].id, source_location: 'MAIN_STORE', qty: 1, reason_code: 'WRONG_ITEM', narrative: '24V coil, ordered 230V', defect_photos: DP }] }));
       expect(cs.linked_from_case_id).toBe(s.caseA.id);
       expect(cs.lines[0].linked_from_return_line_id).toBe(s.L(1).return_line_id);
       ok(await api('post', `/supplier-returns/${cs.id}/cancel`, P(), { reason: 'resolved by phone' }));
@@ -484,7 +493,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
 
     it('PARTIAL_SETTLEMENT needs the configured write-off authority, never the recorder', async () => {
       let cs = ok(await api('post', '/supplier-returns', P(), { po_id: s.poA.id, grn_id: s.grn.id, problem_description: 'Dented unit, settle',
-        lines: [{ grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 1, reason_code: 'DAMAGED', narrative: 'dent' }] }));
+        lines: [{ grn_line_id: s.grnLine, source_location: 'MAIN_STORE', qty: 1, reason_code: 'DAMAGED', narrative: 'dent', defect_photos: DP }] }));
       const id = cs.id;
       const cl = cs.lines[0];
       ok(await api('post', `/supplier-returns/${id}/evidence`, P(), { evidence_kind: 'DEFECT_PHOTO', case_line_id: cl.id, file_uri: 's3://d.jpg' }));
@@ -511,8 +520,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       cs = ok(await api('post', `/supplier-returns/${id}/outwards`, P(), { dispatch_mode: 'SUPPLIER_PICKUP',
         lines: [{ return_line_id: cl.return_line_id, qty: 1 }] }));
       const out = cs.outwards.find((o: any) => o.status === 'DRAFT');
-      ok(await api('post', `/supplier-outward-lines/${out.lines[0].id}/pack`, P(), { part_number: s.itemCode, qty: 1 }));
-      ok(await api('post', `/supplier-returns/${id}/evidence`, P(), { evidence_kind: 'PACKING_PHOTO', outward_line_id: out.lines[0].id, file_uri: 's3://p.jpg' }));
+      ok(await api('post', `/supplier-outward-lines/${out.lines[0].id}/pack`, P(), { part_number: s.itemCode, qty: 1, packing_photo_uri: 's3://p.jpg' }));
       ok(await api('post', `/supplier-outwards/${out.id}/handover`, P(), { collected_by_name: 'Supplier rep', handover_evidence_uri: 's3://h.pdf' }));
       await setCfg({ supplier_writeoff_authority_role: 'PURCHASE' });
       cs = ok(await api('post', `/supplier-return-lines/${cl.id}/remedies`, P(), { remedy_kind: 'PARTIAL_SETTLEMENT', qty: 1, amount_paise: 0,

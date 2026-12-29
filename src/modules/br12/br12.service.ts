@@ -127,11 +127,23 @@ export class Br12Service {
       return_line_id: l.return_line_id, qty: l.qty, condition: l.condition, serial: l.serial ?? null,
       accessories: l.accessories ?? [], discrepancy: l.discrepancy ?? null,
     }));
-    return this.write(caseId, actor, 'BR12_RETURN_RECEIVED', (c) =>
-      c.query(`SELECT br12_record_receipt($1,$2,$3,$4,$5,$6::jsonb,$7,$8) AS id`, [
+    return this.write(caseId, actor, 'BR12_RETURN_RECEIVED', async (c) => {
+      const id = (await c.query(`SELECT br12_record_receipt($1,$2,$3,$4,$5,$6::jsonb,$7,$8) AS id`, [
         actor.companyId, actor.id, caseId, dto.receiving_company_id ?? null, dto.custody_exception_id ?? null,
         JSON.stringify(lines), dto.source_document_uri ?? null, dto.notes ?? null,
-      ]).then((r) => r.rows[0]));
+      ])).rows[0].id as string;
+      // Mandatory upfront: the condition photos verification needs (12B-03) are saved with the receipt (one receipt line per
+      // return line: UNIQUE (receipt_id, return_line_id)).
+      const byLine = new Map<string, string>((await c.query(
+        `SELECT id, return_line_id FROM br12_receipt_lines WHERE receipt_id = $1`, [id])).rows.map((r) => [r.return_line_id, r.id]));
+      for (const l of dto.lines) {
+        for (const p of l.photos) {
+          await c.query(`SELECT br12_add_evidence($1,$2,$3,$4,'RECEIPT_PHOTO',$5,$6)`,
+            [actor.companyId, actor.id, caseId, byLine.get(l.return_line_id), p.file_uri, p.file_name ?? null]);
+        }
+      }
+      return { id };
+    });
   }
 
   async addEvidence(caseId: string, dto: EvidenceDto, actor: Actor) {

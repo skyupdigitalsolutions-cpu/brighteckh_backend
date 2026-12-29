@@ -148,8 +148,11 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
       tasks.push(task(v, { key: 'ATTACH_AUTHORISATION', title: 'Attach the customer\'s PO or order confirmation', role: 'SALES', label: 'Attach evidence',
         detail: 'Purchase can only verify the order once the customer\'s written authorisation is attached.', href: orderHref('SALES'), blocker: quoteBlock }));
     } else {
+      // mandatory upfront (29 Dec 2026): when the company policy needs per-order terms, verification itself requires them
+      const termsAtVerify = !o.terms && o.advance_policy !== 'NONE';
       tasks.push(task(v, { key: 'VERIFY_ORDER', title: 'Verify the order against the quote', role: 'PURCHASE', label: 'Verify order',
-        detail: `Check the attached authorisation against ${quoteRef}. The order number is assigned when it is verified.`, href: orderHref('PURCHASE'), blocker: quoteBlock }));
+        detail: `Check the attached authorisation against ${quoteRef}${termsAtVerify ? ' and record the payment terms the customer agreed (advance or none)' : ''}. `
+          + 'The order number is assigned when it is verified.', href: orderHref('PURCHASE'), blocker: quoteBlock }));
     }
     if (hsnGaps.length) tasks.push(hsnTask(v, hsnGaps));
     return respond(base, tasks, salesOrderStages(o, lines, {}), null);
@@ -165,6 +168,7 @@ export async function salesOrderNextStep(c: PoolClient, desk: SalesSupplyDeskSer
   if (cover.length > 0) {
     const what = cover.length === 1 ? `line ${cover[0].line_no} (${cover[0].descr ?? 'item'})` : plural(cover.length, 'line');
     if (termsNeeded) {
+      // only orders verified before 29 Dec 2026 (or under a policy changed later): verification now collects the terms
       tasks.push(task(v, { key: 'RECORD_PAYMENT_TERMS', title: 'Record payment terms to continue', role: 'PURCHASE', label: 'Record payment terms',
         detail: 'Stock can\'t be reserved or bought for this order until the payment terms the customer agreed (advance or none) are recorded.',
         href: orderHref('PURCHASE') }));
