@@ -442,11 +442,18 @@ export class MasterDataService {
       await c.query(`SELECT pg_advisory_xact_lock(hashtext('mdm_equipment'))`);
       this.enforceDuplicates('equipment model', await this.equipmentDuplicates({ name: dto.assembly_name }, c), dto.confirm_not_duplicate);
       const code = (await c.query(`SELECT mdm_next_global_code('EQM') AS v`)).rows[0].v;
+      // B-161 / 059 (30 Dec 2026): Purchase both creates and approves equipment models, so a Purchase-created model is APPROVED at once
+      // (decided by its creator). Any other role would still start PENDING_APPROVAL; the APPROVED gates (BR-08 D6 invoice) are unchanged.
+      const auto = actor.role === 'PURCHASE';
       const row = (await c.query(
-        `INSERT INTO assemblies(assembly_code,assembly_name,status,repairable,saleable,duplicate_review_note,created_by_id)
-         VALUES ($1,$2,'PENDING_APPROVAL',COALESCE($3,true),COALESCE($4,false),$5,$6) RETURNING *`,
-        [code, dto.assembly_name.trim(), dto.repairable ?? null, dto.saleable ?? null, dto.duplicate_review_note.trim(), actor.id])).rows[0];
+        `INSERT INTO assemblies(assembly_code,assembly_name,status,repairable,saleable,duplicate_review_note,created_by_id,
+                                decided_by_id,decided_at,decision_note)
+         VALUES ($1,$2,$3,COALESCE($4,true),COALESCE($5,false),$6,$7,
+                 CASE WHEN $8 THEN $7::uuid END, CASE WHEN $8 THEN now() END, CASE WHEN $8 THEN $9 END) RETURNING *`,
+        [code, dto.assembly_name.trim(), auto ? 'APPROVED' : 'PENDING_APPROVAL', dto.repairable ?? null, dto.saleable ?? null,
+          dto.duplicate_review_note.trim(), actor.id, auto, 'Approved automatically: created by Purchase (B-161).'])).rows[0];
       await this.audit(c, actor, 'assemblies', row.id, 'MDM_EQUIPMENT_MODEL_CREATED', null, row);
+      if (auto) await this.audit(c, actor, 'assemblies', row.id, 'MDM_EQUIPMENT_MODEL_APPROVED', null, { ...row, automatic: true });
       return row;
     });
   }

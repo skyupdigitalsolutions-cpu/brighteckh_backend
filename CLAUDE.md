@@ -1073,7 +1073,9 @@ had an HSN code, which blocks product invoicing). Sources: BR-01B workbook (IM /
   end). `POST /suppliers` (PURCHASE) inserts ACTIVE with approved_by / approved_at = creator / now. No approve / reject / PATCH
   route (removed in 037). The only downstream status reader is BR-13 `br13_formal_claim_blocker` (needs ACTIVE), so a new
   supplier qualifies at once (the separate `canonical_supplier_master_live` gate still applies).
-- **Equipment models** (`/equipment-models`, the `assemblies` table a JIN picks): PURCHASE creates + approves / rejects (a model
+- **Equipment models** (`/equipment-models`, the `assemblies` table a JIN picks): PURCHASE creates; since 30 Dec 2026 (migration 059,
+  B-161) a Purchase-created model is APPROVED at creation (decided_by = creator, audit CREATED + APPROVED; the D6 invoice guard and the
+  approve / reject routes for a still-PENDING model are unchanged); approve / reject (a model
   used on an inward group cannot be rejected).
 - **Items / assemblies** (Masters API): `item_code` / `assembly_code` optional (server-issued); `POST /masters/items|assemblies`
   are now `@Roles(PURCHASE)`; `hsn_tax` on create; `PATCH /masters/items/:id` (PURCHASE all operational fields, FINANCE

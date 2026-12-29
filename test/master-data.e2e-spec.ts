@@ -282,20 +282,24 @@ describe('Master data onboarding (036)', () => {
   // ================================================================ equipment models
 
   describe('equipment models (JIN assemblies)', () => {
-    it('Purchase creates (EQM code, pending), duplicates, approves', async () => {
+    it('Purchase creates (EQM code, APPROVED at once: B-161 / 059), duplicates; approve is only for a pending model', async () => {
       fails(await api('post', '/equipment-models', f.purchase, { duplicate_review_note: 'x' }), 400, /Assembly name is required/);
       fails(await api('post', '/equipment-models', f.purchase, { assembly_name: name('Servo Drive') }), 400, /Duplicate review note is required/);
       fails(await api('post', '/equipment-models', f.sales, { assembly_name: name('Servo Drive'), duplicate_review_note: 'x' }), 403);
       const m = ok(await api('post', '/equipment-models', f.purchase, { assembly_name: name('Servo Drive 5 kW'), duplicate_review_note: 'none found' }));
-      expect(m).toMatchObject({ status: 'PENDING_APPROVAL', repairable: true, saleable: false });
+      expect(m).toMatchObject({ status: 'APPROVED', repairable: true, saleable: false, decided_by_id: f.purchase });
+      expect(m.decided_at).toBeTruthy();
+      expect(await audit(m.id, 'MDM_EQUIPMENT_MODEL_CREATED')).toBe(1);
+      expect(await audit(m.id, 'MDM_EQUIPMENT_MODEL_APPROVED')).toBe(1);
       expect(m.assembly_code).toMatch(/^EQM-\d{6}$/);
       fails(await api('post', '/equipment-models', f.purchase, { assembly_name: name('servo drive 5kW'), duplicate_review_note: 'x' }), 409, /same name already exists/);
-      // usable on a JIN group while pending (lookup default includes it)
+      // usable on a JIN group at once (and invoiceable: the D6 guard needs APPROVED, which it is)
       const pick = ok(await api('get', `/lookups/assemblies?ids=${m.id}`, f.purchase));
-      expect(pick.rows).toHaveLength(1);
-      const app = ok(await api('post', `/equipment-models/${m.id}/approve`, f.purchase, {}));
-      expect(app.status).toBe('APPROVED');
-      expect(await audit(m.id, 'MDM_EQUIPMENT_MODEL_APPROVED')).toBe(1);
+      expect(pick.rows[0]).toMatchObject({ id: m.id, status: 'APPROVED' });
+      // nothing left to approve; the approve endpoint stays for a model that is still pending (legacy / another role)
+      fails(await api('post', `/equipment-models/${m.id}/approve`, f.purchase, {}), 400, /Only a pending equipment model can be approved/);
+      await c.query(`UPDATE assemblies SET status='PENDING_APPROVAL', decided_by_id=NULL, decided_at=NULL WHERE id=$1`, [m.id]);
+      expect(ok(await api('post', `/equipment-models/${m.id}/approve`, f.purchase, {})).status).toBe('APPROVED');
     });
   });
 

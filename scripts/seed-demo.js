@@ -219,7 +219,7 @@ const iso = (d = new Date()) => d.toISOString();
   const models = [];
   for (const [name, oem, months] of MODELS) {
     const m = await call('POST', '/equipment-models', P, { assembly_name: `${name} (${oem})`, repairable: true, saleable: false, duplicate_review_note: NOTE });
-    await call('POST', `/equipment-models/${m.id}/approve`, P, {});
+    // approved at creation since 059 (B-161): Purchase-created models need no approve call
     if (months) await call('PUT', `/admin/settings/warranty-terms/${m.id}`, ADM, { warranty_months: months });
     models.push(m);
   }
