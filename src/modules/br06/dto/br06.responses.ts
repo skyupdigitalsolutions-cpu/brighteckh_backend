@@ -1,3 +1,4 @@
+import { PART_NUMBER_DOC, PART_SOURCE_DOC, PART_SOURCES } from '../../../common/context/reference-fields';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   Br06GrnLinesRow, Br06GrnsRow, Br06PoLinesRow, Br06SalesSourcingAuthorisationsRow, Br06SupplierPurchaseOrdersRow,
@@ -29,6 +30,8 @@ export class PurchaseOrderReadLine extends Br06PoLinesRow {
   @nullableStr('br04_supplier_offer_lines.offered_part_number (CUSTOMER_JOB lines)') offered_part_number!: string | null;
   @dec('Sum of br06_grn_lines.received_quantity over every GRN of this line (posted or not)') received_quantity!: string;
   @dec('GREATEST(quantity - received, 0)') outstanding_quantity!: string;
+  @ApiProperty({ type: String, nullable: true, description: PART_NUMBER_DOC }) part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: PART_SOURCES, description: PART_SOURCE_DOC }) part_source!: string | null;
 }
 
 export class PurchaseOrderAcknowledgement {
@@ -83,6 +86,9 @@ export class PurchaseOrderReadDetail extends Br06SupplierPurchaseOrdersRow {
   @nullableStr('customers.customer_name: the job\'s inward receipt customer, else the sales order customer') customer_name!: string | null;
   @ApiProperty({ description: 'employees.full_name of created_by_id' }) created_by_name!: string;
   @nullableStr('employees.full_name of released_by_id') released_by_name!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "057: supplier's own reference from the latest PO acknowledgement" })
+  supplier_reference!: string | null;
+  @ApiProperty({ type: [String], description: '057: supplier quote number(s) the PO was raised from' }) supplier_quote_refs!: string[];
   @ApiProperty({ type: PurchaseOrderAcknowledgement, nullable: true }) acknowledgement!: PurchaseOrderAcknowledgement | null;
   @ApiProperty({ type: [PurchaseOrderShipment], description: 'Newest first (shipped_at)' }) shipments!: PurchaseOrderShipment[];
   @ApiProperty({ type: [PurchaseOrderGrnSummary], description: 'GRNs on this PO, newest first' }) grns!: PurchaseOrderGrnSummary[];

@@ -144,6 +144,8 @@ export class StockJournalPage extends PageMeta {
 // ---------------------------------------------------------------- items
 
 export class StockItemRow {
+  @nullableStr('057: Item Master manufacturer part number (search matches it too)') part_number!: string | null;
+  @nullableStr('Manufacturer of part_number') manufacturer!: string | null;
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ description: '12 digits' }) item_code!: string;
   @ApiProperty() standard_name!: string;

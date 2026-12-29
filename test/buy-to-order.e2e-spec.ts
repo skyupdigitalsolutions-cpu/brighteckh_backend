@@ -253,6 +253,60 @@ describe('053 buy-to-order sourcing, new parts, unquoted reminder, external engi
     fails(await api('post', `/sales-orders/${s.so.id}/purchase-orders`, P(), { sourcing_authorisation_ids: [auth.id] }), 400,
       /already on draft supplier PO .* Release that PO instead/);
     expect(po.purchase_purpose ?? po.header?.purchase_purpose ?? 'SALES_ORDER').toBe('SALES_ORDER');
+    s.po = po;
+  });
+
+  // ============================================================== 057 reference carry-forward
+  it('R1: customer PO, supplier reference and part numbers are entered once and every later role sees them (live)', async () => {
+    // --- part number at its source: Sales typed NP-7788 on the enquiry; the supplier quoted it; Purchase sets the Item
+    // Master part number of the catalogue item (item A had none anywhere else)
+    fails(await api('patch', `/masters/items/${s.itemA}`, f.finance, { part_number: 'X-1', manufacturer: 'Any' }), 403);
+    fails(await api('patch', `/masters/items/${s.itemA}`, P(), { part_number: 'B41231-R' }), 400, /Manufacturer is required/);
+    ok(await api('patch', `/masters/items/${s.itemA}`, P(), { part_number: 'B41231-R', manufacturer: `TDK Epcos ${RUN}` }));
+    expect(ok(await api('get', `/stock/items/${s.itemA}`, P()))).toMatchObject({ part_number: 'B41231-R', manufacturer: `TDK Epcos ${RUN}` });
+
+    // RFQ (Purchase): the supplier-offer form starts with the part number Sales asked for
+    const rfq = ok(await api('get', `/rfqs/${s.rfq}`, P()));
+    expect(rfq.lines.find((l: any) => l.id === s.rl2)).toMatchObject({ requested_part_number: 'NP-7788', requested_part_source: 'ENQUIRY' });
+    expect(rfq.lines.find((l: any) => l.id === s.rl1)).toMatchObject({ requested_part_number: 'B41231-R', requested_part_source: 'ITEM_MASTER' });
+
+    // Quote + order (Sales / Purchase): every line shows its part number with its source; the customer PO reaches the order
+    const q = ok(await api('get', `/sales-quotes/${s.quote.id}`, S()));
+    const qLines = q.revisions.flatMap((r: any) => r.lines);
+    expect(qLines.find((l: any) => l.id === s.ql2)).toMatchObject({ part_number: 'NP-7788', part_source: 'QUOTE' });
+    expect(qLines.find((l: any) => l.id === s.ql1)).toMatchObject({ part_number: 'B41231-R', part_source: 'ITEM_MASTER' });
+    const so = ok(await api('get', `/sales-orders/${s.so.id}`, S()));
+    expect(so).toMatchObject({ customer_reference: `PO-BTO-${RUN}`, customer_reference_source: 'SALES_ORDER' });
+    expect(so.lines.find((l: any) => l.line_no === 1)).toMatchObject({ part_number: 'B41231-R', part_source: 'ITEM_MASTER' });
+    expect(so.lines.find((l: any) => l.line_no === 2)).toMatchObject({ part_number: 'NP-7788', part_source: 'QUOTE' });
+
+    // --- supplier reference at its source: Purchase records the supplier's acknowledgement on the PO
+    ok(await api('post', `/purchase-orders/${s.po.id}/release`, P()));
+    ok(await api('post', `/purchase-orders/${s.po.id}/acknowledge`, P(), { supplier_reference: `ACK-${RUN}` }));
+
+    // Stores: receivable list, PO and (after receiving) the GRN show the supplier refs + part number, nothing typed again
+    const recv = ok(await api('get', `/stores/receivable-pos?search=${encodeURIComponent(s.po.po_number)}`, f.stores)).rows[0];
+    expect(recv).toMatchObject({ supplier_reference: `ACK-${RUN}`, supplier_quote_refs: [`SQ-1-${RUN}`] });
+    const spo = ok(await api('get', `/stores/purchase-orders/${s.po.id}`, f.stores));
+    expect(spo.lines[0]).toMatchObject({ part_number: 'B41231-R', part_source: 'ITEM_MASTER' });
+    const grn = ok(await api('post', `/purchase-orders/${s.po.id}/grns`, f.stores, { lines: [{ po_line_id: spo.lines[0].po_line_id, received_quantity: 4 }] }));
+    const sg = ok(await api('get', `/stores/grns/${grn.id}`, f.stores));
+    expect(sg).toMatchObject({ supplier_reference: `ACK-${RUN}`, supplier_quote_refs: [`SQ-1-${RUN}`] });
+    expect(sg.lines[0]).toMatchObject({ part_number: 'B41231-R', part_source: 'ITEM_MASTER' });
+    // Purchase PO register + detail, Management view (no money)
+    const reg = ok(await api('get', `/purchase-orders?search=${encodeURIComponent(s.po.po_number)}`, P())).rows[0];
+    expect(reg).toMatchObject({ supplier_reference: `ACK-${RUN}`, supplier_quote_refs: [`SQ-1-${RUN}`] });
+    expect(ok(await api('get', `/purchase-orders/${s.po.id}`, P())).lines[0]).toMatchObject({ part_number: 'B41231-R' });
+    const mg = ok(await api('get', `/management/purchase-orders/${s.po.id}`, f.mgmt));
+    expect(mg).toMatchObject({ supplier_reference: `ACK-${RUN}` });
+    expect(mg.lines[0]).toMatchObject({ part_number: 'B41231-R' });
+
+    // --- a correction at the source propagates: Purchase fixes the Item Master part number, Stores sees it at once
+    ok(await api('patch', `/masters/items/${s.itemA}`, P(), { part_number: 'B41231-R2' }));
+    expect(ok(await api('get', `/stores/grns/${grn.id}`, f.stores)).lines[0].part_number).toBe('B41231-R2');
+    expect(ok(await api('get', `/sales-orders/${s.so.id}`, S())).lines.find((l: any) => l.line_no === 1).part_number).toBe('B41231-R2');
+    expect((await c.query(`SELECT count(*)::int n FROM activity_audit_log WHERE entity_id=$1 AND action='FDN_ITEM_UPDATED'
+       AND after_state->'changed' ? 'part_number'`, [s.itemA])).rows[0].n).toBe(2);
   });
 
   // ============================================================== A2 2-day unquoted reminder

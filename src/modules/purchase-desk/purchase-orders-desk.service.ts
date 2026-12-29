@@ -67,8 +67,10 @@ export class PurchaseOrdersDeskService {
         `${BASE_SQL} SELECT po_status, count(*)::int AS n FROM base GROUP BY po_status`, baseParams),
       this.pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${filtered}) f`, params),
       this.pg.query(`
-        SELECT f.*, ln.lines_count, ln.lines_outstanding, ln.value_pre_tax, g.grns_count, g.last_received_at
+        SELECT f.*, ln.lines_count, ln.lines_outstanding, ln.value_pre_tax, g.grns_count, g.last_received_at,
+               sr.supplier_reference, sr.supplier_quote_refs
           FROM (${filtered} ${ORDER} LIMIT $8 OFFSET $9) f
+          LEFT JOIN LATERAL br06_po_supplier_refs(f.id) sr ON true
           JOIN LATERAL (
             SELECT count(*)::int AS lines_count,
                    count(*) FILTER (WHERE COALESCE(rcv.received, 0) < pl.quantity)::int AS lines_outstanding,
@@ -106,6 +108,8 @@ export class PurchaseOrdersDeskService {
         } : null,
         expected_date: r.sh_expected_arrival_date ?? r.ack_expected_delivery_date ?? null,
         grns_count: r.grns_count, last_received_at: r.last_received_at, lines_outstanding: r.lines_outstanding,
+        // 057: supplier's references (acknowledgement + supplier quote), entered once by Purchase
+        supplier_reference: r.supplier_reference ?? null, supplier_quote_refs: r.supplier_quote_refs ?? [],
       })),
       total: total.rows[0].n, page, page_size: pageSize, counts_by_status,
     };

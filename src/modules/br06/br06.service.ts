@@ -368,8 +368,10 @@ export class Br06Service {
     const [hdr, lines, ack, shipments, grns] = await Promise.all([
       this.pg.query(`
         SELECT j.job_number, so.sales_order_number, COALESCE(jc.customer_name, sc.customer_name) AS customer_name,
-               cb.full_name AS created_by_name, rb.full_name AS released_by_name
+               cb.full_name AS created_by_name, rb.full_name AS released_by_name,
+               sr.supplier_reference, COALESCE(sr.supplier_quote_refs, ARRAY[]::varchar[]) AS supplier_quote_refs
           FROM br06_supplier_purchase_orders p
+          LEFT JOIN LATERAL br06_po_supplier_refs(p.id) sr ON true
           JOIN employees cb              ON cb.id = p.created_by_id
           LEFT JOIN employees rb         ON rb.id = p.released_by_id
           LEFT JOIN service_jobs j       ON j.id = p.job_id AND j.company_id = p.company_id
@@ -381,10 +383,12 @@ export class Br06Service {
       this.pg.query(`
         SELECT pl.*, b.item_code, b.item_name, ol.product_condition, ol.offered_make, ol.offered_part_number,
                COALESCE(rcv.received, 0)::numeric(16,4) AS received_quantity,
-               GREATEST(pl.quantity - COALESCE(rcv.received, 0), 0)::numeric(16,4) AS outstanding_quantity
+               GREATEST(pl.quantity - COALESCE(rcv.received, 0), 0)::numeric(16,4) AS outstanding_quantity,
+               pn.part_number, pn.part_source
           FROM br06_po_lines pl
           JOIN br03_item_catalog_bridge b ON b.id = pl.item_bridge_id
           LEFT JOIN br04_supplier_offer_lines ol ON ol.id = pl.source_br04_offer_line_id
+          LEFT JOIN LATERAL br06_po_line_part_number(pl.id) pn ON true
           LEFT JOIN LATERAL (SELECT SUM(gl.received_quantity) AS received FROM br06_grn_lines gl
                               WHERE gl.po_line_id = pl.id) rcv ON true
          WHERE pl.po_id = $1 ORDER BY pl.line_no`, [id]),

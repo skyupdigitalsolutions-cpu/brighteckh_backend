@@ -156,6 +156,9 @@ export class ReplacementGrn extends Br06GrnsRow {
 }
 
 export class SupplierInvoiceView {
+  @ApiProperty({ type: String, nullable: true, description: "057: the PO's supplier reference (acknowledgement, Purchase), read-only" })
+  po_supplier_reference!: string | null;
+  @ApiProperty({ type: [String], description: "057: supplier quote number(s) the PO was raised from" }) po_supplier_quote_refs!: string[];
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'uuid' }) company_id!: string;
   @ApiProperty({ format: 'uuid' }) po_id!: string;
@@ -178,6 +181,10 @@ export class SupplierInvoiceView {
 }
 
 export class SupplierApInboxRow {
+  @ApiProperty({ type: String, nullable: true, description: "057: the PO's supplier reference (acknowledgement, Purchase), read-only" })
+  po_supplier_reference!: string | null;
+  @ApiProperty({ type: [String], description: "057: supplier quote number(s) the PO was raised from" }) po_supplier_quote_refs!: string[];
+  @ApiProperty() po_number!: string;
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'uuid' }) company_id!: string;
   @ApiProperty({ format: 'uuid' }) case_id!: string;

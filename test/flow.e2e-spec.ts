@@ -469,6 +469,14 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(ok(await api('get', `/purchase-orders/${po.id}/grns`, P())).map((x: any) => x.id)).toEqual([grn.id]);
       expect(ok(await api('get', `/grns/${grn.id}`, f.stores)).lines.map((l: any) => l.id)).toEqual([grn.lines[0].id]);
       expect((await ns(f.stores)).primary).toMatchObject({ key: 'POST_GRN', href: `/st/grns/${grn.id}` });
+      // 057 carry-forward: the supplier reference Purchase typed on the acknowledgement reaches Stores' PO + GRN screens,
+      // Purchase's register and Management's view without being typed again
+      const sd = ok(await api('get', `/stores/grns/${grn.id}`, f.stores));
+      expect(sd.supplier_reference).toBe(`SO-${RUN}`);
+      expect(Array.isArray(sd.supplier_quote_refs)).toBe(true);
+      expect(ok(await api('get', `/stores/purchase-orders/${po.id}`, f.stores)).supplier_reference).toBe(`SO-${RUN}`);
+      expect(ok(await api('get', `/purchase-orders/${po.id}`, P())).supplier_reference).toBe(`SO-${RUN}`);
+      expect(ok(await api('get', `/management/purchase-orders/${po.id}`, f.mgmt)).supplier_reference).toBe(`SO-${RUN}`);
     });
 
     // Stores desk reads (CLAUDE.md §4i "Stores desk reads"): what the Stores screens need, quantities only.
@@ -507,6 +515,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       'sales_order_id', 'sales_order_number', 'customer_name', 'currency_code', 'payment_terms', 'lines_count',
       'value_pre_tax', 'created_at', 'created_by_name', 'released_at', 'released_by_name', 'acknowledgement',
       'latest_shipment', 'expected_date', 'grns_count', 'last_received_at', 'lines_outstanding',
+      'supplier_reference', 'supplier_quote_refs', // 057: read live from the acknowledgement / source offers
     ].sort();
     // Offer / sourcing / sell-price fields that must never reach the register.
     const OFFER_RE = /offer_line|offer_version|landed|quoted_|selected_rank|sourcing_authorisation|evidence_uri|revised_pre_tax/;
@@ -518,6 +527,8 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(page.counts_by_status).toEqual({ DRAFT: 0, RELEASED: 0, ACKNOWLEDGED: 1, SHIPPED: 0, RECEIVED: 0, CLOSED: 0, CANCELLED: 0 });
       const row = page.rows[0];
       expect(Object.keys(row).sort()).toEqual(PO_ROW_KEYS);
+      expect(row.supplier_reference).toBe(`SO-${RUN}`);
+      expect(Array.isArray(row.supplier_quote_refs)).toBe(true);
       expect(row).toMatchObject({
         id: s.po, po_status: 'ACKNOWLEDGED', purchase_purpose: 'CUSTOMER_JOB', job_id: s.job, job_number: po.job_number,
         sales_order_id: null, sales_order_number: null, currency_code: po.currency_code, lines_count: 1,
@@ -593,7 +604,7 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(d.acknowledgement).toMatchObject({ supplier_reference: `SO-${RUN}` });
       expect(Object.keys(d.lines[0]).sort()).toEqual([
         'id', 'item_code', 'item_name', 'line_no', 'offered_make', 'offered_part_number', 'outstanding_quantity',
-        'product_condition', 'quantity', 'received_quantity', 'uom',
+        'part_number', 'part_source', 'product_condition', 'quantity', 'received_quantity', 'uom',
       ]);
       // no supplier money and no offer / sourcing ids anywhere
       const MONEY_RE = /unit_price|value_pre_tax|currency_code|landed|freight|discount|offer_line_id|sourcing_authorisation/;
@@ -1131,6 +1142,12 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       expect(bd).toMatchObject({ id: s.batch, batch_status: 'DISPATCHED' });
       expect(bd.delivery_challan.id).toBe(s.challan.id);
       expect(ok(await api('get', `/delivery-challans/${s.challan.id}`, P())).challan_number).toBe(s.challan.challan_number);
+      // 057 carry-forward: the customer's DC number Purchase typed at inward reaches the job, the dispatch batch and the
+      // challan (every role that reads them), never typed again
+      expect(ok(await api('get', `/delivery-challans/${s.challan.id}`, f.finance)).customer_refs)
+        .toEqual([expect.objectContaining({ job_id: s.job, customer_dc_number: `DC-${RUN}` })]);
+      expect(bd.jobs[0]).toMatchObject({ job_id: s.job, customer_dc_number: `DC-${RUN}` });
+      expect(ok(await api('get', `/jobs/${s.job}`, f.sales))).toMatchObject({ customer_dc_number: `DC-${RUN}`, customer_order_type: 'EMAIL_AUTHORISATION' });
       expect(await dbRejects(c, `UPDATE br08_delivery_challans SET challan_number='X' WHERE id=$1`, [s.challan.id]))
         .toMatch(/append_only/);
     });
@@ -1183,6 +1200,9 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       // Authorised quote 8 x 100 + 1 x 100 = Rs 900.00 -> 9% + 9%.
       expect(intra).toMatchObject({ sub_total_paise: 90000, cgst_paise: 8100, sgst_paise: 8100, igst_paise: 0, total_paise: 106200 });
       expect(intra.invoice_number).toBeNull();
+      // 057: the invoice preview shows the customer's DC number (inward) and every line's part number field
+      expect(intra.customer_dc_refs).toEqual([expect.objectContaining({ job_id: s.job, customer_dc_number: `DC-${RUN}` })]);
+      for (const l of intra.lines) expect(l).toHaveProperty('part_number');
       for (const l of intra.lines) {
         expect(l.hsn_sac).toBe('998732');
         expect([Number(l.cgst_rate), Number(l.sgst_rate), Number(l.igst_rate)]).toEqual([9, 9, 0]);

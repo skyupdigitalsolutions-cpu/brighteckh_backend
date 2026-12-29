@@ -243,8 +243,26 @@ export class Br04Service {
 
     // C2-1: item code/name from the catalogue bridge alongside each line.
     const lines = await this.pg.query(
-      `SELECT l.*, b.item_code, b.item_name FROM br04_rfq_lines l
+      // 057: the part number already asked for (engineer's material request, or the Sales enquiry line of a sales RFQ),
+      // else the Item Master part number -- the offer form starts with it instead of a blank field
+      `SELECT l.*, b.item_code, b.item_name, rp.part_number AS requested_part_number, rp.manufacturer AS requested_manufacturer,
+              rp.part_source AS requested_part_source
+         FROM br04_rfq_lines l
          LEFT JOIN br03_item_catalog_bridge b ON b.id = l.item_bridge_id
+         LEFT JOIN LATERAL (
+           SELECT x.part_number, x.manufacturer, x.part_source FROM (
+             SELECT ml.preferred_part_number AS part_number, ml.preferred_manufacturer AS manufacturer, 'ENGINEER_REQUEST' AS part_source, 1 AS rk
+               FROM br04_rfq_line_sources s JOIN br04_shortage_sources ss ON ss.id = s.shortage_source_id
+               JOIN br04_stock_check_lines scl ON scl.id = ss.stock_check_line_id
+               JOIN br03_material_request_lines ml ON ml.id = scl.material_request_line_id
+              WHERE s.rfq_line_id = l.id AND NULLIF(btrim(ml.preferred_part_number), '') IS NOT NULL
+             UNION ALL
+             SELECT el.part_number, el.manufacturer, 'ENQUIRY', 2
+               FROM br11_enquiry_rfq_lines erl JOIN br11_enquiry_lines el ON el.id = erl.enquiry_line_id
+              WHERE erl.rfq_line_id = l.id AND NULLIF(btrim(el.part_number), '') IS NOT NULL
+             UNION ALL
+             SELECT ip.part_number, ip.manufacturer, 'ITEM_MASTER', 3 FROM ref_item_part_number(b.br01_item_id) ip
+           ) x ORDER BY x.rk LIMIT 1) rp ON true
         WHERE l.rfq_id=$1 ORDER BY l.line_no`, [id],
     );
     // C2-2: where each line came from (shortage -> stock-check line -> stock check -> material request) + the job.

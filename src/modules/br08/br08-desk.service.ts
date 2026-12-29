@@ -59,9 +59,11 @@ export class Br08DeskService {
       SELECT sj.id AS job_id, sj.job_number, sj.status AS job_status, sj.priority,
              c.id AS customer_id, c.customer_name, c.customer_code, c.billing_address,
              ir.jin_number, a.assembly_name, u.serial_number, u.observed_make, u.observed_model,
-             r.released_at, r.release_note, e.full_name AS released_by_name, (w.id IS NOT NULL) AS waived
+             r.released_at, r.release_note, e.full_name AS released_by_name, (w.id IS NOT NULL) AS waived,
+             cr.customer_dc_number, cr.customer_order_ref
         FROM br07_dispatch_releases r
         JOIN service_jobs sj ON sj.id = r.job_id
+        LEFT JOIN LATERAL br02_job_customer_refs(sj.id) cr ON true
         JOIN inward_receipts ir ON ir.id = sj.inward_id
         JOIN customers c ON c.id = br08_job_customer(sj.id)
         JOIN inward_equipment_units u ON u.id = sj.unit_id

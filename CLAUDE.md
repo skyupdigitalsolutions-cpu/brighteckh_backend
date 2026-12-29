@@ -1474,6 +1474,36 @@ Tests: `test/br11.e2e-spec.ts` (next-step assertions at every stage enquiry -> c
     (₹250 of ₹900 allocation -> warnings -> blocked job -> fixed by a full allocation), UI `e2e/next-step.spec.ts` "Pre-flight".
     Decisions B-147..B-150.
 
+## 4za. Reference numbers carry forward — migration 057 (29 Dec 2026), src/common/context/reference-fields.ts
+
+Rule: a customer PO / DC no., a supplier reference and a part number are entered ONCE at their source step and READ LIVE everywhere
+else (a correction shows at once); downstream screens show them read-only with their source, never ask again. 057 adds READ
+functions only (no table, no copy). Exception: an issued invoice keeps its frozen `customer_order_refs` snapshot (legal, §4t).
+Tests: `test/buy-to-order.e2e-spec.ts` "R1" (enter at source -> every later role sees it -> correction propagates),
+`test/flow.e2e-spec.ts` (supplier ref on Stores / Purchase / Management PO + GRN; customer DC / order on challan, batch, job,
+invoice preview; line part numbers); UI `e2e/references.spec.ts`. Decisions B-151..B-155.
+- **Sources:** customer DC = `inward_receipts.customer_dc_number`; repair customer PO = `br05_customer_orders` (current authorisation
+  allocation, else newest); sales customer PO = `br11_sales_orders.customer_order_reference`, else the newest CUSTOMER_PO
+  authorisation event (`br11_order_customer_ref`); supplier reference = latest non-blank `br06_po_acknowledgements.supplier_reference`
+  + supplier quote numbers of the PO's source offers (`br06_po_supplier_refs`); part number = `ref_item_part_number(item)` (Item
+  Master, `fdn_item_manufacturer_parts`) and the line functions `br11_quote_line_part_number`, `br11_order_line_part_number`,
+  `br04_offer_line_part_number`, `br04_quote_line_part_number`, `br06_po_line_part_number`, `br08_invoice_line_part_number`
+  (each returns part_number + `part_source` QUOTE / ENQUIRY / SUPPLIER_QUOTE / ENGINEER_REQUEST / ITEM_MASTER). Precedence:
+  sales = quote line > enquiry line > Item Master; repair = supplier offer > engineer MR preferred part > Item Master (B-151).
+- **Item Master part number writer (new):** `POST /masters/items` and `PATCH /masters/items/:id` take `part_number` + `manufacturer`
+  (manufacturer required with a part number; null part removes it; same maker + part on another item = 409; FINANCE refused,
+  HSN only). Audit in `FDN_ITEM_CREATED` / `FDN_ITEM_UPDATED`. `GET /stock/items(/:id)` return `part_number` / `manufacturer`
+  (search matches it).
+- **Reads that gained fields:** sales quote / order / outward lines (`part_number`, `part_source`), order `customer_reference` +
+  `customer_reference_source`, outward `orders[]` with `customer_reference`; invoice preview / detail lines (part) +
+  `customer_dc_refs`; challan `customer_refs`; dispatch batch jobs + ready jobs + `GET /jobs/:id` (`customer_dc_number`,
+  `customer_order_ref`, `customer_order_type`); Stores receivable POs / PO detail / GRNs, Purchase + Management PO list / detail
+  (`supplier_reference`, `supplier_quote_refs`, line part); BR-13 supplier invoices + AP inbox (`po_supplier_reference`,
+  `po_supplier_quote_refs`, AP inbox `po_number`); RFQ lines (`requested_part_number` / `_manufacturer` / `_part_source`).
+- **UI pre-fills (no re-entry):** order evidence drawer reuses the order's customer PO (read-only); quote line drawer fills part /
+  make from the enquiry line; RFQ supplier-offer drawer fills part / make from the requested part. Kit: `src/ui/references.tsx`
+  (`PartNo`, `SupplierRefsCell`, `supplierRefLine`, `customerRefsLine`). Prints: GRN, PO, delivery challan, sales challan, invoice.
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch

@@ -260,8 +260,10 @@ export class Br13Service {
              COALESCE((SELECT sum(amount_paise) FROM br08_supplier_ap_postings x WHERE x.supplier_invoice_ref_id = s.id
                          AND x.posting_kind = 'VENDOR_CREDIT'), 0)::text AS credited_paise,
              COALESCE((SELECT sum(amount_paise) FROM br08_supplier_ap_postings x WHERE x.supplier_invoice_ref_id = s.id
-                         AND x.posting_kind = 'SUPPLIER_REFUND'), 0)::text AS refunded_paise
+                         AND x.posting_kind = 'SUPPLIER_REFUND'), 0)::text AS refunded_paise,
+             sr.supplier_reference AS po_supplier_reference, COALESCE(sr.supplier_quote_refs, ARRAY[]::varchar[]) AS po_supplier_quote_refs
         FROM br08_supplier_invoice_refs s JOIN br06_supplier_purchase_orders p ON p.id = s.po_id
+        LEFT JOIN LATERAL br06_po_supplier_refs(p.id) sr ON true
         LEFT JOIN employees re ON re.id = s.registered_by_id
        WHERE s.company_id = $1 AND ($2::uuid IS NULL OR s.po_id = $2) AND ($3::uuid IS NULL OR s.id = $3)
        ORDER BY s.registered_at DESC, s.id`, [actor.companyId, q.po_id ?? null, id ?? null])).rows;
@@ -272,11 +274,14 @@ export class Br13Service {
       SELECT r.id, r.company_id, r.case_id, c.case_number, r.remedy_id, m.remedy_kind, r.request_kind, r.supplier_invoice_ref_id,
              s.supplier_invoice_number, r.supplier_id, c.supplier_name_snapshot, r.amount_paise::text, r.currency_code,
              r.line_basis_paise::text, r.status, r.requested_by_id, e.full_name AS requested_by_name, r.requested_at,
-             pe.full_name AS posted_by_name,
+             pe.full_name AS posted_by_name, po.po_number,
+             sr.supplier_reference AS po_supplier_reference, COALESCE(sr.supplier_quote_refs, ARRAY[]::varchar[]) AS po_supplier_quote_refs,
              CASE WHEN p.id IS NULL THEN NULL ELSE (to_jsonb(p) - 'idempotency_key')
                || jsonb_build_object('amount_paise', p.amount_paise::text) END AS posting
         FROM br13_ap_requests r JOIN br13_cases c ON c.id = r.case_id JOIN br13_remedies m ON m.id = r.remedy_id
         JOIN br08_supplier_invoice_refs s ON s.id = r.supplier_invoice_ref_id
+        JOIN br06_supplier_purchase_orders po ON po.id = s.po_id
+        LEFT JOIN LATERAL br06_po_supplier_refs(po.id) sr ON true
         LEFT JOIN employees e ON e.id = r.requested_by_id
         LEFT JOIN br08_supplier_ap_postings p ON p.ap_request_id = r.id
         LEFT JOIN employees pe ON pe.id = p.posted_by_id

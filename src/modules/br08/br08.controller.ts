@@ -16,6 +16,7 @@ import {
 import {
   CreditNoteDetail, DispatchBatchCreated, DispatchBatchDetail, Dispatched, EntityProfileResponse, InvoiceDetail,
   InvoicePreview, InvoicePrint, ReceiptDetail, PaymentReceiptListPage, SalesInvoicePreview, WaiverResult,
+  ChallanDetail,
 } from './dto/br08.responses';
 
 interface Actor { id: string; role: string; companyId: string }
@@ -92,7 +93,7 @@ export class Br08Controller {
   @Get('delivery-challans/:id')
   @Roles(Role.PURCHASE, Role.FINANCE, Role.MANAGEMENT, Role.SALES)
   @ApiOperation({ summary: 'Delivery Challan print payload (consignor/consignee/carrier/lines snapshots)' })
-  @ApiOkResponse({ type: Br08DeliveryChallansRow })
+  @ApiOkResponse({ type: ChallanDetail })
   getChallan(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
     return this.svc.getChallan(id, actor);
   }

@@ -1,3 +1,5 @@
+import { JobCustomerRef } from '../../../common/context/reference-fields';
+import { PART_NUMBER_DOC, PART_SOURCE_DOC, PART_SOURCES } from '../../../common/context/reference-fields';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   Br08CreditNotesRow, Br08DeliveryAcknowledgementsRow, Br08DeliveryChallansRow, Br08DispatchBatchesRow,
@@ -37,6 +39,10 @@ export class DispatchBatchJob extends Br08DispatchBatchJobsRow {
   @ApiProperty({ type: 'string', format: 'uuid', nullable: true, description: 'Live invoice holding the job' }) invoice_id!: string | null;
   @ApiProperty({ type: 'string', nullable: true }) invoice_number!: string | null;
   @ApiProperty({ description: 'Closed by a Sales no-charge waiver' }) waived!: boolean;
+  @ApiProperty({ type: 'string', nullable: true, description: "057: customer's DC number (inward receipt, live)" }) customer_dc_number!: string | null;
+  @ApiProperty({ type: 'string', nullable: true, description: "057: customer's PO / job order reference (job's customer order, live)" })
+  customer_order_ref!: string | null;
+  @ApiProperty({ type: 'string', nullable: true }) customer_order_type!: string | null;
 }
 
 export class DispatchBatchDetail extends Br08DispatchBatchesRow {
@@ -49,10 +55,33 @@ export class DispatchBatchDetail extends Br08DispatchBatchesRow {
   @ApiProperty({ type: Br08DeliveryAcknowledgementsRow, nullable: true }) proof_of_delivery!: Br08DeliveryAcknowledgementsRow | null;
 }
 
+export class ChallanDetail extends Br08DeliveryChallansRow {
+  @ApiProperty({ type: [JobCustomerRef], description: "057: per job on the challan, the customer's DC / PO numbers (live)" })
+  customer_refs!: JobCustomerRef[];
+}
+
 export class Dispatched {
   @ApiProperty({ type: Br08DispatchBatchesRow }) batch!: Br08DispatchBatchesRow;
   @ApiProperty({ type: Br08DeliveryChallansRow, description: 'Job Work challan, number <seq>/<PREFIX>/NA/<YYYY-YY>' })
   delivery_challan!: Br08DeliveryChallansRow;
+}
+
+export class InvoiceCustomerDcRef {
+  @ApiProperty({ format: 'uuid' }) job_id!: string;
+  @ApiProperty() job_number!: string;
+  @ApiProperty({ type: 'string', nullable: true, description: "Customer's DC number from the job's inward receipt (live)" })
+  customer_dc_number!: string | null;
+}
+const DC_REFS_DOC = "057 (REPAIR; empty for PRODUCT_SALES): per job the customer's DC number, read live from the inward receipt";
+
+export class InvoiceLineWithPart extends Br08InvoiceLinesRow {
+  @ApiProperty({ type: String, nullable: true, description: PART_NUMBER_DOC }) part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: PART_SOURCES, description: PART_SOURCE_DOC }) part_source!: string | null;
+}
+
+export class InvoiceSalesLineWithPart extends Br08InvoiceSalesLinesRow {
+  @ApiProperty({ type: String, nullable: true, description: PART_NUMBER_DOC }) part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: PART_SOURCES, description: PART_SOURCE_DOC }) part_source!: string | null;
 }
 
 export class InvoicePreview {
@@ -70,9 +99,11 @@ export class InvoicePreview {
   @ApiProperty({ type: 'object', additionalProperties: true }) customer!: Record<string, unknown>;
   @ApiProperty({ type: 'object', additionalProperties: true }) place_of_supply!: Record<string, unknown>;
   @ApiProperty({ type: 'object', additionalProperties: true }) bank!: Record<string, unknown>;
-  @ApiProperty({ type: 'array', items: { type: 'object' } }) customer_order_refs!: unknown[];
+  @ApiProperty({ type: 'array', items: { type: 'object' }, description: 'Customer PO / job order references (frozen on the issued invoice)' })
+  customer_order_refs!: unknown[];
+  @ApiProperty({ type: [InvoiceCustomerDcRef], description: DC_REFS_DOC }) customer_dc_refs!: InvoiceCustomerDcRef[];
   @ApiProperty({ type: 'array', items: { type: 'object' } }) jobs!: unknown[];
-  @ApiProperty({ type: 'array', items: { type: 'object' }, description: 'Same shape as br08_invoice_lines' }) lines!: unknown[];
+  @ApiProperty({ type: 'array', items: { type: 'object' }, description: 'Same shape as br08_invoice_lines (+ part_number / part_source, 057)' }) lines!: unknown[];
   @ApiProperty({ type: 'integer' }) sub_total_paise!: number;
   @ApiProperty({ type: 'integer' }) cgst_paise!: number;
   @ApiProperty({ type: 'integer' }) sgst_paise!: number;
@@ -89,9 +120,10 @@ export class InvoiceJob extends Br08InvoiceJobsRow {
 export class InvoiceDetail extends Br08InvoicesRow {
   @ApiProperty({ description: PAISE }) balance_paise!: string;
   @ApiProperty({ type: [InvoiceJob] }) jobs!: InvoiceJob[];
-  @ApiProperty({ type: [Br08InvoiceLinesRow], description: 'REPAIR invoices; empty for PRODUCT_SALES' }) lines!: Br08InvoiceLinesRow[];
-  @ApiProperty({ type: [Br08InvoiceSalesLinesRow], description: 'PRODUCT_SALES invoices (BR-11 Sales Order lines); empty for REPAIR' })
-  sales_lines!: Br08InvoiceSalesLinesRow[];
+  @ApiProperty({ type: [InvoiceLineWithPart], description: 'REPAIR invoices; empty for PRODUCT_SALES' }) lines!: InvoiceLineWithPart[];
+  @ApiProperty({ type: [InvoiceSalesLineWithPart], description: 'PRODUCT_SALES invoices (BR-11 Sales Order lines); empty for REPAIR' })
+  sales_lines!: InvoiceSalesLineWithPart[];
+  @ApiProperty({ type: [InvoiceCustomerDcRef], description: DC_REFS_DOC }) customer_dc_refs!: InvoiceCustomerDcRef[];
   @ApiProperty({ type: () => SalesInvoiceSource, nullable: true }) sales_source!: SalesInvoiceSource | null;
   @ApiProperty({ type: [Br08PaymentAllocationsRow] }) allocations!: Br08PaymentAllocationsRow[];
   @ApiProperty({ type: Br08CreditNotesRow, nullable: true }) credit_note!: Br08CreditNotesRow | null;

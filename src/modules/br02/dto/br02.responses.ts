@@ -25,6 +25,10 @@ export class JobDetail extends ServiceJobsRow {
   current_assignment!: JobAssignmentsRow | null;
   @ApiProperty({ type: String, nullable: true, description: 'Why POST /jobs/:id/cancel would be refused now (br02_job_cancel_blocker, same text); null = it can be cancelled.' })
   cancel_blocker!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "057: customer's DC number (inward receipt, live)" }) customer_dc_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "057: customer's PO / job order reference (job's customer order, live)" })
+  customer_order_ref!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: ['CUSTOMER_PO', 'JOB_ORDER', 'EMAIL_AUTHORISATION'] }) customer_order_type!: string | null;
   @ApiProperty({ type: 'integer', description: 'Warranty term in months used for this job (br08_job_warranty_months: the '
     + "equipment model's own term, else the 3-month default). Read at call time, not snapshotted." })
   warranty_months!: number;

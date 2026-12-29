@@ -22,6 +22,10 @@ export class RfqOfferWithLines extends Br04SupplierOfferHeadersRow {
 export class RfqLineWithItem extends Br04RfqLinesRow {
   @ApiProperty({ type: 'string', nullable: true }) item_code!: string | null;
   @ApiProperty({ type: 'string', nullable: true }) item_name!: string | null;
+  @ApiProperty({ type: 'string', nullable: true, description: "057: part number already asked for: the engineer's material request, "
+    + 'the Sales enquiry line (sales RFQ), else the Item Master part number' }) requested_part_number!: string | null;
+  @ApiProperty({ type: 'string', nullable: true }) requested_manufacturer!: string | null;
+  @ApiProperty({ type: 'string', nullable: true, enum: ['ENGINEER_REQUEST', 'ENQUIRY', 'ITEM_MASTER'] }) requested_part_source!: string | null;
 }
 
 /** Where an RFQ line's demand came from (C2-2). */

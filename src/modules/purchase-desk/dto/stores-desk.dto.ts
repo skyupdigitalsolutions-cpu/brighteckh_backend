@@ -1,3 +1,4 @@
+import { PART_NUMBER_DOC, PART_SOURCE_DOC, PART_SOURCES } from '../../../common/context/reference-fields';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsOptional } from 'class-validator';
@@ -80,6 +81,9 @@ export class StoresPoHeader {
   @nullableStr(undefined, 'date-time') released_at!: string | null;
   @ApiProperty({ description: 'true when POST /purchase-orders/:id/grns will accept a GRN (po_status ACKNOWLEDGED or SHIPPED)' })
   can_receive!: boolean;
+  @ApiProperty({ type: String, nullable: true, description: "057: supplier's own reference from the latest PO acknowledgement (Purchase), read-only here" })
+  supplier_reference!: string | null;
+  @ApiProperty({ type: [String], description: '057: supplier quote number(s) the PO was raised from' }) supplier_quote_refs!: string[];
   @ApiProperty({ type: StoresPoAcknowledgement, nullable: true }) acknowledgement!: StoresPoAcknowledgement | null;
   @ApiProperty({ type: StoresPoShipment, nullable: true, description: 'Newest br06_shipments row (by shipped_at); null if none' })
   latest_shipment!: StoresPoShipment | null;
@@ -119,6 +123,8 @@ export class StoresPoLine {
   @dec('Sum of br06_grn_lines.received_quantity over every GRN of this PO line (posted or not)') received_quantity!: string;
   @dec('Sum of accepted + rejected + held over POSTED GRN lines (what the PO -> RECEIVED rule counts)') posted_quantity!: string;
   @dec('GREATEST(ordered - received, 0)') outstanding_quantity!: string;
+  @ApiProperty({ type: String, nullable: true, description: PART_NUMBER_DOC }) part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: PART_SOURCES, description: PART_SOURCE_DOC }) part_source!: string | null;
 }
 
 export class StoresGrnHeaderRow {
@@ -146,6 +152,9 @@ export class StoresGrnRow extends StoresGrnHeaderRow {
   @ApiProperty() supplier_name!: string;
   @nullableStr() job_number!: string | null;
   @nullableStr() sales_order_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "057: supplier's own reference from the latest PO acknowledgement (Purchase), read-only here" })
+  supplier_reference!: string | null;
+  @ApiProperty({ type: [String], description: '057: supplier quote number(s) the PO was raised from' }) supplier_quote_refs!: string[];
 }
 
 export class StoresGrnStatusCounts {
@@ -201,6 +210,8 @@ export class StoresGrnLine {
   @nullableStr(undefined, 'uuid') main_store_movement_ref!: string | null;
   @nullableStr(undefined, 'uuid') quarantine_movement_ref!: string | null;
   @nullableStr(undefined, 'uuid') return_movement_ref!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: PART_NUMBER_DOC }) part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: PART_SOURCES, description: PART_SOURCE_DOC }) part_source!: string | null;
   @ApiProperty({ type: [StoresGrnLineMedia], description: 'br06_grn_line_media, oldest first (the post gate needs >= 1)' }) media!: StoresGrnLineMedia[];
   @ApiProperty({ type: [StoresLedgerMovement], description: 'fdn_inventory_journal rows with reference_id = this line, oldest first' })
   movements!: StoresLedgerMovement[];

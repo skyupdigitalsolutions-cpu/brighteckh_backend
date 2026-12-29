@@ -43,6 +43,7 @@ export class ManagementPoController {
         created_by_name: r.created_by_name, released_at: r.released_at, released_by_name: r.released_by_name,
         acknowledgement: r.acknowledgement, latest_shipment: r.latest_shipment, expected_date: r.expected_date,
         grns_count: r.grns_count, last_received_at: r.last_received_at, lines_outstanding: r.lines_outstanding,
+        supplier_reference: r.supplier_reference, supplier_quote_refs: r.supplier_quote_refs,
       })),
     };
   }
@@ -58,11 +59,13 @@ export class ManagementPoController {
       sales_order_id: p.sales_order_id, sales_order_number: p.sales_order_number, customer_name: p.customer_name,
       payment_terms: p.payment_terms, created_at: p.created_at, created_by_name: p.created_by_name,
       released_at: p.released_at, released_by_name: p.released_by_name,
+      supplier_reference: p.supplier_reference ?? null, supplier_quote_refs: p.supplier_quote_refs ?? [],
       acknowledgement: p.acknowledgement, shipments: p.shipments, grns: p.grns,
       lines: p.lines.map((l: any): MgPoLine => ({
         id: l.id, line_no: l.line_no, item_code: l.item_code, item_name: l.item_name,
         product_condition: l.product_condition, offered_make: l.offered_make, offered_part_number: l.offered_part_number,
         quantity: l.quantity, uom: l.uom, received_quantity: l.received_quantity, outstanding_quantity: l.outstanding_quantity,
+        part_number: l.part_number ?? null, part_source: l.part_source ?? null,
       })),
     };
   }

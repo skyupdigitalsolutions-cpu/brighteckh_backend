@@ -265,9 +265,12 @@ export class Br11Service {
     const [lines, sent, responses] = await Promise.all([
       this.pg.query(
         // item_hsn_missing: a product invoice would refuse this item (no usable HSN, common/item-hsn.ts) -- flagged from the quote on
+        // part_number / part_source (057): the line's own part > the enquiry line's > the Item Master part number (live)
         `SELECT l.*, fdn_allocatable(l.company_id, l.item_id) AS ledger_allocatable_qty,
-                (SELECT ${ITEM_HSN_MISSING('i')} FROM fdn_item_master i WHERE i.id = l.item_id) AS item_hsn_missing
-           FROM br11_quote_lines l WHERE l.revision_id = ANY($1::uuid[]) ORDER BY l.line_no`, [ids]),
+                (SELECT ${ITEM_HSN_MISSING('i')} FROM fdn_item_master i WHERE i.id = l.item_id) AS item_hsn_missing,
+                pn.part_number, pn.part_source
+           FROM br11_quote_lines l LEFT JOIN LATERAL br11_quote_line_part_number(l.id) pn ON true
+          WHERE l.revision_id = ANY($1::uuid[]) ORDER BY l.line_no`, [ids]),
       this.pg.query(`SELECT * FROM br11_quote_dispatch_events WHERE revision_id = ANY($1::uuid[]) ORDER BY sent_at`, [ids]),
       this.pg.query(`SELECT * FROM br11_customer_quote_responses WHERE revision_id = ANY($1::uuid[]) ORDER BY received_at`, [ids]),
     ]);
@@ -403,8 +406,9 @@ export class Br11Service {
     const so = await this.owned(this.pg, 'br11_sales_orders', orderId, actor);
     const [lines, auths, terms, resv, outward, changes, closure, invoices] = await Promise.all([
       this.pg.query(`SELECT v.*, (SELECT ${ITEM_HSN_MISSING('i')} FROM fdn_item_master i WHERE i.id = v.item_id) AS item_hsn_missing,
-               trim_scale(fdn_allocatable(v.company_id, v.item_id))::text AS allocatable_qty
-                       FROM br11_v_sales_order_lines v WHERE v.sales_order_id=$1 ORDER BY v.line_no`, [orderId]),
+               trim_scale(fdn_allocatable(v.company_id, v.item_id))::text AS allocatable_qty, pn.part_number, pn.part_source
+                       FROM br11_v_sales_order_lines v LEFT JOIN LATERAL br11_order_line_part_number(v.sales_order_line_id) pn ON true
+                      WHERE v.sales_order_id=$1 ORDER BY v.line_no`, [orderId]),
       this.pg.query(`SELECT * FROM br11_order_authorisation_events WHERE sales_order_id=$1 ORDER BY created_at`, [orderId]),
       this.pg.query(`SELECT * FROM br11_order_payment_conditions WHERE sales_order_id=$1`, [orderId]),
       this.pg.query(
@@ -422,9 +426,13 @@ export class Br11Service {
           WHERE s.sales_order_id=$1 ORDER BY i.issued_at`, [orderId]),
     ]);
     // 053 (B5): a supplier PO for this order is refused until the customer's newest response on the quote revision is an acceptance.
-    const accepted = (await this.pg.query(`SELECT br11_order_customer_accepted($1) AS a`, [orderId])).rows[0].a as boolean;
+    const head = (await this.pg.query(`SELECT br11_order_customer_accepted($1) AS a, br11_order_customer_ref($1) AS ref`, [orderId])).rows[0];
+    const accepted = head.a as boolean;
     return {
       ...so, customer: await customerContext(this.pg, so.customer_id, actor.companyId), customer_accepted: accepted,
+      // 057: the customer's PO number as every later step shows it (typed on the order, else the CUSTOMER_PO evidence's number)
+      customer_reference: head.ref ?? null,
+      customer_reference_source: so.customer_order_reference?.trim() ? 'SALES_ORDER' : head.ref ? 'AUTHORISATION_EVIDENCE' : null,
       lines: lines.rows, authorisations: auths.rows, payment_terms: terms.rows[0] ?? null,
       reservations: resv.rows, outward_batches: outward.rows, change_requests: changes.rows,
       closure_review: closure.rows[0] ?? null, invoices: invoices.rows,
@@ -656,9 +664,19 @@ export class Br11Service {
   async getOutward(batchId: string, actor: Actor) {
     const b = await this.owned(this.pg, 'br11_outward_batches', batchId, actor);
     // + serial_tracking: the pick guard (018) needs exactly outward_qty serials for such an item, so the form must ask for them
-    const lines = (await this.pg.query(`SELECT l.*, COALESCE(i.serial_tracking, false) AS serial_tracking
+    // + item code / name, part number (057, live from the quote line > enquiry > Item Master), the sales order + its customer PO
+    const lines = (await this.pg.query(`SELECT l.*, COALESCE(i.serial_tracking, false) AS serial_tracking, i.item_code,
+                                               i.standard_name AS item_name, pn.part_number, pn.part_source,
+                                               so.id AS sales_order_id, so.sales_order_number
                                           FROM br11_outward_lines l JOIN fdn_item_master i ON i.id = l.item_id
+                                          JOIN br11_sales_order_lines sol ON sol.id = l.sales_order_line_id
+                                          JOIN br11_sales_orders so ON so.id = sol.sales_order_id
+                                          LEFT JOIN LATERAL br11_order_line_part_number(l.sales_order_line_id) pn ON true
                                          WHERE l.outward_batch_id=$1 ORDER BY l.created_at`, [batchId])).rows;
+    const orderIds = [...new Set(lines.map((l) => l.sales_order_id as string))];
+    const orders = (await this.pg.query(
+      `SELECT so.id AS sales_order_id, so.sales_order_number, br11_order_customer_ref(so.id) AS customer_reference
+         FROM br11_sales_orders so WHERE so.id = ANY($1::uuid[]) ORDER BY so.sales_order_number`, [orderIds])).rows;
     const ids = lines.map((l) => l.id);
     const [packing, pod, tracking] = await Promise.all([
       this.pg.query(`SELECT * FROM br11_packing_evidence WHERE outward_line_id = ANY($1::uuid[]) ORDER BY captured_at`, [ids]),
@@ -672,6 +690,7 @@ export class Br11Service {
         packing_evidence: packing.rows.filter((p) => p.outward_line_id === l.id),
         delivery_evidence: pod.rows.filter((p) => p.outward_line_id === l.id),
       })),
+      orders,
       tracking_events: tracking.rows,
     };
   }

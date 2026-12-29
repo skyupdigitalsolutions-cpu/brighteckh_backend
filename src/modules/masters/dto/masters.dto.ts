@@ -35,6 +35,10 @@ export class CreateItemDto {
   @IsOptional() @optText() @Matches(HSN_RE, { message: 'HSN code must be 4 to 8 digits.' }) hsn_tax?: string; // IM-026
   /** true = the user saw the same-name matches and confirms this is a distinct item (BR-01B exception "similar ratings, incompatible design"). */
   @IsOptional() @IsBoolean() confirm_not_duplicate?: boolean;
+  @ApiPropertyOptional({ maxLength: 120, example: 'B41231A8477M', description: '057: manufacturer part number (Item Master; every later step shows it). Needs `manufacturer`.' })
+  @IsOptional() @optText() @IsString() @MaxLength(120) part_number?: string;
+  @ApiPropertyOptional({ maxLength: 200, example: 'TDK Epcos', description: 'Manufacturer of part_number' })
+  @ValidateIf((o) => !!o.part_number?.trim()) @IsNotBlank({ message: 'Manufacturer is required with a part number.' }) @IsString() @MaxLength(200) manufacturer?: string;
 }
 
 export class CreateAssemblyDto {
@@ -70,6 +74,10 @@ export class UpdateItemDto {
   @ApiPropertyOptional({ nullable: true, minimum: 0, maximum: 3650 }) @IsOptional() @ValidateIf((_, v) => v !== null) @Type(() => Number) @IsInt() @Min(0) @Max(3650) lead_time_days?: number | null;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(2000) storage_instructions?: string | null;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(2000) inspection_criteria?: string | null;
+  @ApiPropertyOptional({ nullable: true, maxLength: 120, description: '057: manufacturer part number; null = clear. Needs `manufacturer` when set.' })
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(120) part_number?: string | null;
+  @ApiPropertyOptional({ nullable: true, maxLength: 200, description: 'Manufacturer of part_number; omitted = keep the current one' })
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(200) manufacturer?: string | null;
 }
 export const ITEM_EDITABLE = ['hsn_tax', 'short_description', 'reorder_min_qty', 'lead_time_days', 'storage_instructions', 'inspection_criteria'] as const;
 

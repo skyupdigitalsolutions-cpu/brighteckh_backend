@@ -1,3 +1,4 @@
+import { OrderCustomerRef, PART_NUMBER_DOC, PART_SOURCE_DOC, PART_SOURCES } from '../../../common/context/reference-fields';
 import { ApiProperty } from '@nestjs/swagger';
 import { CustomerContext } from '../../../common/context/party-context';
 import {
@@ -42,6 +43,9 @@ export class EnquiryDetail extends Br11SalesEnquiriesRow {
 export class QuoteLineWithAvailability extends Br11QuoteLinesRow {
   @ApiProperty({ description: 'Current ledger allocatable for the item -- indicative only, nothing is reserved (11A-06)' })
   ledger_allocatable_qty!: string;
+  @ApiProperty({ type: String, nullable: true, description: PART_NUMBER_DOC + ' (part_number_snapshot is what was typed on this line)' })
+  part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: PART_SOURCES, description: PART_SOURCE_DOC }) part_source!: string | null;
 }
 
 export class QuoteRevisionDetail extends Br11QuoteRevisionsRow {
@@ -102,6 +106,8 @@ export class SalesOrderLineDetail extends Br11VSalesOrderLinesRow {
   @ApiProperty({ description: 'A product invoice would refuse this item (no usable HSN code, common/item-hsn.ts).' }) item_hsn_missing!: boolean;
   @ApiProperty({ description: 'Free stock of the item in the main store now (fdn_allocatable: on hand minus active reservations). '
     + 'Reserve is refused beyond it.' }) allocatable_qty!: string;
+  @ApiProperty({ type: String, nullable: true, description: PART_NUMBER_DOC }) part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: PART_SOURCES, description: PART_SOURCE_DOC }) part_source!: string | null;
 }
 
 export class SalesOrderDetail extends Br11SalesOrdersRow {
@@ -109,6 +115,9 @@ export class SalesOrderDetail extends Br11SalesOrdersRow {
   customer!: CustomerContext | null;
   @ApiProperty({ description: "053: the customer's newest response on the quote revision is ACCEPTED / PART_ACCEPTED (a supplier PO needs it)" })
   customer_accepted!: boolean;
+  @ApiProperty({ type: String, nullable: true, description: "057: the customer's PO number every later step shows: customer_order_reference, "
+    + "else the customer PO number on the order's CUSTOMER_PO authorisation evidence" }) customer_reference!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: ['SALES_ORDER', 'AUTHORISATION_EVIDENCE'] }) customer_reference_source!: string | null;
   @ApiProperty({ type: [SalesOrderLineDetail], description: 'Per line: accepted / reserved / sourced / shipped / delivered / invoiced + free stock' })
   lines!: SalesOrderLineDetail[];
   @ApiProperty({ type: [Br11OrderAuthorisationEventsRow] }) authorisations!: Br11OrderAuthorisationEventsRow[];
@@ -126,12 +135,20 @@ export class ReservationResult extends Br11InventoryReservationRequestsRow {
 
 export class OutwardLineDetail extends Br11OutwardLinesRow {
   @ApiProperty({ description: 'The item is serial-tracked: picking it needs exactly outward_qty serial numbers (pick guard).' }) serial_tracking!: boolean;
+  @ApiProperty() item_code!: string;
+  @ApiProperty() item_name!: string;
+  @ApiProperty({ type: String, nullable: true, description: PART_NUMBER_DOC }) part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: PART_SOURCES, description: PART_SOURCE_DOC }) part_source!: string | null;
+  @ApiProperty({ format: 'uuid' }) sales_order_id!: string;
+  @ApiProperty() sales_order_number!: string;
   @ApiProperty({ type: [Br11PackingEvidenceRow] }) packing_evidence!: Br11PackingEvidenceRow[];
   @ApiProperty({ type: [Br11DeliveryEvidenceRow] }) delivery_evidence!: Br11DeliveryEvidenceRow[];
 }
 
 export class OutwardDetail extends Br11OutwardBatchesRow {
   @ApiProperty({ type: [OutwardLineDetail] }) lines!: OutwardLineDetail[];
+  @ApiProperty({ type: [OrderCustomerRef], description: "The sales orders on this outward with the customer's PO number (057, live)" })
+  orders!: OrderCustomerRef[];
   @ApiProperty({ type: [Br11CarrierTrackingEventsRow] }) tracking_events!: Br11CarrierTrackingEventsRow[];
 }
 

@@ -150,9 +150,12 @@ export class Br08Service {
     // 9 Dec 2026 (additive): customer / actor names and, per job, equipment + live invoice / waiver state for the dispatch screens.
     const [jobs, challan, pod, names] = await Promise.all([
       this.pg.query(
+        // + customer DC / PO numbers (057, live from the inward receipt and the job's customer order)
         `SELECT bj.*, sj.job_number, sj.status AS job_status, a.assembly_name, u.serial_number,
-                ij.invoice_id, inv.invoice_number, (w.id IS NOT NULL) AS waived
+                ij.invoice_id, inv.invoice_number, (w.id IS NOT NULL) AS waived,
+                cr.customer_dc_number, cr.customer_order_ref, cr.customer_order_type
            FROM br08_dispatch_batch_jobs bj JOIN service_jobs sj ON sj.id=bj.job_id
+           LEFT JOIN LATERAL br02_job_customer_refs(sj.id) cr ON true
            JOIN inward_equipment_units u ON u.id=sj.unit_id
            JOIN inward_equipment_groups g ON g.id=u.group_id
            JOIN assemblies a ON a.id=g.assembly_id
@@ -174,7 +177,14 @@ export class Br08Service {
   }
 
   async getChallan(challanId: string, actor: Actor) {
-    return this.owned(this.pg, 'br08_delivery_challans', challanId, actor);
+    const dc = await this.owned(this.pg, 'br08_delivery_challans', challanId, actor);
+    // 057: per job the customer's DC / PO numbers, live (the challan's own snapshots stay as issued)
+    const refs = (await this.pg.query(
+      `SELECT sj.id AS job_id, sj.job_number, cr.customer_dc_number, cr.customer_order_ref, cr.customer_order_type
+         FROM br08_dispatch_batch_jobs bj JOIN service_jobs sj ON sj.id = bj.job_id
+         LEFT JOIN LATERAL br02_job_customer_refs(sj.id) cr ON true
+        WHERE bj.batch_id = $1 ORDER BY sj.job_number`, [dc.batch_id])).rows;
+    return { ...dc, customer_refs: refs };
   }
 
   // ================================================================ invoice
@@ -186,8 +196,41 @@ export class Br08Service {
       // bill_kind omitted = automatic (no customer GSTIN -> CASH_BILL), migration 028
       const r = await this.pg.query(`SELECT br08_build_invoice($1,$2::uuid[],$3,$4) AS d`,
         [actor.companyId, dto.job_ids, dto.credit_days ?? null, dto.bill_kind ?? null]);
-      return { ...r.rows[0].d, invoice_number: null, preview: true };
+      return this.withReferences({ ...r.rows[0].d, invoice_number: null, preview: true }, 'REPAIR');
     } catch (e) { this.rethrow(e); }
+  }
+
+  /**
+   * 057 carry-forward: references are read live from where they were entered, never re-typed for the invoice.
+   * customer_order_refs (customer PO / job order) is NOT touched: the builder fills it and an issued invoice keeps it frozen
+   * (legal snapshot, like the GSTIN). Added live: REPAIR customer_dc_refs = per job the customer's DC number (inward receipt),
+   * and part_number / part_source on every line.
+   */
+  private async withReferences(d: any, kind: 'REPAIR' | 'PRODUCT_SALES', salesOrderId?: string | null) {
+    const lines: any[] = d.lines ?? [];
+    if (kind === 'REPAIR') {
+      const jobIds = [...new Set((d.jobs ?? []).map((j: any) => j.job_id).filter(Boolean))];
+      const dcRefs = (await this.pg.query(
+        `SELECT j.id AS job_id, j.job_number, r.customer_dc_number
+           FROM service_jobs j LEFT JOIN LATERAL br02_job_customer_refs(j.id) r ON true
+          WHERE j.id = ANY($1::uuid[]) ORDER BY j.job_number`, [jobIds])).rows;
+      const qlIds = lines.map((l) => l.source_quote_line_id).filter(Boolean);
+      const parts = new Map((await this.pg.query(
+        `SELECT q.id, p.part_number, p.part_source FROM unnest($1::uuid[]) q(id) LEFT JOIN LATERAL br04_quote_line_part_number(q.id) p ON true`,
+        [qlIds])).rows.map((r) => [r.id, r]));
+      return { ...d, customer_dc_refs: dcRefs,
+        lines: lines.map((l) => ({ ...l, part_number: parts.get(l.source_quote_line_id)?.part_number ?? null,
+          part_source: parts.get(l.source_quote_line_id)?.part_source ?? null })) };
+    }
+    void salesOrderId;
+    const key = d.sales_lines ? 'sales_lines' : 'lines';
+    const sl: any[] = d[key] ?? [];
+    const parts = new Map((await this.pg.query(
+      `SELECT q.id, p.part_number, p.part_source FROM unnest($1::uuid[]) q(id) LEFT JOIN LATERAL br11_order_line_part_number(q.id) p ON true`,
+      [sl.map((l) => l.sales_order_line_id).filter(Boolean)])).rows.map((r) => [r.id, r]));
+    return { ...d, customer_dc_refs: [],
+      [key]: sl.map((l) => ({ ...l, part_number: parts.get(l.sales_order_line_id)?.part_number ?? null,
+        part_source: parts.get(l.sales_order_line_id)?.part_source ?? null })) };
   }
 
   async issueInvoice(dto: InvoiceRequestDto, actor: Actor) {
@@ -216,7 +259,7 @@ export class Br08Service {
       const r = await this.pg.query(`SELECT br08_build_sales_invoice($1,$2,$3::jsonb,$4,$5) AS d`,
         [actor.companyId, dto.sales_order_id, dto.lines ? JSON.stringify(dto.lines) : null, dto.credit_days ?? null,
           dto.bill_kind ?? null]);
-      return { ...r.rows[0].d, invoice_number: null, preview: true, jobs: [] };
+      return this.withReferences({ ...r.rows[0].d, invoice_number: null, preview: true, jobs: [] }, 'PRODUCT_SALES', dto.sales_order_id);
     } catch (e) { this.rethrow(e); }
   }
 
@@ -259,12 +302,16 @@ export class Br08Service {
       this.pg.query(`SELECT * FROM br08_payment_allocations WHERE invoice_id=$1 ORDER BY allocated_at`, [invoiceId]),
       this.pg.query(`SELECT * FROM br08_credit_notes WHERE invoice_id=$1`, [invoiceId]),
     ]);
-    return {
+    const base = {
       ...inv,
       balance_paise: String(BigInt(inv.total_paise) - BigInt(inv.amount_paid_paise)),
       jobs: jobs.rows, lines: lines.rows, sales_lines: salesLines.rows, sales_source: salesSource.rows[0] ?? null,
       allocations: allocations.rows, credit_note: cn.rows[0] ?? null,
     };
+    // 057: customer PO / DC numbers + part numbers, live from where they were entered (the print shows them)
+    return inv.invoice_type === 'PRODUCT_SALES'
+      ? this.withReferences(base, 'PRODUCT_SALES', salesSource.rows[0]?.sales_order_id ?? null)
+      : this.withReferences(base, 'REPAIR');
   }
 
   /** Print payload: one document, rendered three times with these copy labels. */

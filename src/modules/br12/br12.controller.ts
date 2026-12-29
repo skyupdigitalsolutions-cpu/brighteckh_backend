@@ -7,7 +7,7 @@ import { Role } from '../../common/auth/roles.enum';
 import { CurrentActor } from '../../common/auth/current-actor.decorator';
 import { Br12Service } from './br12.service';
 import {
-  AdvanceReplacementDto, ApproveRejectDto, CaseDecisionDto, CommunicationDto, CreateReplacementOutwardDto, CustodyExceptionDto,
+  AdvanceReplacementDto, ApproveRejectDto, CaseDecisionDto, ReturnCommunicationDto, CreateReplacementOutwardDto, CustodyExceptionDto,
   CustomerRefundDto, DispatchReplacementDto, DispositionDto, EvidenceDto, InspectionDto, IssueCreditNoteDto, LinkRepairJobDto,
   ListReturnCasesQueryDto, ReasonDto, RecordReceiptDto, RegisterReturnDto, ReplacementDeliveryDto,
 } from './dto/br12.dto';
@@ -83,7 +83,7 @@ export class Br12Controller {
   @Post('return-cases/:id/communications')
   @Roles(Role.SALES)
   @ApiCreatedResponse({ type: ReturnCaseDetail })
-  communicate(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CommunicationDto, @CurrentActor() a: Actor) { return this.svc.communicate(id, dto, a); }
+  communicate(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ReturnCommunicationDto, @CurrentActor() a: Actor) { return this.svc.communicate(id, dto, a); }
 
   // ---- 12B
   @Post('return-cases/:id/custody-exceptions')

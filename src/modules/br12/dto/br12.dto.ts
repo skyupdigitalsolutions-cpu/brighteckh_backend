@@ -136,7 +136,7 @@ export class LinkRepairJobDto {
   @IsUUID() service_job_id!: string;
 }
 
-export class CommunicationDto {
+export class ReturnCommunicationDto {
   @ApiProperty({ enum: COMM_KINDS }) @IsIn(COMM_KINDS) kind!: string;
   @ApiProperty({ enum: COMM_CHANNELS }) @IsIn(COMM_CHANNELS) channel!: string;
   @ApiProperty() @IsNotBlank() @IsString() @MaxLength(300) recipient!: string;

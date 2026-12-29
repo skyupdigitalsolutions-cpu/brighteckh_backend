@@ -81,6 +81,9 @@ export class PurchasePoRow {
   @nullableStr('max(br06_grns.received_at) on this PO', 'date-time') last_received_at!: string | null;
   @int('PO lines whose received quantity (summed over every GRN) is still below the ordered quantity (same as the Stores desk)')
   lines_outstanding!: number;
+  @ApiProperty({ type: String, nullable: true, description: "057: supplier's own reference from the latest PO acknowledgement" })
+  supplier_reference!: string | null;
+  @ApiProperty({ type: [String], description: '057: supplier quote number(s) the PO was raised from' }) supplier_quote_refs!: string[];
 }
 
 export class PurchasePoStatusCounts {

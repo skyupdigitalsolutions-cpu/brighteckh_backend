@@ -40,6 +40,9 @@ export class ReadyJobRow {
   @ApiProperty({ type: 'string', nullable: true }) release_note!: string | null;
   @ApiProperty({ type: 'string', nullable: true }) released_by_name!: string | null;
   @ApiProperty({ description: 'A Sales no-charge waiver exists (the job is already CLOSED)' }) waived!: boolean;
+  @ApiProperty({ type: String, nullable: true, description: "057: customer's DC number (inward receipt, live)" }) customer_dc_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "057: customer's PO / job order reference (job's customer order, live)" })
+  customer_order_ref!: string | null;
 }
 
 export class ReadyJobsPage {

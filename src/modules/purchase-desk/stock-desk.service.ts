@@ -58,12 +58,15 @@ const JOURNAL_SQL = `
 /** $1 = search. Items + creator / approver names + how many assemblies' latest BOM revision use them. */
 const ITEMS_SQL = `
   WITH base AS (
-    SELECT im.*, cb.full_name AS created_by_name, ab.full_name AS tech_approved_by_name, rb.full_name AS released_by_name
+    SELECT im.*, cb.full_name AS created_by_name, ab.full_name AS tech_approved_by_name, rb.full_name AS released_by_name,
+           mp.part_number, mp.manufacturer
       FROM fdn_item_master im
+      LEFT JOIN LATERAL ref_item_part_number(im.id) mp ON true
       JOIN employees cb      ON cb.id = im.created_by_id
       LEFT JOIN employees ab ON ab.id = im.tech_approved_by_id
       LEFT JOIN employees rb ON rb.id = im.released_by_id
-     WHERE ($1::text IS NULL OR im.item_code ILIKE $1 OR im.standard_name ILIKE $1 OR im.short_description ILIKE $1))`;
+     WHERE ($1::text IS NULL OR im.item_code ILIKE $1 OR im.standard_name ILIKE $1 OR im.short_description ILIKE $1
+            OR mp.part_number ILIKE $1))`;
 
 /** Latest BOM revision per assembly (only revisions that have lines exist). */
 const LATEST_BOM = `
@@ -279,6 +282,8 @@ function itemRow(r: any) {
     bom_usage_count: r.bom_usage_count,
     // product invoices refuse an item with no valid HSN (common/item-hsn.ts); the list flags it so nobody finds out at invoicing
     hsn_tax: r.hsn_tax ?? null, hsn_valid: /^[0-9]{4,8}$/.test(r.hsn_tax ?? ''),
+    // 057: Item Master part number (the fallback every quote / PO / GRN / invoice line shows when it has none of its own)
+    part_number: r.part_number ?? null, manufacturer: r.manufacturer ?? null,
   };
 }
 

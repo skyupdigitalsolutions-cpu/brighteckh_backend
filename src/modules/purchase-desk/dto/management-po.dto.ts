@@ -1,3 +1,4 @@
+import { PART_NUMBER_DOC, PART_SOURCE_DOC, PART_SOURCES } from '../../../common/context/reference-fields';
 import { ApiProperty, OmitType } from '@nestjs/swagger';
 import { PurchaseOrderAcknowledgement, PurchaseOrderGrnSummary, PurchaseOrderShipment } from '../../br06/dto/br06.responses';
 import { PO_PURPOSES, PO_STATUSES, PoStatus, PurchasePoRow, PurchasePoStatusCounts } from './purchase-orders-desk.dto';
@@ -33,6 +34,8 @@ export class MgPoLine {
   @ApiProperty() uom!: string;
   @dec('Received over every GRN of this line') received_quantity!: string;
   @dec('GREATEST(quantity - received, 0)') outstanding_quantity!: string;
+  @ApiProperty({ type: String, nullable: true, description: PART_NUMBER_DOC }) part_number!: string | null;
+  @ApiProperty({ type: String, nullable: true, enum: PART_SOURCES, description: PART_SOURCE_DOC }) part_source!: string | null;
 }
 
 export class MgPoDetail {
@@ -52,6 +55,9 @@ export class MgPoDetail {
   @ApiProperty() created_by_name!: string;
   @nullableStr(undefined, 'date-time') released_at!: string | null;
   @nullableStr() released_by_name!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "057: supplier's own reference from the latest PO acknowledgement" })
+  supplier_reference!: string | null;
+  @ApiProperty({ type: [String], description: '057: supplier quote number(s) the PO was raised from' }) supplier_quote_refs!: string[];
   @ApiProperty({ type: PurchaseOrderAcknowledgement, nullable: true }) acknowledgement!: PurchaseOrderAcknowledgement | null;
   @ApiProperty({ type: [PurchaseOrderShipment], description: 'Newest first' }) shipments!: PurchaseOrderShipment[];
   @ApiProperty({ type: [PurchaseOrderGrnSummary], description: 'Newest first' }) grns!: PurchaseOrderGrnSummary[];

@@ -90,8 +90,10 @@ export class MastersService {
          dto.stock_flag, dto.batch_tracking ?? null, dto.serial_tracking ?? null,
          dto.duplicate_review_note?.trim() || null, actorId, dto.hsn_tax ?? null],
       );
-      if (companyId) await this.audit(c, companyId, actorId, 'fdn_item_master', r.rows[0].id, 'FDN_ITEM_CREATED', null, r.rows[0]);
-      return r.rows[0];
+      const part = dto.part_number?.trim()
+        ? await this.setItemPart(c, r.rows[0].id, dto.part_number.trim(), dto.manufacturer!.trim()) : null;
+      if (companyId) await this.audit(c, companyId, actorId, 'fdn_item_master', r.rows[0].id, 'FDN_ITEM_CREATED', null, { ...r.rows[0], ...part });
+      return { ...r.rows[0], part_number: part?.part_number ?? null, manufacturer: part?.manufacturer ?? null };
     });
   }
 
@@ -101,24 +103,61 @@ export class MastersService {
        VALUES ($1,$2,$3,$4,$5,$6,$7)`, [companyId, actorId, table, id, action, before ?? null, after ?? null]);
   }
 
-  /** IM-026 HSN + operational fields (IM-004/019/023/024/025). PURCHASE: all of them; FINANCE: HSN only. Audit FDN_ITEM_UPDATED. */
+  /**
+   * 057: the item's Item Master part number = its first fdn_item_manufacturer_parts row (003 table, unused until now).
+   * Set = update that row (a correction shows everywhere at once: every later step reads it live), else insert one;
+   * null = remove it. The manufacturer row is found by name (case-insensitive) or created.
+   */
+  private async setItemPart(c: PoolClient, itemId: string, partNumber: string | null, manufacturer: string | null) {
+    const first = (await c.query(`SELECT id FROM fdn_item_manufacturer_parts WHERE item_id=$1 ORDER BY created_at, id LIMIT 1`, [itemId])).rows[0];
+    if (!partNumber) {
+      if (first) await c.query(`DELETE FROM fdn_item_manufacturer_parts WHERE id=$1`, [first.id]);
+      return { part_number: null, manufacturer: null };
+    }
+    const name = manufacturer!.slice(0, 200);
+    const m = (await c.query(`SELECT id, name FROM fdn_manufacturers WHERE lower(name)=lower($1) LIMIT 1`, [name])).rows[0]
+      ?? (await c.query(`INSERT INTO fdn_manufacturers(name) VALUES ($1) RETURNING id, name`, [name])).rows[0];
+    const clash = (await c.query(
+      `SELECT i.item_code FROM fdn_item_manufacturer_parts p JOIN fdn_item_master i ON i.id = p.item_id
+        WHERE p.manufacturer_id=$1 AND lower(p.mpn)=lower($2) AND p.item_id<>$3 LIMIT 1`, [m.id, partNumber, itemId])).rows[0];
+    if (clash) throw new ConflictException(`Part number ${partNumber} of ${m.name} is already on item ${clash.item_code}.`);
+    if (first) await c.query(`UPDATE fdn_item_manufacturer_parts SET mpn=$2, manufacturer_id=$3, mpn_revision=NULL WHERE id=$1`, [first.id, partNumber, m.id]);
+    else await c.query(`INSERT INTO fdn_item_manufacturer_parts(item_id, manufacturer_id, mpn) VALUES ($1,$2,$3)`, [itemId, m.id, partNumber]);
+    return { part_number: partNumber, manufacturer: m.name as string };
+  }
+
+  /** IM-026 HSN + operational fields (IM-004/019/023/024/025) + 057 part number. PURCHASE: all of them; FINANCE: HSN only. Audit FDN_ITEM_UPDATED. */
   async updateItem(id: string, dto: UpdateItemDto, actor: Actor) {
     const d = dto as Record<string, unknown>;
     const fields = ITEM_EDITABLE.filter((f) => d[f] !== undefined);
-    if (!fields.length) throw new BadRequestException('Nothing to change: send at least one field.');
-    if (actor.role === 'FINANCE' && fields.some((f) => f !== 'hsn_tax')) {
+    const partChange = dto.part_number !== undefined || dto.manufacturer !== undefined;
+    if (!fields.length && !partChange) throw new BadRequestException('Nothing to change: send at least one field.');
+    if (actor.role === 'FINANCE' && (partChange || fields.some((f) => f !== 'hsn_tax'))) {
       throw new ForbiddenException('Finance can change the HSN code only; ask Purchase for the other item fields.');
     }
     return this.run(async (c) => {
       const before = (await c.query(`SELECT * FROM fdn_item_master WHERE id=$1 FOR UPDATE`, [id])).rows[0];
       if (!before) throw new NotFoundException('Item not found.');
-      const sets = fields.map((f, i) => `${f}=$${i + 2}`).join(', ');
-      const vals = fields.map((f) => (typeof d[f] === 'string' ? (d[f] as string).trim() || null : d[f]));
-      const after = (await c.query(`UPDATE fdn_item_master SET ${sets} WHERE id=$1 RETURNING *`, [id, ...vals])).rows[0];
-      const changed = Object.fromEntries(fields.map((f) => [f, { from: before[f], to: after[f] }]));
+      let after = before;
+      if (fields.length) {
+        const sets = fields.map((f, i) => `${f}=$${i + 2}`).join(', ');
+        const vals = fields.map((f) => (typeof d[f] === 'string' ? (d[f] as string).trim() || null : d[f]));
+        after = (await c.query(`UPDATE fdn_item_master SET ${sets} WHERE id=$1 RETURNING *`, [id, ...vals])).rows[0];
+      }
+      const changed: Record<string, unknown> = Object.fromEntries(fields.map((f) => [f, { from: before[f], to: after[f] }]));
+      const partBefore = (await c.query(`SELECT * FROM ref_item_part_number($1)`, [id])).rows[0] ?? { part_number: null, manufacturer: null };
+      let part = partBefore;
+      if (partChange) {
+        const pn = typeof dto.part_number === 'string' ? dto.part_number.trim() || null : dto.part_number === undefined ? partBefore.part_number : null;
+        const mf = typeof dto.manufacturer === 'string' ? dto.manufacturer.trim() || null : dto.manufacturer === undefined ? partBefore.manufacturer : null;
+        if (pn && !mf) throw new BadRequestException('Manufacturer is required with a part number.');
+        part = await this.setItemPart(c, id, pn, mf);
+        changed.part_number = { from: partBefore.part_number, to: part.part_number };
+        changed.manufacturer = { from: partBefore.manufacturer, to: part.manufacturer };
+      }
       await this.audit(c, actor.companyId, actor.id, 'fdn_item_master', id, 'FDN_ITEM_UPDATED', { item_code: before.item_code },
         { item_code: after.item_code, changed });
-      return after;
+      return { ...after, part_number: part.part_number ?? null, manufacturer: part.manufacturer ?? null };
     });
   }
 

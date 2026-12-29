@@ -18,8 +18,10 @@ const PO_HEADER_SQL = `
          to_char(ack.expected_delivery_date, 'YYYY-MM-DD') AS ack_expected_delivery_date,
          ack.acknowledged_at AS ack_acknowledged_at,
          sh.carrier AS sh_carrier, sh.awb_or_lr_number AS sh_awb_or_lr_number,
-         to_char(sh.expected_arrival_date, 'YYYY-MM-DD') AS sh_expected_arrival_date, sh.shipped_at AS sh_shipped_at
+         to_char(sh.expected_arrival_date, 'YYYY-MM-DD') AS sh_expected_arrival_date, sh.shipped_at AS sh_shipped_at,
+         sr.supplier_reference, sr.supplier_quote_refs
     FROM br06_supplier_purchase_orders p
+    LEFT JOIN LATERAL br06_po_supplier_refs(p.id) sr ON true
     LEFT JOIN service_jobs j        ON j.id = p.job_id AND j.company_id = p.company_id
     LEFT JOIN br11_sales_orders so  ON so.id = p.sales_order_id AND so.company_id = p.company_id
     LEFT JOIN br06_po_acknowledgements ack ON ack.po_id = p.id
@@ -32,7 +34,7 @@ const PO_HEADER_SQL = `
 const GRN_SQL = `
   SELECT g.id AS grn_id, g.grn_number, g.received_at, g.received_by_id, rb.full_name AS received_by_name, g.notes,
          g.po_id, p.po_number, p.supplier_name_snapshot AS supplier_name, j.job_number, so.sales_order_number,
-         cnt.lines_total, cnt.lines_posted,
+         cnt.lines_total, cnt.lines_posted, sr.supplier_reference, sr.supplier_quote_refs,
          CASE WHEN cnt.lines_posted = 0 THEN 'OPEN'
               WHEN cnt.lines_posted < cnt.lines_total THEN 'PARTIAL'
               ELSE 'POSTED' END AS grn_status
@@ -41,6 +43,7 @@ const GRN_SQL = `
     LEFT JOIN service_jobs j       ON j.id = p.job_id AND j.company_id = p.company_id
     LEFT JOIN br11_sales_orders so ON so.id = p.sales_order_id AND so.company_id = p.company_id
     LEFT JOIN employees rb         ON rb.id = g.received_by_id
+    LEFT JOIN LATERAL br06_po_supplier_refs(p.id) sr ON true
     JOIN LATERAL (
       SELECT count(*)::int AS lines_total, count(gl.posted_at)::int AS lines_posted
         FROM br06_grn_lines gl WHERE gl.grn_id = g.id) cnt ON true
@@ -51,6 +54,8 @@ const header = (r: any) => ({
   supplier_name: r.supplier_name, job_id: r.job_id, job_number: r.job_number,
   sales_order_id: r.sales_order_id, sales_order_number: r.sales_order_number, released_at: r.released_at,
   can_receive: GRN_RECEIVABLE_STATUSES.includes(r.po_status),
+  // 057: the supplier's references, entered once by Purchase (acknowledgement / supplier quote), shown read-only here
+  supplier_reference: r.supplier_reference ?? null, supplier_quote_refs: r.supplier_quote_refs ?? [],
   acknowledgement: r.ack_acknowledged_at ? {
     supplier_reference: r.ack_supplier_reference, expected_delivery_date: r.ack_expected_delivery_date,
     acknowledged_at: r.ack_acknowledged_at,
@@ -71,6 +76,7 @@ const grnRow = (r: any) => ({
   ...grnHeader(r),
   po_id: r.po_id, po_number: r.po_number, supplier_name: r.supplier_name,
   job_number: r.job_number, sales_order_number: r.sales_order_number,
+  supplier_reference: r.supplier_reference ?? null, supplier_quote_refs: r.supplier_quote_refs ?? [],
 });
 
 @Injectable()
@@ -136,9 +142,11 @@ export class StoresDeskService {
                pl.quantity AS ordered_quantity,
                COALESCE(agg.received, 0)::numeric(16,4) AS received_quantity,
                COALESCE(agg.posted, 0)::numeric(16,4) AS posted_quantity,
-               GREATEST(pl.quantity - COALESCE(agg.received, 0), 0)::numeric(16,4) AS outstanding_quantity
+               GREATEST(pl.quantity - COALESCE(agg.received, 0), 0)::numeric(16,4) AS outstanding_quantity,
+               pn.part_number, pn.part_source
           FROM br06_po_lines pl
           JOIN br03_item_catalog_bridge b ON b.id = pl.item_bridge_id
+          LEFT JOIN LATERAL br06_po_line_part_number(pl.id) pn ON true
           LEFT JOIN LATERAL (
             SELECT SUM(gl.received_quantity) AS received,
                    SUM(gl.accepted_quantity + gl.rejected_quantity + gl.held_quantity) FILTER (WHERE gl.posted_at IS NOT NULL) AS posted
@@ -183,9 +191,11 @@ export class StoresDeskService {
         SELECT gl.id, gl.po_line_id, pl.line_no, gl.item_bridge_id, b.item_code, b.item_name, gl.uom,
                gl.ordered_quantity, gl.received_quantity, gl.accepted_quantity, gl.rejected_quantity, gl.held_quantity,
                gl.returned_quantity, gl.posted_at, pb.actor_id AS posted_by_id, e.full_name AS posted_by_name,
-               gl.main_store_movement_ref, gl.quarantine_movement_ref, gl.return_movement_ref
+               gl.main_store_movement_ref, gl.quarantine_movement_ref, gl.return_movement_ref,
+               pn.part_number, pn.part_source
           FROM br06_grn_lines gl
           JOIN br06_po_lines pl ON pl.id = gl.po_line_id
+          LEFT JOIN LATERAL br06_po_line_part_number(pl.id) pn ON true
           JOIN br03_item_catalog_bridge b ON b.id = gl.item_bridge_id
           LEFT JOIN LATERAL (
             SELECT l.actor_id FROM activity_audit_log l

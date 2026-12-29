@@ -253,8 +253,12 @@ export class Br02Service {
     // pre-flight for the header's "Cancel job": the same function cancelJob refuses with (041), so the button shows it up front
     const cancelBlocker = ['CANCELLED', 'CLOSED'].includes(job.status) ? null
       : (await this.pg.query(`SELECT br02_job_cancel_blocker($1) AS b`, [id])).rows[0].b as string | null;
+    // 057: the customer's DC no. (inward) + PO / job order ref (customer order), live -- every role sees them on the job
+    const refs = (await this.pg.query(`SELECT * FROM br02_job_customer_refs($1)`, [id])).rows[0];
     return {
       ...job, current_assignment: assignment.rows[0] ?? null, cancel_blocker: cancelBlocker,
+      customer_dc_number: refs?.customer_dc_number ?? null, customer_order_ref: refs?.customer_order_ref ?? null,
+      customer_order_type: refs?.customer_order_type ?? null,
       warranty_months: w.warranty_months, warranty_term_source: w.own ? 'ASSEMBLY' : 'DEFAULT',
     };
   }

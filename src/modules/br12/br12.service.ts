@@ -6,7 +6,7 @@ import { PgService } from '../../common/database/pg.service';
 import { employeeNames } from '../../common/database/employee-names';
 import { likeTerm } from '../purchase-desk/purchase-desk.service';
 import {
-  AdvanceReplacementDto, ApproveRejectDto, CaseDecisionDto, CommunicationDto, CreateReplacementOutwardDto, CustodyExceptionDto,
+  AdvanceReplacementDto, ApproveRejectDto, CaseDecisionDto, ReturnCommunicationDto, CreateReplacementOutwardDto, CustodyExceptionDto,
   CustomerRefundDto, DispatchReplacementDto, DispositionDto, EvidenceDto, InspectionDto, IssueCreditNoteDto, LinkRepairJobDto,
   ListReturnCasesQueryDto, ReasonDto, RecordReceiptDto, RegisterReturnDto, ReplacementDeliveryDto,
 } from './dto/br12.dto';
@@ -211,7 +211,7 @@ export class Br12Service {
       c.query(`SELECT br12_link_repair_job($1,$2,$3,$4)`, [actor.companyId, actor.id, linkId, dto.service_job_id]));
   }
 
-  async communicate(caseId: string, dto: CommunicationDto, actor: Actor) {
+  async communicate(caseId: string, dto: ReturnCommunicationDto, actor: Actor) {
     await this.caseOf('br12_return_cases', caseId, actor);
     return this.write(caseId, actor, 'BR12_COMMUNICATION_RECORDED', (c) =>
       c.query(`SELECT br12_record_communication($1,$2,$3,$4,$5,$6,$7,$8) AS id`, [
