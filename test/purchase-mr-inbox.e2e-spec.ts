@@ -98,7 +98,7 @@ describe('Purchase MR inbox (GET /purchase/material-requests)', () => {
 
     // Job A (engineer 1, customer A)
     s.draft = await mr(s.jobA.id, E(), 'NORMAL', 1);                                        // DRAFT
-    s.sub = await mr(s.jobA.id, E(), 'URGENT', 2, { required_by_date: '2026-12-15', required_by_reason: 'plant stopped' });
+    s.sub = await mr(s.jobA.id, E(), 'URGENT', 2, { required_by_date: '2027-12-15', required_by_reason: 'plant stopped' });
     await submit(s.sub, E());                                                               // SUBMITTED
     s.proc = await mr(s.jobA.id, E(), 'NORMAL', 1);
     await submit(s.proc, E()); await startProcessing(s.proc);                               // PROCESSING
@@ -311,7 +311,7 @@ describe('Purchase MR inbox (GET /purchase/material-requests)', () => {
       const row = async (id: string) => (await list(`search=${RUN}&page_size=100`)).rows.find((r) => r.id === id);
       const sub = await row(s.sub);
       expect(sub).toMatchObject({
-        status: 'SUBMITTED', priority: 'URGENT', required_by_date: '2026-12-15', required_by_reason: 'plant stopped',
+        status: 'SUBMITTED', priority: 'URGENT', required_by_date: '2027-12-15', required_by_reason: 'plant stopped',
         lines_count: 2, pending_change_requests: 0, latest_change_request_at: null, purchase_started_by_name: null,
         job_number: s.jobA.job_number, customer_name: `IT Customer ${RUN}`, responsible_engineer_id: E(),
         responsible_engineer_name: `IT ENG ${RUN}`,

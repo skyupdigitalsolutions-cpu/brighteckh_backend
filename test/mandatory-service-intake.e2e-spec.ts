@@ -135,8 +135,8 @@ describe('Mandatory fields: service intake, inspection, material', () => {
     it('material request: priority; a reason when a required-by date is given', async () => {
       const path = `/jobs/${rid()}/material-requests`;
       fails(await api('post', path, f.engineer, {}), 400, /Priority is required/);
-      fails(await api('post', path, f.engineer, { priority: 'NORMAL', required_by_date: '2026-12-31' }), 400, /Required-by reason is required/);
-      fails(await api('post', path, f.engineer, { priority: 'NORMAL', required_by_date: '2026-12-31', required_by_reason: ' ' }), 400, /Required-by reason is required/);
+      fails(await api('post', path, f.engineer, { priority: 'NORMAL', required_by_date: '2027-12-31' }), 400, /Required-by reason is required/);
+      fails(await api('post', path, f.engineer, { priority: 'NORMAL', required_by_date: '2027-12-31', required_by_reason: ' ' }), 400, /Required-by reason is required/);
     });
 
     it('material line: item + quantity (> 0); a preference reason with a preferred make / part number', async () => {

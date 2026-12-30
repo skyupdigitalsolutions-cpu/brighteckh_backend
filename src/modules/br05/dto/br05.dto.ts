@@ -1,5 +1,6 @@
 import { IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Min, ValidateIf } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 export class RepairQuoteResponseDto {
   @IsUUID() br04_quote_revision_id!: string;
@@ -25,7 +26,7 @@ export class CustomerAuthorityDto {
   customer_email_sender?: string;
   @ValidateIf((o) => o.authority_type === 'EMAIL_AUTHORISATION')
   @IsNotBlank({ message: 'Customer email received at is required for an email authorisation.' }) @IsString()
-  customer_email_received_at?: string;
+  @NotFuture('Customer email received at') customer_email_received_at?: string;
   @IsOptional() @IsNumber() @Min(0) pre_tax_total?: number;
   @IsOptional() @IsNumber() @Min(0) tax_total?: number;
   @IsOptional() @IsString() payment_terms_snapshot?: string;

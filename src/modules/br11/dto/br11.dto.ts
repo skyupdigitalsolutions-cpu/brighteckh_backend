@@ -5,6 +5,7 @@ import {
   IsUUID, Matches, Max, MaxLength, Min, ValidateBy, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 /** Conditional required value (number / date): named isNotBlank so the validation factory keeps this wording when it is missing. */
 function RequiredValue(message: string): PropertyDecorator {
@@ -167,7 +168,7 @@ export class OrderAuthorisationDto {
   @ValidateIf((o) => o.source_kind === 'EMAIL_AUTHORISATION' || (o.customer_email_sender != null && String(o.customer_email_sender).trim() !== ''))
   @IsNotBlank({ message: 'Customer email sender is required for an email authorisation.' }) @IsString() @MaxLength(254)
   customer_email_sender?: string;
-  @ApiProperty({ example: '2026-11-12T10:30:00+05:30' }) @IsISO8601() received_at!: string;
+  @ApiProperty({ example: '2026-11-12T10:30:00+05:30' }) @IsISO8601() @NotFuture('Authorisation received at') received_at!: string;
   @ApiProperty() @IsNotBlank({ message: 'Evidence document is required.' }) @IsString() evidence_uri!: string;
 }
 
@@ -263,7 +264,7 @@ export class DispatchOutwardDto {
 export class TrackingEventDto {
   @ApiProperty() @IsNotBlank() @IsString() status_note!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) provider_event_ref?: string;
-  @ApiProperty() @IsISO8601() occurred_at!: string;
+  @ApiProperty() @IsISO8601() @NotFuture('Tracking update time') occurred_at!: string;
 }
 
 export class DeliveryEvidenceDto {
@@ -281,7 +282,7 @@ export class DeliveryEvidenceDto {
   @IsNotBlank({ message: 'Received by is required for a delivered POD.' }) @IsString() @MaxLength(150) received_by_name?: string;
   @ApiPropertyOptional({ description: 'DELIVERED: required' })
   @ValidateIf((o) => o.delivery_status === 'DELIVERED' || o.delivered_at != null)
-  @RequiredValue('Delivery date is required for a delivered POD.') @IsISO8601() delivered_at?: string;
+  @RequiredValue('Delivery date is required for a delivered POD.') @IsISO8601() @NotFuture('Delivery date') delivered_at?: string;
   @ApiPropertyOptional({ description: 'DELIVERED (required): line-specific POD / customer receipt (11C-04)' })
   @ValidateIf((o) => o.delivery_status === 'DELIVERED' || (o.pod_uri != null && String(o.pod_uri).trim() !== ''))
   @IsNotBlank({ message: 'POD document is required for a delivered POD.' }) @IsString() pod_uri?: string;

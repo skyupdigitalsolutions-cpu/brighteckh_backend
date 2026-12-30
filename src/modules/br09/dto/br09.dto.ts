@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { IsEmailOrIndianMobile } from '../../../common/validation/indian-mobile';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 export const COMPLAINT_TYPES = ['WARRANTY_ENQUIRY', 'REPEAT_FAILURE', 'SERVICE_COMPLAINT', 'DELIVERY_ISSUE'];
 export const CHANNELS = ['EMAIL', 'WHATSAPP', 'PHONE', 'CUSTOMER_PORTAL', 'WALK_IN', 'OTHER'];
@@ -115,7 +116,7 @@ export class CaseEvidenceDto {
   @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
   @ApiProperty({ enum: ['CUSTOMER', 'STAFF'] }) @IsIn(['CUSTOMER', 'STAFF']) submitted_by_kind!: string;
   @ApiPropertyOptional({ description: 'When the evidence was received (default now; never in the future)' })
-  @IsOptional() @IsISO8601() received_at?: string;
+  @IsOptional() @IsISO8601() @NotFuture('Evidence received at') received_at?: string;
   @ApiPropertyOptional({ description: 'Optional: the claim decision this evidence supports (same case)' })
   @IsOptional() @IsUUID() claim_decision_id?: string;
 }

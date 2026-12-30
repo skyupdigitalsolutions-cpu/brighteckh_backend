@@ -4,6 +4,7 @@ import {
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 export class StockCheckDto {
   @IsUUID() material_request_id!: string;
@@ -20,7 +21,7 @@ class RfqLineDto {
   @ValidateIf((o) => typeof o.manufacturer_preference === 'string' && o.manufacturer_preference.trim() !== '')
   @IsNotBlank({ message: 'Preference reason is required when a preferred make / part is given.' }) @IsString()
   preference_reason?: string;
-  @IsOptional() @IsString() desired_delivery_by?: string;
+  @IsOptional() @IsString() @NotPast('Needed by date') desired_delivery_by?: string;
 }
 
 export class CreateRfqDto {
@@ -62,8 +63,8 @@ export class RecordOfferDto {
   @IsOptional() @IsString() supplier_quote_number?: string;
   @IsOptional() @IsString() currency_code?: string;
   @IsOptional() @IsString() payment_terms?: string;
-  @IsOptional() @IsString() validity_until?: string;
-  @IsOptional() @IsString() quote_date?: string;
+  @IsOptional() @IsString() @NotPast('Supplier quote valid until') validity_until?: string;
+  @IsOptional() @IsString() @NotFuture('Supplier quote date') quote_date?: string;
   @IsOptional() @IsString() attachment_uri?: string;
   @IsOptional() @IsString() delivery_terms?: string;
   @IsOptional() @IsString() warranty_terms?: string;

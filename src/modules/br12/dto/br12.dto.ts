@@ -6,6 +6,7 @@ import {
   ValidateIf, ValidateNested,
 } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 // Values mirror the CHECK constraints of migration 029 (the DB is the authority; these give early 400s + OpenAPI enums).
 export const CASE_TYPES = ['CUSTOMER_RETURN', 'WRONG_SUPPLY', 'DAMAGED_DELIVERY', 'DEFECTIVE', 'DELIVERY_REFUSAL', 'OTHER'];
@@ -177,7 +178,7 @@ export class DispatchReplacementDto {
 }
 
 export class ReplacementDeliveryDto {
-  @ApiProperty({ format: 'date-time' }) @IsISO8601() delivered_at!: string;
+  @ApiProperty({ format: 'date-time' }) @IsISO8601() @NotFuture('Delivered at') delivered_at!: string;
   @ApiProperty() @IsNotBlank() @IsString() @MaxLength(150) received_by_name!: string;
   @ApiProperty() @IsNotBlank() @IsString() @MaxLength(1000) pod_uri!: string;
 }
@@ -188,5 +189,5 @@ export class CustomerRefundDto {
   @ApiProperty({ example: 147500, description: 'Integer paise; Σ refunds <= credit-note total' }) @IsInt() @Min(1) amount_paise!: number;
   @ApiProperty({ example: 'NEFT' }) @IsNotBlank() @IsString() @MaxLength(30) payment_mode!: string;
   @ApiProperty({ description: 'Bank / UTR reference of the money actually paid out' }) @IsNotBlank() @IsString() @MaxLength(120) payment_reference!: string;
-  @ApiProperty({ example: '2026-11-30', format: 'date' }) @IsISO8601({ strict: true }) refunded_on!: string;
+  @ApiProperty({ example: '2026-11-30', format: 'date' }) @IsISO8601({ strict: true }) @NotFuture('Refund date') refunded_on!: string;
 }

@@ -2,15 +2,16 @@ import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Min, ValidateIf } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 export class CreateInwardReceiptDto {
   @IsUUID() customer_id!: string;
-  @IsNotBlank() @IsString() receipt_at!: string; // ISO timestamp
+  @IsNotBlank() @IsString() @NotFuture('Received date') receipt_at!: string; // ISO timestamp
   @IsNotBlank({ message: 'Receipt channel is required: choose walk-in or courier.' }) @IsIn(['WALK_IN', 'COURIER'], { message: 'Channel must be WALK_IN or COURIER.' }) receipt_channel!: string;
   /** Mandatory unless a DC exception is recorded (dc_exception_status other than NONE) -- same rule as the DB. */
   @ValidateIf((o) => !o.dc_exception_status || o.dc_exception_status === 'NONE')
   @IsNotBlank({ message: 'Customer DC number is required (or record that the DC is missing).' }) @IsString() customer_dc_number?: string;
-  @IsOptional() @IsString() dc_date?: string;
+  @IsOptional() @IsString() @NotFuture('DC date') dc_date?: string;
   @IsOptional() @IsIn(['NONE', 'PENDING', 'RESOLVED', 'REJECTED']) dc_exception_status?: string;
   @IsOptional() @IsString() dc_exception_reason?: string;
   @IsOptional() @IsString() courier_name?: string;

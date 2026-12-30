@@ -5,6 +5,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 export class CreatePoDto {
   @IsArray() @ArrayMinSize(1, { message: 'Choose at least one supplier offer line.' }) @IsUUID('4', { each: true })
@@ -15,14 +16,14 @@ export class CreatePoDto {
 
 export class AcknowledgePoDto {
   @IsOptional() @IsString() supplier_reference?: string;
-  @IsOptional() @IsString() expected_delivery_date?: string;
+  @IsOptional() @IsString() @NotPast('Expected delivery date') expected_delivery_date?: string;
   @IsOptional() @IsString() notes?: string;
 }
 
 export class RecordShipmentDto {
   @IsOptional() @IsString() carrier?: string;
   @IsOptional() @IsString() awb_or_lr_number?: string;
-  @IsOptional() @IsString() expected_arrival_date?: string;
+  @IsOptional() @IsString() @NotPast('Expected arrival date') expected_arrival_date?: string;
   @IsOptional() @IsString() notes?: string;
 }
 
@@ -80,7 +81,7 @@ export class CreateSalesSourcingDto {
   @IsNotBlank({ message: 'MD approver is required when the selected supplier is not L1.' }) @IsUUID() md_approved_by_id?: string;
   @ApiPropertyOptional({ description: 'Required when selected_rank > 1' })
   @ValidateIf((o) => o.selected_rank > 1 || (o.md_approved_at != null && String(o.md_approved_at).trim() !== ''))
-  @IsNotBlank({ message: 'MD approval date is required when the selected supplier is not L1.' }) @IsString() md_approved_at?: string;
+  @IsNotBlank({ message: 'MD approval date is required when the selected supplier is not L1.' }) @IsString() @NotFuture('MD approval date') md_approved_at?: string;
   @ApiPropertyOptional({ description: 'Required when selected_rank > 1' })
   @ValidateIf((o) => o.selected_rank > 1 || (o.md_approval_evidence_uri != null && String(o.md_approval_evidence_uri).trim() !== ''))
   @IsNotBlank({ message: 'MD approval evidence is required when the selected supplier is not L1.' }) @IsString()

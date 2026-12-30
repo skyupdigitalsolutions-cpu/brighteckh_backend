@@ -335,7 +335,7 @@ describe('BR-13 supplier returns & AP recovery (register -> authorise -> outward
       fails(await api('post', `/supplier-outward-lines/${s.OL(1).id}/acknowledgements`, P(), { accepted_qty: 3, acknowledged_on: on, evidence_uri: 's3://a' }), 400,
         /exceeds what was handed over/);
       fails(await api('post', `/supplier-outward-lines/${s.OL(1).id}/acknowledgements`, P(), { accepted_qty: 1, acknowledged_on: '2099-01-01', evidence_uri: 's3://a' }), 400,
-        /between the handover date and today/);
+        /Acknowledged on can't be in the future/); // date bounds (30 Dec 2026): refused at the API before the DB's handover..today rule
       let cs = ok(await api('post', `/supplier-outward-lines/${s.OL(1).id}/acknowledgements`, P(), {
         accepted_qty: 1, acknowledged_on: on, supplier_reference: 'SUP-ACK-1', evidence_uri: `s3://it/r13-ack1-${RUN}.pdf` }));
       expect(lineOf(cs, 1).ack_status).toBe('PARTIAL');

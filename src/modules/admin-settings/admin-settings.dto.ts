@@ -17,6 +17,7 @@ import { SalesConfigResponse } from '../br11/dto/br11.responses';
 import { CalendarResponse } from '../calendar/dto/calendar.dto';
 import { CompanyConfigResponse, CompanyPolicyDto } from '../company-config/company-config.dto';
 import { Br08GstRateConfigRow } from '../../common/swagger/rows.generated';
+import { NotFuture, NotPast } from '../../common/validation/date-bounds';
 
 const notNull = (_: unknown, v: unknown) => v !== null;
 const HHMM = /^([01][0-9]|2[0-3]):[0-5][0-9](:00)?$/;
@@ -112,7 +113,7 @@ export class TestSlaTargetDto {
 }
 
 export class AdminHolidayDto {
-  @ApiProperty({ example: '2026-12-25' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) holiday_date!: string;
+  @ApiProperty({ example: '2026-12-25' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) @NotPast('Holiday date') holiday_date!: string;
   @ApiProperty({ example: 'Christmas', maxLength: 150 }) @IsNotBlank() @IsString() @MinLength(1) @MaxLength(150) description!: string;
 }
 

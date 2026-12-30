@@ -5,11 +5,12 @@ import { IsNotBlank } from '../../../common/validation/is-not-blank';
 import {
   CalendarHolidaysRow, WorkingCalendarDayRulesRow, WorkingCalendarsRow,
 } from '../../../common/swagger/rows.generated';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 /** Admin adds holidays as they are announced -- there is no preset list. */
 export class AddHolidayDto {
   @ApiProperty({ example: '2026-12-25', description: 'Local calendar date (YYYY-MM-DD)' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/) holiday_date!: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) @NotPast('Holiday date') holiday_date!: string;
   @ApiProperty({ example: 'Christmas' })
   @IsNotBlank() @IsString() @MinLength(1) @MaxLength(150) description!: string;
 }

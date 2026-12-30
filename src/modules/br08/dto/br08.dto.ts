@@ -6,6 +6,7 @@ import {
   Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 // NOTE: no DTO accepts a document number, tax type/regime, tax amount, invoice
 // date, due date or price. The DB computes all of them; forbidNonWhitelisted
@@ -27,7 +28,7 @@ export class DispatchBatchDto {
 
 export class ProofOfDeliveryDto {
   @ApiProperty() @IsNotBlank() @IsString() @MaxLength(150) received_by_name!: string;
-  @ApiProperty({ example: '2026-11-07T15:20:00+05:30' }) @IsISO8601() received_at!: string;
+  @ApiProperty({ example: '2026-11-07T15:20:00+05:30' }) @IsISO8601() @NotFuture('Delivery received at') received_at!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() pod_document_uri?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() remarks?: string;
 }
@@ -54,7 +55,7 @@ export class AllocationLineDto {
 export class RecordPaymentDto {
   @ApiProperty() @IsUUID() customer_id!: string;
   @ApiProperty({ description: 'Integer paise received', example: 106200 }) @IsInt() @Min(1) amount_paise!: number;
-  @ApiProperty({ example: '2026-11-05' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) received_on!: string;
+  @ApiProperty({ example: '2026-11-05' }) @Matches(/^\d{4}-\d{2}-\d{2}$/) @NotFuture('Payment received date') received_on!: string;
   @ApiProperty({ example: 'NEFT' }) @IsNotBlank() @IsString() @MaxLength(30) payment_mode!: string;
   @ApiPropertyOptional({ example: 'UTR123456' }) @IsOptional() @IsString() @MaxLength(120) payment_reference?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() remarks?: string;

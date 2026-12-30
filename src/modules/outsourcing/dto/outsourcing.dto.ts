@@ -5,6 +5,7 @@ import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsS
 import { IsIndianMobile } from '../../../common/validation/indian-mobile';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 import { PageQueryDto } from '../../purchase-desk/dto/purchase-desk.dto';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 export const OUTSOURCE_STATUSES = ['PLANNED', 'SENT', 'IN_PROGRESS', 'RECEIVED_BACK', 'CANCELLED'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -25,7 +26,7 @@ export class CreateOutsourcingDto {
   @IsNotBlank({ message: 'Reason is required.' }) @IsString() @MaxLength(1000) reason!: string;
   @ApiProperty({ example: '2027-01-10', description: 'Expected return date (YYYY-MM-DD), today or later' })
   @IsNotBlank({ message: 'Expected return date is required.' }) @Matches(DATE_RE, { message: 'Expected return date must be a date (YYYY-MM-DD).' })
-  expected_return_date!: string;
+  @NotPast('Expected return date') expected_return_date!: string;
   @ApiProperty({ type: 'integer', minimum: 0, description: 'Agreed external cost in paise (pre-tax)' })
   @Type(() => Number) @IsInt({ message: 'Agreed external cost is required.' }) @Min(0) @Max(100_000_000_000) agreed_cost_paise!: number;
 }
@@ -53,7 +54,7 @@ export class VendorInvoiceDto {
   @ApiProperty({ maxLength: 60 }) @IsNotBlank({ message: 'Vendor invoice number is required.' }) @IsString() @MaxLength(60) invoice_number!: string;
   @ApiProperty({ example: '2027-01-12' })
   @IsNotBlank({ message: 'Vendor invoice date is required.' }) @Matches(DATE_RE, { message: 'Vendor invoice date must be a date (YYYY-MM-DD).' })
-  invoice_date!: string;
+  @NotFuture('Vendor invoice date') invoice_date!: string;
   @ApiProperty({ type: 'integer', minimum: 0, description: 'Invoice amount in paise (pre-tax): becomes the external cost of the job' })
   @Type(() => Number) @IsInt({ message: 'Vendor invoice amount is required.' }) @Min(0) @Max(100_000_000_000) amount_paise!: number;
 }

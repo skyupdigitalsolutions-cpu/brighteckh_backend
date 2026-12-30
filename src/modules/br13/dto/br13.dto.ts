@@ -6,6 +6,7 @@ import {
   ValidateBy, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 // Values mirror the CHECK constraints of migration 032 (the DB is the authority; these give early 400s + OpenAPI enums).
 export const SOURCE_LOCATIONS = ['MAIN_STORE', 'QUARANTINE', 'UNPOSTED', 'NOT_RECEIVED'];
@@ -139,7 +140,7 @@ export class SupplierAckDto {
   @ApiPropertyOptional({ example: 1 }) @qty0() accepted_qty?: number;
   @ApiPropertyOptional({ example: 0 }) @qty0() rejected_qty?: number;
   @ApiPropertyOptional({ example: 0, description: '> 0 opens a dispute (dispute_note required)' }) @qty0() disputed_qty?: number;
-  @ApiProperty({ example: '2026-11-30', format: 'date' }) @IsISO8601({ strict: true }) acknowledged_on!: string;
+  @ApiProperty({ example: '2026-11-30', format: 'date' }) @IsISO8601({ strict: true }) @NotFuture('Acknowledged on') acknowledged_on!: string;
   @ApiPropertyOptional() @optText(120) supplier_reference?: string;
   @ApiProperty() @text(1000) evidence_uri!: string;
   /** Mandatory when disputed_qty > 0 -- same rule as the DB. */
@@ -184,7 +185,7 @@ export class ReplacementGrnDto {
 export class SupplierInvoiceDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID() po_id!: string;
   @ApiProperty() @text(80) supplier_invoice_number!: string;
-  @ApiProperty({ example: '2026-11-20', format: 'date' }) @IsISO8601({ strict: true }) invoice_date!: string;
+  @ApiProperty({ example: '2026-11-20', format: 'date' }) @IsISO8601({ strict: true }) @NotFuture('Supplier invoice date') invoice_date!: string;
   @ApiProperty({ example: 'INR', description: 'Must equal the PO currency' }) @IsNotBlank() @IsString() @Length(3, 3) currency_code!: string;
   @ApiProperty({ example: 500000, description: 'Integer paise' }) @IsInt() @Min(1) taxable_paise!: number;
   @ApiProperty({ example: 90000, description: 'Integer paise' }) @IsInt() @Min(0) tax_paise!: number;
@@ -213,7 +214,7 @@ export class ListApRequestsQueryDto {
 export class ApPostingDto {
   @ApiProperty({ description: 'Posted AP document reference (vendor credit note no. / AP voucher)' }) @text(120) external_ap_document_ref!: string;
   @ApiPropertyOptional({ description: 'Posted bank / UTR reference: REQUIRED for a SUPPLIER_REFUND (correspondence is not payment)' }) @optText(120) bank_reference?: string;
-  @ApiProperty({ example: '2026-11-30', format: 'date' }) @IsISO8601({ strict: true }) posted_on!: string;
+  @ApiProperty({ example: '2026-11-30', format: 'date' }) @IsISO8601({ strict: true }) @NotFuture('Posted on') posted_on!: string;
 }
 
 export class SupplierCommunicationDto {
@@ -221,7 +222,7 @@ export class SupplierCommunicationDto {
   @ApiProperty({ enum: COMM_CHANNELS }) @IsIn(COMM_CHANNELS) channel!: string;
   @ApiProperty() @text(4000) summary!: string;
   @ApiPropertyOptional() @optText(1000) evidence_uri?: string;
-  @ApiPropertyOptional({ format: 'date-time', description: 'Default now' }) @IsOptional() @IsISO8601() sent_at?: string;
+  @ApiPropertyOptional({ format: 'date-time', description: 'Default now' }) @IsOptional() @IsISO8601() @NotFuture('Sent at') sent_at?: string;
 }
 
 export class CloseSupplierReturnDto {

@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsNumber, IsObject, IsOptional, IsPositive, IsString, IsUUID, Matches, MaxLength, ValidateIf } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
+import { NotFuture, NotPast } from '../../../common/validation/date-bounds';
 
 export class CustodyAckDto {
   @IsOptional() @IsString() condition_note?: string;
@@ -46,7 +47,7 @@ export class ReviewInspectionDto {
 
 export class CreateMaterialRequestDto {
   @IsIn(['NORMAL', 'URGENT', 'CRITICAL']) priority!: string;
-  @IsOptional() @IsString() required_by_date?: string;
+  @IsOptional() @IsString() @NotPast('Required by date') required_by_date?: string;
   /** Mandatory when a required-by date is given (DB CHECK on br03_material_requests). */
   @ValidateIf((o) => typeof o.required_by_date === 'string' && o.required_by_date.trim() !== '')
   @IsNotBlank({ message: 'Required-by reason is required when a required-by date is given.' })

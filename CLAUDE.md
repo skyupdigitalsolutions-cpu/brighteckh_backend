@@ -1545,7 +1545,7 @@ One pattern for asking suppliers for a quotation (repair BR-04 RFQ and sales enq
 
 Every list endpoint takes `sort` = `updated_desc` (DEFAULT, newest first) | `updated_asc` | `priority_desc` | `priority_asc`, applied in SQL
 BEFORE LIMIT / OFFSET (never a client sort of one page). Tests: `test/list-sort.e2e-spec.ts` (inward receipts + jobs walked 2 per page:
-default, newest, oldest, priority; activity on an older job moves it up; priority on a no-priority list = 400). Decisions B-162 / B-163.
+default, newest, oldest, priority; activity on an older job moves it up; priority on a no-priority list = 400). Decisions B-162 / B-163 (DECIDED 30 Dec 2026: newest first everywhere, last activity as built).
 - One rule: `@SortParam({ priority? })` on the query DTO + `listOrder(q.sort, { at, id, priority? })` in the ORDER BY. Tie-break is always
   (priority) -> activity (newest first inside a priority) -> id, so pages never repeat or skip a row. Paged inner + outer queries use
   `sortColumns` / `outerSort` / `stripSort` (purchase-desk `page()` does it). `priorityRank` = CRITICAL 3 > URGENT 2 > NORMAL 1.
@@ -1567,6 +1567,26 @@ default, newest, oldest, priority; activity on an older job moves it up; priorit
 - UI: kit `SortMenu` (`src/ui/desktop/SortMenu.tsx`) + `useSortControl(listKey, { priority, onChange })` (`listSort.tsx`): "Sort: Newest first /
   Oldest first / Priority: High → Low / Low → High", last item (top-right) of the list toolbar, remembered per user + list in localStorage
   (`bt.sort.<employee>.<listKey>`), changing it returns to page 1 and refetches. Client re-sorts were removed (engineer My jobs, Sales responses).
+
+## 4ze. Date bounds on every date (30 Dec 2026, no migration), src/common/validation/date-bounds.ts
+
+Rule (product owner): a PLAN date can't be in the past, a RECORD date can't be in the future, a date that is not clearly a plan
+is a record. Enforced in the DTO (`@NotPast('<Label>')` / `@NotFuture('<Label>')`, message "<Label> can't be in the past / future."
+or "… must be a valid date.") AND in the UI picker. Today / now = India time (`businessToday`); date-only values compare as dates,
+timestamps against now with 5 min slack; a timestamp with no zone (datetime-local) is read as India time. Empty = the field's own
+required / optional rule. Test: `test/date-bounds.e2e-spec.ts`. Decision B-164 (judged classifications).
+- **Plans (@NotPast):** holiday date (calendar + admin settings), MR `required_by_date`, RFQ line `desired_delivery_by`, supplier offer
+  `validity_until`, PO ack `expected_delivery_date`, shipment `expected_arrival_date`, outsourcing `expected_return_date`, inventory
+  reservation `expires_at`. Customer quote valid-until keeps `assertValidityNotPast` (company calendar date, 4zb).
+- **Records (@NotFuture):** inward `receipt_at` + `dc_date`, supplier offer `quote_date`, BR-05 `customer_email_received_at`, sales
+  sourcing `md_approved_at`, BR-08 POD `received_at` + payment `received_on`, BR-09 evidence `received_at`, BR-11 authorisation
+  `received_at` + tracking `occurred_at` + POD `delivered_at`, BR-12 replacement `delivered_at` + refund `refunded_on`, BR-13
+  `acknowledged_on` + supplier invoice `invoice_date` + AP `posted_on` + communication `sent_at`, outsourcing vendor `invoice_date`.
+- **Not bounded (searches, not entries):** stock journal `from` / `to`, Sales quotes `valid_until_before`, receipts `month`,
+  calendar working-time `from`.
+- New input date field: add one of the two decorators (default `@NotFuture`). UI: kit `DateField` takes `bound` = 'past' (DEFAULT,
+  max today / now) | 'future' (min today / now) | 'none', merged with any screen `min` / `max`, and shows the plain error for a typed
+  out-of-range value (`src/ui/dateBounds.ts`: `todayIst`, `nowIstMinute`, `dateLimits`). Raw date inputs set `min` / `max` from it.
 
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
