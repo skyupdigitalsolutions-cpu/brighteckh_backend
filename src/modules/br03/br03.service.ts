@@ -321,24 +321,31 @@ export class Br03Service {
     const r = await this.pg.query(
       `WITH p AS (
          SELECT 'UNIT' AS stage, ep.id, ep.file_uri, ep.file_name, COALESCE(ep.mime_type LIKE 'video/%', false) AS is_video,
-                ep.uploaded_by_id, ep.uploaded_at, NULL::uuid AS inspection_version_id
+                ep.uploaded_by_id, ep.uploaded_at, NULL::uuid AS inspection_version_id, NULL::uuid AS external_engineer_id
            FROM equipment_photos ep WHERE ep.unit_id = $2
          UNION ALL
-         SELECT jp.stage, jp.id, jp.file_uri, jp.file_name, jp.media_type = 'VIDEO', jp.uploaded_by_id, jp.uploaded_at, NULL
+         SELECT jp.stage, jp.id, jp.file_uri, jp.file_name, jp.media_type = 'VIDEO', jp.uploaded_by_id, jp.uploaded_at, NULL, NULL
            FROM job_photos jp WHERE jp.job_id = $1
          UNION ALL
-         SELECT 'INSPECTION', m.id, m.file_uri, m.file_name, m.media_type = 'VIDEO', m.uploaded_by_id, m.uploaded_at, m.version_id
-           FROM br03_inspection_media m WHERE m.job_id = $1)
+         SELECT 'INSPECTION', m.id, m.file_uri, m.file_name, m.media_type = 'VIDEO', m.uploaded_by_id, m.uploaded_at, m.version_id, NULL
+           FROM br03_inspection_media m WHERE m.job_id = $1
+         UNION ALL
+         -- 062: photos Purchase entered for the external engineer (uploaded_by = the Purchase user who typed it)
+         SELECT 'EXTERNAL', w.id, w.file_uri, w.file_name, w.media_type = 'VIDEO', w.recorded_by_id, w.recorded_at, NULL,
+                w.external_engineer_id
+           FROM br02_external_work_entries w WHERE w.job_id = $1 AND w.entry_kind = 'PHOTO')
        SELECT p.stage, p.id, p.file_uri, p.file_name, CASE WHEN p.is_video THEN 'VIDEO' ELSE 'PHOTO' END AS media_type,
               p.uploaded_by_id, e.full_name AS uploaded_by_name, p.uploaded_at, p.inspection_version_id,
+              xe.full_name AS external_engineer_name,
               (p.file_uri ~ '^/api/uploads/[0-9a-f-]{36}$') AS viewable
          FROM p LEFT JOIN employees e ON e.id = p.uploaded_by_id
-        ORDER BY array_position(ARRAY['UNIT','CUSTODY','INSPECTION','REPAIR'], p.stage), p.uploaded_at, p.id`,
+         LEFT JOIN br02_external_engineers xe ON xe.id = p.external_engineer_id
+        ORDER BY array_position(ARRAY['UNIT','CUSTODY','INSPECTION','EXTERNAL','REPAIR'], p.stage), p.uploaded_at, p.id`,
       [jobId, j.rows[0].unit_id]);
     // viewable also needs the bytes to still exist (pre-046 uploads lost with a redeploy answer 404)
     const idOf = (uri: string) => uri.slice('/api/uploads/'.length);
     const stored = await storedUploadIds(this.pg, r.rows.filter((p) => p.viewable).map((p) => idOf(p.file_uri)));
-    return r.rows.map((p) => ({ ...p, viewable: p.viewable && stored.has(idOf(p.file_uri)) }));
+    return r.rows.map(({ external_engineer_id: _x, ...p }) => ({ ...p, viewable: p.viewable && stored.has(idOf(p.file_uri)) }));
   }
 
   private async loadReport(client: PoolClient, reportId: string, actor: Actor) {

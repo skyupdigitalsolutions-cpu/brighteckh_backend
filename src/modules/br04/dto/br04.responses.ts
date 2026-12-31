@@ -79,9 +79,25 @@ export class QuoteRevisionWithLines extends Br04CustomerQuoteRevisionsRow {
 }
 
 /** GET /quotes/:id — customer quote with every revision and its lines. */
+/** What the customer asked for (inward unit). Client feedback 31 Dec 2026: the customer quote describes this, never the engineer's parts. */
+export class QuoteCustomerRequest {
+  @ApiProperty({ format: 'uuid' }) job_id!: string;
+  @ApiProperty() job_number!: string;
+  @ApiProperty({ nullable: true, type: String, description: 'Fault reported by the customer at inward' }) reported_fault!: string | null;
+  @ApiProperty({ nullable: true, type: String }) assembly_name!: string | null;
+  @ApiProperty({ nullable: true, type: String }) observed_make!: string | null;
+  @ApiProperty({ nullable: true, type: String }) observed_model!: string | null;
+  @ApiProperty({ nullable: true, type: String }) serial_number!: string | null;
+  @ApiProperty({ nullable: true, type: String }) customer_dc_number!: string | null;
+  @ApiProperty({ example: 'Repair of AC drive 7.5 kW (S/N X123) — reported fault: no output', description: 'Default first quote line' })
+  suggested_line_description!: string;
+}
+
 export class QuoteDetail extends Br04CustomerQuotesRow {
   @ApiProperty({ type: [QuoteRevisionWithLines], description: 'Ordered by revision_no' })
   revisions!: QuoteRevisionWithLines[];
+  @ApiProperty({ type: QuoteCustomerRequest, nullable: true, description: "The customer's ask (inward unit); never the engineer's material request" })
+  customer_request!: QuoteCustomerRequest | null;
 }
 
 /** POST /jobs/:id/rfqs — the new RFQ with the lines created from the chosen shortages. */

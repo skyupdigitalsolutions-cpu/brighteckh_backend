@@ -217,3 +217,126 @@ export class ExternalEngineerPage {
   @ApiProperty() page!: number;
   @ApiProperty() page_size!: number;
 }
+
+// ------------------------------------------------------------------ external engineer work entered by Purchase (062)
+export const EXTERNAL_WORK_KINDS = ['INSPECTION', 'MATERIAL_NEED', 'REPAIR_RESULT', 'PHOTO'] as const;
+export const INSPECTION_OUTCOMES = ['REPAIR_REQUIRED', 'NO_FAULT_FOUND', 'NOT_REPAIRABLE', 'EXTERNAL_REPAIR_REQUIRED', 'FURTHER_INSPECTION_REQUIRED'];
+const isKind = (k: string) => (o: { entry_kind?: string }) => o.entry_kind === k;
+
+export class CreateExternalWorkDto {
+  @ApiProperty({ enum: EXTERNAL_WORK_KINDS })
+  @IsNotBlank({ message: 'Entry type is required.' }) @IsIn([...EXTERNAL_WORK_KINDS], { message: 'Entry type is not valid.' }) entry_kind!: string;
+
+  @ApiPropertyOptional({ maxLength: 4000, description: 'INSPECTION: findings · MATERIAL_NEED: part description · REPAIR_RESULT: work performed · PHOTO: caption (optional)' })
+  @ValidateIf((o) => o.entry_kind !== 'PHOTO')
+  @IsNotBlank({ message: 'Details are required.' }) @IsString() @MaxLength(4000) description?: string;
+
+  @ApiPropertyOptional({ enum: INSPECTION_OUTCOMES, description: 'INSPECTION only (the BR-03 outcomes)' })
+  @ValidateIf(isKind('INSPECTION'))
+  @IsNotBlank({ message: 'Inspection outcome is required.' }) @IsIn(INSPECTION_OUTCOMES, { message: 'Inspection outcome is not valid.' })
+  inspection_outcome?: string;
+
+  @ApiPropertyOptional({ maxLength: 2000, description: 'REPAIR_RESULT only' })
+  @IsOptional() @IsString() @MaxLength(2000) root_cause?: string;
+  @ApiPropertyOptional({ maxLength: 2000, description: 'REPAIR_RESULT only' })
+  @IsOptional() @IsString() @MaxLength(2000) parts_replaced_summary?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'MATERIAL_NEED only: the Item Master item, when the part is catalogued' })
+  @IsOptional() @IsUUID('4', { message: 'Item is not valid.' }) item_id?: string;
+  @ApiPropertyOptional({ example: 2, description: 'MATERIAL_NEED only' })
+  @ValidateIf(isKind('MATERIAL_NEED'))
+  @Type(() => Number) @Min(0.0001, { message: 'Quantity must be more than 0.' }) quantity?: number;
+  @ApiPropertyOptional({ example: 'NOS', maxLength: 18, description: 'MATERIAL_NEED only' })
+  @ValidateIf(isKind('MATERIAL_NEED'))
+  @IsNotBlank({ message: 'UoM is required.' }) @IsString() @MaxLength(18) uom?: string;
+
+  @ApiPropertyOptional({ example: '/api/uploads/00000000-0000-4000-8000-000000000000', description: 'PHOTO only: POST /uploads first' })
+  @ValidateIf(isKind('PHOTO'))
+  @IsNotBlank({ message: 'Photo is required.' }) @Matches(/^\/api\/uploads\/[0-9a-f-]{36}$/, { message: 'Upload the photo first.' }) file_uri?: string;
+  @ApiPropertyOptional({ maxLength: 255, description: 'PHOTO only' })
+  @ValidateIf(isKind('PHOTO'))
+  @IsNotBlank({ message: 'File name is required.' }) @IsString() @MaxLength(255) file_name?: string;
+  @ApiPropertyOptional({ enum: ['PHOTO', 'VIDEO'], description: 'PHOTO only (default PHOTO)' })
+  @IsOptional() @IsIn(['PHOTO', 'VIDEO']) media_type?: string;
+}
+
+export class ExternalWorkEntry {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ format: 'uuid' }) outsourcing_id!: string;
+  @ApiProperty({ format: 'uuid' }) job_id!: string;
+  @ApiProperty({ format: 'uuid' }) external_engineer_id!: string;
+  @ApiProperty() external_engineer_name!: string;
+  @ApiProperty() external_engineer_code!: string;
+  @ApiProperty({ enum: EXTERNAL_WORK_KINDS }) entry_kind!: string;
+  @ApiProperty({ nullable: true, type: String }) description!: string | null;
+  @ApiProperty({ nullable: true, type: String }) inspection_outcome!: string | null;
+  @ApiProperty({ nullable: true, type: String }) root_cause!: string | null;
+  @ApiProperty({ nullable: true, type: String }) parts_replaced_summary!: string | null;
+  @ApiProperty({ nullable: true, type: String, format: 'uuid' }) item_id!: string | null;
+  @ApiProperty({ nullable: true, type: String }) item_code!: string | null;
+  @ApiProperty({ nullable: true, type: String }) item_name!: string | null;
+  @ApiProperty({ nullable: true, type: String, description: 'decimal string' }) quantity!: string | null;
+  @ApiProperty({ nullable: true, type: String }) uom!: string | null;
+  @ApiProperty({ nullable: true, type: String }) file_uri!: string | null;
+  @ApiProperty({ nullable: true, type: String }) file_name!: string | null;
+  @ApiProperty({ nullable: true, type: String, enum: ['PHOTO', 'VIDEO'] }) media_type!: string | null;
+  @ApiProperty({ format: 'uuid' }) recorded_by_id!: string;
+  @ApiProperty({ nullable: true, type: String, description: 'the Purchase user who entered it' }) recorded_by_name!: string | null;
+  @ApiProperty({ format: 'date-time' }) recorded_at!: string;
+}
+
+export class ExternalWorkList {
+  @ApiProperty({ format: 'uuid' }) outsourcing_id!: string;
+  @ApiProperty({ nullable: true, type: String, format: 'uuid' }) external_engineer_id!: string | null;
+  @ApiProperty({ nullable: true, type: String }) external_engineer_name!: string | null;
+  @ApiProperty({ description: 'false = no named external engineer, or the send-out / job is closed: nothing can be added' }) can_record!: boolean;
+  @ApiProperty({ nullable: true, type: String, description: 'why entries cannot be added (plain sentence)' }) record_blocker!: string | null;
+  @ApiProperty({ type: [ExternalWorkEntry], description: 'oldest first' }) entries!: ExternalWorkEntry[];
+}
+
+// ------------------------------------------------------------------ Management: work done by internal vs external engineers (062)
+export class EngineerWorkQueryDto {
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'From (YYYY-MM-DD, company timezone, inclusive). Default: first day of this month.' })
+  @IsOptional() @Matches(DATE_RE, { message: 'From must be a date (YYYY-MM-DD).' }) from?: string;
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'To (YYYY-MM-DD, inclusive). Default: today.' })
+  @IsOptional() @Matches(DATE_RE, { message: 'To must be a date (YYYY-MM-DD).' }) to?: string;
+}
+
+export class EngineerWorkRow {
+  @ApiProperty({ enum: ['INTERNAL', 'EXTERNAL'] }) kind!: string;
+  @ApiProperty({ nullable: true, type: String, format: 'uuid', description: 'employee id (INTERNAL) / external engineer id (EXTERNAL); null = vendor send-out with no named engineer' })
+  engineer_id!: string | null;
+  @ApiProperty({ nullable: true, type: String }) engineer_code!: string | null;
+  @ApiProperty() engineer_name!: string;
+  @ApiProperty({ nullable: true, type: String, description: 'EXTERNAL: their vendor' }) vendor_name!: string | null;
+  @ApiProperty({ description: 'false = inactive / suspended now (still counted for the period)' }) is_active!: boolean;
+  @ApiProperty({ type: 'integer' }) completed_jobs!: number;
+}
+
+export class EngineerWorkJob {
+  @ApiProperty({ format: 'uuid' }) job_id!: string;
+  @ApiProperty() job_number!: string;
+  @ApiProperty({ nullable: true, type: String }) customer_name!: string | null;
+  @ApiProperty({ enum: ['INTERNAL', 'EXTERNAL'] }) kind!: string;
+  @ApiProperty({ nullable: true, type: String, format: 'uuid' }) engineer_id!: string | null;
+  @ApiProperty() engineer_name!: string;
+  @ApiProperty({ format: 'date-time', description: 'INTERNAL: first technical handoff · EXTERNAL: received back from the external engineer' })
+  completed_at!: string;
+}
+
+export class EngineerWorkTotals {
+  @ApiProperty({ type: 'integer' }) internal!: number;
+  @ApiProperty({ type: 'integer' }) external!: number;
+  @ApiProperty({ type: 'integer' }) all!: number;
+}
+
+export class EngineerWorkSummary {
+  @ApiProperty({ example: '2026-12-01' }) from!: string;
+  @ApiProperty({ example: '2026-12-31' }) to!: string;
+  @ApiProperty() basis!: string;
+  @ApiProperty({ type: EngineerWorkTotals }) totals!: EngineerWorkTotals;
+  @ApiProperty({ type: [EngineerWorkRow], description: 'INTERNAL first, then EXTERNAL; most completed first; active engineers with 0 included' })
+  rows!: EngineerWorkRow[];
+  @ApiProperty({ type: [EngineerWorkJob], description: 'the completed jobs behind the counts, newest first (max 500)' }) jobs!: EngineerWorkJob[];
+  @ApiProperty({ description: 'true = more than 500 jobs; the counts are complete, the list is not' }) jobs_truncated!: boolean;
+}

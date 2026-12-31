@@ -1067,6 +1067,12 @@ describe('Job lifecycle integrity (BR-02 -> BR-07)', () => {
       const h = ok(await api('post', `/jobs/${s.job}/technical-handoff`, E(), { note: 'ready' }));
       expect((await ns()).primary).toMatchObject({ key: 'RELEASE_FOR_DISPATCH', role: 'PURCHASE' });
       expect(h.test_run_id).toBe(t5);
+      // 062: Management's work-done breakdown counts this job once, as INTERNAL work of the engineer who handed it off (today)
+      fails(await api('get', '/management/engineer-work', P()), 403);
+      const work = ok(await api('get', '/management/engineer-work', f.mgmt));
+      expect(work.jobs.find((j: any) => j.job_id === s.job)).toMatchObject({ kind: 'INTERNAL', engineer_id: E() });
+      expect(work.rows.find((r: any) => r.kind === 'INTERNAL' && r.engineer_id === E()).completed_jobs).toBeGreaterThanOrEqual(1);
+      expect(work.totals.all).toBe(work.totals.internal + work.totals.external);
       ok(await api('post', `/jobs/${s.job}/dispatch-release`, P(), { note: 'release' }));
       fails(await api('post', `/jobs/${s.job}/dispatch-release`, P(), {}), 400, /already dispatch-released/);
       expect((await ns()).primary).toMatchObject({ key: 'ADD_TO_DISPATCH', href: '/p/dispatch' });

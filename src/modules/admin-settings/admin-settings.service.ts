@@ -15,6 +15,9 @@ import {
   TestSlaTargetDto, WarrantyTermDto, WarrantyTermsQueryDto, WorkingHoursDto,
 } from './admin-settings.dto';
 
+/** 061: the SAC of every service / repair invoice line (fixed; see br08_build_invoice). */
+export const SERVICE_SAC = '998732';
+
 interface Actor { id: string; role: string; companyId: string }
 type Tab = typeof SETTINGS_TABS[number];
 
@@ -253,11 +256,14 @@ export class AdminSettingsService {
         const before = (await c.query(
           `SELECT * FROM br08_gst_rate_config WHERE is_active AND COALESCE(quote_line_type,'*')=COALESCE($1::varchar,'*') FOR UPDATE`,
           [dto.quote_line_type])).rows[0];
-        const hsn = dto.hsn_sac !== undefined ? dto.hsn_sac : (before?.hsn_sac ?? null);
-        // Same rule as the DB check (026): only the PRODUCT_SALE row may have no HSN / SAC (item HSN applies).
-        if (hsn == null && dto.quote_line_type !== 'PRODUCT_SALE') {
-          throw new BadRequestException('HSN / SAC code is required (only the product-sale rate may leave it empty).');
+        // 061: service / repair rows always carry SAC 998732 (fixed, never asked); only the PRODUCT_SALE row takes an HSN,
+        // and it may leave it empty (the item's HSN applies, 026).
+        const product = dto.quote_line_type === 'PRODUCT_SALE';
+        const sent = dto.hsn_sac === undefined ? undefined : (dto.hsn_sac?.trim() || null);
+        if (!product && sent != null && sent !== SERVICE_SAC) {
+          throw new BadRequestException(`Service SAC is fixed at ${SERVICE_SAC}; only the product-sale rate takes an HSN code.`);
         }
+        const hsn = !product ? SERVICE_SAC : sent !== undefined ? sent : (before?.hsn_sac ?? null);
         if (before) await c.query(`UPDATE br08_gst_rate_config SET is_active=false WHERE id=$1`, [before.id]);
         const after = (await c.query(
           `INSERT INTO br08_gst_rate_config(quote_line_type,hsn_sac,cgst_rate,sgst_rate,igst_rate,is_active)

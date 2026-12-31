@@ -4,7 +4,8 @@ import type { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
 import { likeTerm, paging } from '../purchase-desk/purchase-desk.service';
 import {
-  CancelOutsourcingDto, CreateExternalEngineerDto, CreateOutsourcingDto, ExternalEngineerListQueryDto, OUTSOURCE_STATUSES,
+  CancelOutsourcingDto, CreateExternalEngineerDto, CreateExternalWorkDto, CreateOutsourcingDto, EngineerWorkQueryDto,
+  ExternalEngineerListQueryDto, OUTSOURCE_STATUSES,
   OutsourcingListQueryDto, OutsourcingProgressDto, ReceiveOutsourcingDto, ShipOutsourcingDto, UpdateExternalEngineerDto, VendorInvoiceDto,
 } from './dto/outsourcing.dto';
 
@@ -280,6 +281,147 @@ export class OutsourcingService {
       } catch (e) { this.mapEngineerErr(e); }
     });
     return this.getEngineer(id, actor);
+  }
+
+
+  // ---------------------------------------------------------------- external engineer work entered by Purchase (062)
+  private workSelect = `
+    SELECT w.id, w.outsourcing_id, w.job_id, w.external_engineer_id, xe.full_name AS external_engineer_name,
+           xe.engineer_code AS external_engineer_code, w.entry_kind, w.description, w.inspection_outcome, w.root_cause,
+           w.parts_replaced_summary, w.item_id, im.item_code, im.standard_name AS item_name,
+           CASE WHEN w.quantity IS NULL THEN NULL ELSE trim_scale(w.quantity)::text END AS quantity, w.uom,
+           w.file_uri, w.file_name, w.media_type, w.recorded_by_id, e.full_name AS recorded_by_name, w.recorded_at
+      FROM br02_external_work_entries w
+      JOIN br02_external_engineers xe ON xe.id = w.external_engineer_id
+      LEFT JOIN fdn_item_master im ON im.id = w.item_id
+      LEFT JOIN employees e ON e.id = w.recorded_by_id`;
+
+  /** Plain reason no work can be added to this send-out (same order as the 062 guard), else null. */
+  private workBlocker(o: { external_engineer_id: string | null; status: string; job_status: string }): string | null {
+    if (!o.external_engineer_id) return 'This send-out has no named external engineer, so there is no one to record work for.';
+    if (o.status === 'CANCELLED') return 'This send-out was cancelled, so no work can be recorded on it.';
+    if (o.job_status === 'CLOSED' || o.job_status === 'CANCELLED') return `This job is ${o.job_status.toLowerCase()}, so no work can be recorded on it.`;
+    return null;
+  }
+
+  async listWork(id: string, actor: Actor) {
+    const o = (await this.pg.query(
+      `SELECT o.id, o.company_id, o.external_engineer_id, o.status, sj.status AS job_status, xe.full_name AS external_engineer_name
+         FROM br02_job_outsourcings o JOIN service_jobs sj ON sj.id = o.job_id
+         LEFT JOIN br02_external_engineers xe ON xe.id = o.external_engineer_id WHERE o.id=$1`, [id])).rows[0];
+    if (!o) throw new NotFoundException('Send-out not found.');
+    if (o.company_id !== actor.companyId) throw new ForbiddenException('This send-out belongs to another company.');
+    const rows = (await this.pg.query(`${this.workSelect} WHERE w.outsourcing_id=$1 ORDER BY w.recorded_at, w.id`, [id])).rows;
+    const blocker = actor.role === 'PURCHASE' ? this.workBlocker(o) : 'Only Purchase records an external engineer\'s work.';
+    return {
+      outsourcing_id: o.id, external_engineer_id: o.external_engineer_id, external_engineer_name: o.external_engineer_name ?? null,
+      can_record: blocker == null, record_blocker: blocker, entries: rows,
+    };
+  }
+
+  async recordWork(id: string, dto: CreateExternalWorkDto, actor: Actor) {
+    await this.tx(async (c) => {
+      const o = await this.lock(c, id, actor);
+      const job = (await c.query(`SELECT status FROM service_jobs WHERE id=$1`, [o.job_id])).rows[0];
+      const blocker = this.workBlocker({ external_engineer_id: o.external_engineer_id, status: o.status, job_status: job?.status });
+      if (blocker) throw new BadRequestException(blocker);
+      const k = dto.entry_kind;
+      if (dto.item_id) {
+        const it = (await c.query(`SELECT id FROM fdn_item_master WHERE id=$1`, [dto.item_id])).rows[0];
+        if (!it) throw new BadRequestException('Item not found.');
+      }
+      const row = (await c.query(
+        `INSERT INTO br02_external_work_entries(company_id, outsourcing_id, job_id, external_engineer_id, entry_kind, description,
+           inspection_outcome, root_cause, parts_replaced_summary, item_id, quantity, uom, file_uri, file_name, media_type, recorded_by_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+        [actor.companyId, o.id, o.job_id, o.external_engineer_id, k, dto.description?.trim() || null,
+          k === 'INSPECTION' ? dto.inspection_outcome : null,
+          k === 'REPAIR_RESULT' ? dto.root_cause?.trim() || null : null,
+          k === 'REPAIR_RESULT' ? dto.parts_replaced_summary?.trim() || null : null,
+          k === 'MATERIAL_NEED' ? dto.item_id ?? null : null,
+          k === 'MATERIAL_NEED' ? dto.quantity : null,
+          k === 'MATERIAL_NEED' ? dto.uom?.trim() : null,
+          k === 'PHOTO' ? dto.file_uri : null, k === 'PHOTO' ? dto.file_name?.trim() : null,
+          k === 'PHOTO' ? (dto.media_type ?? 'PHOTO') : null, actor.id])).rows[0];
+      await c.query(
+        `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+         VALUES ($1,$2,'br02_external_work_entries',$3,'BR02_EXTERNAL_WORK_RECORDED',NULL,$4)`,
+        [actor.companyId, actor.id, row.id, { ...row, job_id: o.job_id, outsourcing_id: o.id }]);
+    });
+    return this.listWork(id, actor);
+  }
+
+  // ---------------------------------------------------------------- Management: work done, internal vs external (062)
+  /**
+   * Completed repair work per engineer in a date range (company timezone, inclusive). One count per job, never twice:
+   *  - EXTERNAL = the job came back from an external send-out (status RECEIVED_BACK, latest one per job), dated by received_at,
+   *    attributed to the send-out's named external engineer (no name = the vendor, engineer_id null).
+   *  - INTERNAL = any other job with a BR-07 technical handoff (test passed + handed off by the engineer), dated by the job's
+   *    first handoff, attributed to the engineer who handed it off.
+   */
+  async engineerWork(q: EngineerWorkQueryDto, actor: Actor) {
+    const d = (await this.pg.query(
+      `SELECT br08_local_today($1)::text AS today, date_trunc('month', br08_local_today($1))::date::text AS month_start,
+              br08_company_tz($1) AS tz`, [actor.companyId])).rows[0];
+    const from = q.from ?? d.month_start, to = q.to ?? d.today;
+    if (from > to) throw new BadRequestException('From must be on or before To.');
+    const done = `
+      WITH ext AS (
+        SELECT DISTINCT ON (o.job_id) o.job_id, 'EXTERNAL'::text AS kind, o.external_engineer_id AS engineer_id,
+               COALESCE(xe.full_name, o.vendor_name_snapshot || ' (no named engineer)') AS engineer_name, o.received_at AS completed_at
+          FROM br02_job_outsourcings o LEFT JOIN br02_external_engineers xe ON xe.id = o.external_engineer_id
+         WHERE o.company_id = $1 AND o.status = 'RECEIVED_BACK'
+         ORDER BY o.job_id, o.received_at DESC),
+      int AS (
+        SELECT DISTINCT ON (h.job_id) h.job_id, 'INTERNAL'::text AS kind, h.engineer_id, e.full_name AS engineer_name,
+               h.handed_off_at AS completed_at
+          FROM br07_technical_handoffs h JOIN employees e ON e.id = h.engineer_id
+         WHERE h.company_id = $1 AND NOT EXISTS (SELECT 1 FROM ext WHERE ext.job_id = h.job_id)
+         ORDER BY h.job_id, h.handed_off_at),
+      done AS (
+        SELECT * FROM (SELECT * FROM ext UNION ALL SELECT * FROM int) x
+         WHERE (x.completed_at AT TIME ZONE $4)::date BETWEEN $2::date AND $3::date)`;
+    const args = [actor.companyId, from, to, d.tz];
+    const [counts, jobs, roster] = await Promise.all([
+      this.pg.query(`${done} SELECT kind, engineer_id, engineer_name, count(*)::int AS n FROM done GROUP BY 1,2,3`, args),
+      this.pg.query(
+        `${done} SELECT done.job_id, sj.job_number, c.customer_name, done.kind, done.engineer_id, done.engineer_name, done.completed_at
+           FROM done JOIN service_jobs sj ON sj.id = done.job_id
+           LEFT JOIN inward_receipts ir ON ir.id = sj.inward_id LEFT JOIN customers c ON c.id = ir.customer_id
+          ORDER BY done.completed_at DESC, done.job_id LIMIT 501`, args),
+      this.pg.query(
+        `SELECT 'INTERNAL' AS kind, e.id AS engineer_id, e.employee_code AS engineer_code, e.full_name AS engineer_name,
+                NULL::text AS vendor_name, e.is_active
+           FROM employees e WHERE e.company_id = $1 AND e.role_code = 'ENGINEER'
+         UNION ALL
+         SELECT 'EXTERNAL', x.id, x.engineer_code, x.full_name, s.legal_name, x.is_active
+           FROM br02_external_engineers x JOIN fdn_suppliers s ON s.id = x.vendor_id WHERE x.company_id = $1`, [actor.companyId]),
+    ]);
+    const key = (k: string, id: string | null, name: string) => `${k}:${id ?? 'vendor:' + name}`;
+    const n = new Map(counts.rows.map((r) => [key(r.kind, r.engineer_id, r.engineer_name), r]));
+    const rows: Array<Record<string, unknown> & { kind: string; completed_jobs: number; engineer_name: string }> = [];
+    for (const r of roster.rows) {
+      const k = key(r.kind, r.engineer_id, r.engineer_name);
+      const hit = n.get(k);
+      if (!hit && !r.is_active) continue;
+      rows.push({ ...r, completed_jobs: hit?.n ?? 0 });
+      n.delete(k);
+    }
+    for (const r of n.values()) {   // vendor send-outs with no named engineer
+      rows.push({ kind: r.kind, engineer_id: r.engineer_id, engineer_code: null, engineer_name: r.engineer_name, vendor_name: null,
+        is_active: true, completed_jobs: r.n });
+    }
+    rows.sort((a, b) => (a.kind === b.kind ? b.completed_jobs - a.completed_jobs || a.engineer_name.localeCompare(b.engineer_name)
+      : a.kind === 'INTERNAL' ? -1 : 1));
+    const internal = counts.rows.filter((r) => r.kind === 'INTERNAL').reduce((t, r) => t + r.n, 0);
+    const external = counts.rows.filter((r) => r.kind === 'EXTERNAL').reduce((t, r) => t + r.n, 0);
+    return {
+      from, to,
+      basis: 'One count per completed job. External = received back from an external engineer (or vendor) in the period. '
+        + 'Internal = every other job whose repair was tested and handed off by an internal engineer in the period (first handoff).',
+      totals: { internal, external, all: internal + external },
+      rows, jobs: jobs.rows.slice(0, 500), jobs_truncated: jobs.rows.length > 500,
+    };
   }
 
   // ---------------------------------------------------------------- reads

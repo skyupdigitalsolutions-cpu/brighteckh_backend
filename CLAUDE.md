@@ -222,8 +222,7 @@ with the client in the build session.
    `freight_charge` or `inspection_fee_pre_tax` is BLOCKED from invoicing (not silently dropped),
    and so is an authorisation whose amount ≠ quote-lines total (partial acceptance). Needs sign-off.
 2. ~~Unregistered (no-GSTIN) customers cannot be invoiced.~~ RESOLVED by migration 028: they get a non-GST CASH BILL (§4k).
-3. All quote line types use the default HSN 998732 @ 18%. MATERIAL lines (spare parts) may
-   need a goods HSN/rate — add rows to `br08_gst_rate_config` once Finance confirms.
+3. ~~MATERIAL lines may need a goods HSN~~ DECIDED 31 Dec 2026 (client): repair SAC is ALWAYS 998732 (migration 061, §4zf).
 4. Credit notes are full-value only for WARRANTY_FAILURE / INVOICE_CORRECTION. (029 adds the partial, line-based
    SALES_RETURN credit note + customer refunds for BR-12 returns, §4l.) Money reversed by a full credit note
    sits as unallocated customer credit on the receipt — refund / adjustment process undefined.
@@ -1232,7 +1231,7 @@ values frozen for legal reasons: an issued invoice keeps its own GSTIN / place o
   person (else name), destination = billing address, editable; warranty case: contact name / phone filled from the picked customer;
   Purchase job overview: contact / phone / GSTIN / address row; repair PO: payment terms from the chosen offer; sales-line sourcing:
   Supplier Master picker (sends `supplier_id`, fills the name, shows contact / GSTIN / terms); new repair quote: lines seeded from
-  the job's latest sent material request.
+  the job's latest sent material request (REPLACED 31 Dec 2026, §4zf: seeded from the customer's request).
 - Not changed (already carried): inward -> job, dispatch (address from the customer), invoice previews, PO -> GRN (outstanding qty),
   BR-12 return lines from the order, BR-13 lines from the GRN. Still searched again (minor): BR-12 / BR-13 drawers open from the list,
   not from the order / GRN page.
@@ -1588,6 +1587,41 @@ required / optional rule. Test: `test/date-bounds.e2e-spec.ts`. Decision B-164 (
   max today / now) | 'future' (min today / now) | 'none', merged with any screen `min` / `max`, and shows the plain error for a typed
   out-of-range value (`src/ui/dateBounds.ts`: `todayIst`, `nowIstMinute`, `dateLimits`). Raw date inputs set `min` / `max` from it.
 
+## 4zf. Client feedback 31 Dec 2026 — customer-scope repair quote, fixed service SAC, external engineer work (migrations 061 / 062)
+
+Tests: `test/external-engineer-work.e2e-spec.ts` (all three), `test/flow.e2e-spec.ts` (BR-07 handoff -> INTERNAL work count),
+`test/admin-settings.e2e-spec.ts` + `test/mandatory-admin.e2e-spec.ts` (SAC); UI `e2e/client-feedback-dec31.spec.ts`. Decisions B-8
+(decided), B-165..B-167.
+- **Customer-scope quote:** the customer quote presents WHAT THE CUSTOMER ASKED FOR. `GET /jobs/:id/customer-request` (PURCHASE / SALES /
+  MANAGEMENT / FINANCE) + `customer_request` on `GET /quotes/:id` = the inward unit's `reported_fault`, equipment model (`assemblies`),
+  observed make / model, serial, customer DC and `suggested_line_description` ("Repair of <model> (S/N …) — reported fault: …").
+  The new-quote builder seeds ONE REPAIR_SERVICE line from it (blank lines default to REPAIR_SERVICE); the engineer's material request
+  is shown to Purchase only as "Engineer's parts: internal, for costing only" and is never copied into lines. Sales view / preview and
+  the quote print show "Customer's request" / "Your request". Repair invoice lines carry NO part number (br08 `withReferences` REPAIR
+  branch; `br04_quote_line_part_number` is no longer read for customer documents). No DB rule ties quote lines to MR lines (never did).
+- **Service SAC fixed (061):** `br08_build_invoice` re-created from 033 with `'hsn_sac', '998732'` on every repair line (the rate row
+  for the line type, else the default row, still gives the GST RATE). CHECK `br08_gst_rate_service_sac_fixed` (NOT VALID: history kept)
+  = a service row (anything but PRODUCT_SALE) may only hold 998732; active rows were aligned. `PUT /admin/settings/gst-rates`: service
+  rows ignore an omitted / blank code and refuse any other ("Service SAC is fixed at 998732…"); only PRODUCT_SALE takes an HSN.
+  Admin › Company & tax shows "Service / repair SAC 998732" locked; repair invoice tables label the column SAC. Product HSN per item +
+  the early flag (§4z "Missing HSN") unchanged.
+- **External engineer work (062):** `br02_external_work_entries` (append-only, PURCHASE only via `br08_has_role`; guard
+  `br02_guard_external_work`): entry_kind INSPECTION (description + BR-03 outcome) / MATERIAL_NEED (description + qty + UoM, optional
+  Item Master item) / REPAIR_RESULT (work performed + root cause + parts replaced) / PHOTO (a same-company `/api/uploads/<id>`). Keyed to a
+  send-out that NAMES an external engineer (`external_engineer_id` must equal the send-out's), not CANCELLED, job not CLOSED / CANCELLED;
+  allowed while the job is OUTSOURCED (it is not a BR-03 / BR-07 table, so `br02_job_work_blocker` doesn't apply). `GET|POST
+  /outsourcings/:id/work-entries` (GET also MANAGEMENT; `can_record` / `record_blocker`); audit `BR02_EXTERNAL_WORK_RECORDED` (after_state
+  job_id). Photos also appear in `GET /jobs/:id/photos` as stage EXTERNAL with `external_engineer_name`. Records only (B-166): no MR /
+  RFQ, no BR-03 report, the internal engineer still reports / tests / hands off after the receive-back. Internal engineers unchanged.
+  UI: "External engineer work · <name>" section inside the send-out view (job Repair & test card + Outsourced drawer), with Record
+  inspection / Add material needed / Record repair result / Add photo drawers.
+- **Management work done:** `GET /management/engineer-work?from=&to=` (MANAGEMENT; default this month to today, company timezone,
+  inclusive): totals internal / external / all, `rows` per engineer (INTERNAL employees with role ENGINEER, EXTERNAL `br02_external_engineers`;
+  active ones with 0 included; vendor send-outs with no named engineer as an extra EXTERNAL row), `jobs` (max 500, `jobs_truncated`),
+  `basis`. One count per job (B-167): EXTERNAL = latest RECEIVED_BACK send-out (received_at); INTERNAL = every other job's first
+  `br07_technical_handoffs` row. UI: Management › Jobs › "Engineer work" (`/mg/jobs/engineer-work`, From / To) + Overview card "Work done
+  this month".
+
 ## 4e. Working calendar — migration 012, src/modules/calendar
 
 Client-confirmed: both companies Mon–Sat; Mon–Fri 09:30–18:30, Sat 09:30–16:00; lunch
@@ -1620,7 +1654,8 @@ them = rework:
   **types final customer price manually**. Store reference + procurement offer; hide
   supplier cost from customer.
 - Valid supplier quote: Purchase marks valid manually (supplier only quotes what was asked).
-- Assembly quotation: **full component breakup** shown to customer.
+- ~~Assembly quotation: full component breakup shown to customer.~~ SUPERSEDED 31 Dec 2026 (client): the customer quote presents
+  what the customer asked for (§4zf); the engineer's parts stay internal to Purchase.
 - RFQ: **separate enquiry per job** (no cross-job grouping).
 - Invoice after customer PO, travels with material at delivery; **30-day credit**
   (per-customer, default 30); dispatch allowed before payment.

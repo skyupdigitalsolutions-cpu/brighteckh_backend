@@ -215,13 +215,9 @@ export class Br08Service {
         `SELECT j.id AS job_id, j.job_number, r.customer_dc_number
            FROM service_jobs j LEFT JOIN LATERAL br02_job_customer_refs(j.id) r ON true
           WHERE j.id = ANY($1::uuid[]) ORDER BY j.job_number`, [jobIds])).rows;
-      const qlIds = lines.map((l) => l.source_quote_line_id).filter(Boolean);
-      const parts = new Map((await this.pg.query(
-        `SELECT q.id, p.part_number, p.part_source FROM unnest($1::uuid[]) q(id) LEFT JOIN LATERAL br04_quote_line_part_number(q.id) p ON true`,
-        [qlIds])).rows.map((r) => [r.id, r]));
-      return { ...d, customer_dc_refs: dcRefs,
-        lines: lines.map((l) => ({ ...l, part_number: parts.get(l.source_quote_line_id)?.part_number ?? null,
-          part_source: parts.get(l.source_quote_line_id)?.part_source ?? null })) };
+      // Client feedback 31 Dec 2026: a repair customer document shows the work the customer asked for, never the engineer's
+      // parts or the supplier's part numbers (those stay internal to Purchase). So repair lines carry no part number.
+      return { ...d, customer_dc_refs: dcRefs, lines: lines.map((l) => ({ ...l, part_number: null, part_source: null })) };
     }
     void salesOrderId;
     const key = d.sales_lines ? 'sales_lines' : 'lines';

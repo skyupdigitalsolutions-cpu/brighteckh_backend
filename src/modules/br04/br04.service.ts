@@ -752,6 +752,35 @@ export class Br04Service {
       );
       return { ...rev, lines: lines.rows };
     }));
-    return { ...quote.rows[0], revisions: withLines };
+    return { ...quote.rows[0], revisions: withLines, customer_request: await this.customerRequest(quote.rows[0].job_id) };
+  }
+
+  /**
+   * Client feedback 31 Dec 2026: the customer quote presents WHAT THE CUSTOMER ASKED FOR. The ask lives on the inward unit
+   * (reported fault, equipment model, make / model / serial, customer DC). The engineer's material request is internal to
+   * Purchase (RFQ / PO / costing) and is never returned here. `suggested_line_description` = the default first quote line.
+   */
+  async getCustomerRequest(jobId: string, actor: Actor) {
+    const j = (await this.pg.query(`SELECT company_id FROM service_jobs WHERE id=$1`, [jobId])).rows[0];
+    if (!j) throw new NotFoundException('Job not found.');
+    if (j.company_id !== actor.companyId) throw new ForbiddenException('This job belongs to another company.');
+    return this.customerRequest(jobId);
+  }
+
+  async customerRequest(jobId: string) {
+    const r = (await this.pg.query(
+      `SELECT sj.id AS job_id, sj.job_number, u.reported_fault, a.assembly_name, u.observed_make, u.observed_model, u.serial_number,
+              ir.customer_dc_number
+         FROM service_jobs sj
+         LEFT JOIN inward_equipment_units u ON u.id = sj.unit_id
+         LEFT JOIN inward_equipment_groups g ON g.id = u.group_id
+         LEFT JOIN assemblies a ON a.id = g.assembly_id
+         LEFT JOIN inward_receipts ir ON ir.id = sj.inward_id
+        WHERE sj.id = $1`, [jobId])).rows[0];
+    if (!r) return null;
+    const equipment = r.assembly_name || [r.observed_make, r.observed_model].filter(Boolean).join(' ') || 'equipment';
+    const serial = r.serial_number ? ` (S/N ${r.serial_number})` : '';
+    const fault = (r.reported_fault ?? '').trim();
+    return { ...r, suggested_line_description: `Repair of ${equipment}${serial}${fault ? ` — reported fault: ${fault}` : ''}` };
   }
 }

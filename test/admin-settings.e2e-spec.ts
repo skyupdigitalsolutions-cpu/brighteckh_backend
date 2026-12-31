@@ -180,14 +180,16 @@ describe('Admin settings (027)', () => {
     if (n.doc_prefix) expect(inv.next_number).toBe(`${n.doc_prefix}/${inv.latest_number ? Number(inv.latest_number.split('/')[1]) + 1 : 1}/${n.fiscal_year.slice(2, 4)}-${n.fiscal_year.slice(5, 7)}`);
   });
 
-  it('global GST rate: replaces the active row, CGST = SGST = IGST/2, odd split rejected', async () => {
-    fails(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', hsn_sac: '996511', igst_rate: 0.01 }), 400);
-    fails(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', igst_rate: 18 }), 400); // no HSN/SAC: DB rule
-    let rows = ok<any[]>(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', hsn_sac: '996511', igst_rate: 12 }));
-    expect(rows.find((r) => r.quote_line_type === 'FREIGHT')).toMatchObject({ hsn_sac: '996511', cgst_rate: '6.00', sgst_rate: '6.00', igst_rate: '12.00' });
-    rows = ok<any[]>(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', igst_rate: 18 }));
+  it('global GST rate: replaces the active row, CGST = SGST = IGST/2, odd split rejected; service SAC fixed at 998732 (061)', async () => {
+    fails(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', igst_rate: 0.01 }), 400);
+    // 061: a service row can't take another code; no code = 998732
+    fails(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', hsn_sac: '996511', igst_rate: 12 }), 400,
+      /Service SAC is fixed at 998732/);
+    let rows = ok<any[]>(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', igst_rate: 12 }));
+    expect(rows.find((r) => r.quote_line_type === 'FREIGHT')).toMatchObject({ hsn_sac: '998732', cgst_rate: '6.00', sgst_rate: '6.00', igst_rate: '12.00' });
+    rows = ok<any[]>(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', hsn_sac: '998732', igst_rate: 18 }));
     expect(rows.filter((r) => r.quote_line_type === 'FREIGHT')).toHaveLength(1);
-    expect(rows.find((r) => r.quote_line_type === 'FREIGHT')).toMatchObject({ hsn_sac: '996511', igst_rate: '18.00' });
+    expect(rows.find((r) => r.quote_line_type === 'FREIGHT')).toMatchObject({ hsn_sac: '998732', igst_rate: '18.00' });
   });
 
   it('global test-start SLA per priority', async () => {

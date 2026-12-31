@@ -94,7 +94,7 @@ export class CatalogueItem {
 
 /** GET /jobs/:id/photos row (046). */
 export class JobPhotoRow {
-  @ApiProperty({ enum: ['UNIT', 'CUSTODY', 'INSPECTION', 'REPAIR'] }) stage!: string;
+  @ApiProperty({ enum: ['UNIT', 'CUSTODY', 'INSPECTION', 'EXTERNAL', 'REPAIR'], description: 'EXTERNAL = entered by Purchase for the external engineer (062)' }) stage!: string;
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ description: '"/api/uploads/<id>" for a server upload: GET it with the bearer token' }) file_uri!: string;
   @ApiProperty() file_name!: string;
@@ -104,6 +104,8 @@ export class JobPhotoRow {
   @ApiProperty({ format: 'date-time' }) uploaded_at!: string;
   @ApiProperty({ nullable: true, type: String, format: 'uuid', description: 'INSPECTION only: the report version' })
   inspection_version_id!: string | null;
+  @ApiProperty({ nullable: true, type: String, description: 'EXTERNAL only: the external engineer the photo is attributed to (uploaded_by = the Purchase user who entered it)' })
+  external_engineer_name!: string | null;
   @ApiProperty({ description: 'false = the reference is not a server upload (never uploaded); nothing to show' }) viewable!: boolean;
 }
 

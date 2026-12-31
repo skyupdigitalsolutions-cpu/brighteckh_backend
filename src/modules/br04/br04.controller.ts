@@ -5,7 +5,7 @@ import {
   Br04ShortageSourcesRow, Br04SupplierOfferLinesRow,
 } from '../../common/swagger/rows.generated';
 import {
-  OfferRecorded, QuoteDetail, QuoteWithRevision, RfqDetail, RfqWithLines, StockCheckWithLines,
+  OfferRecorded, QuoteCustomerRequest, QuoteDetail, QuoteWithRevision, RfqDetail, RfqWithLines, StockCheckWithLines,
 } from './dto/br04.responses';
 import { ApiAuth, ApiStdErrors } from '../../common/swagger/api-docs';
 import { Br04Service } from './br04.service';
@@ -117,6 +117,14 @@ export class Br04Controller {
   @ApiOkResponse({ type: [Br04CustomerQuotesRow] })
   getQuotes(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
     return this.svc.getQuotes(id, actor);
+  }
+
+  @Get('jobs/:id/customer-request')
+  @Roles(Role.PURCHASE, Role.SALES, Role.MANAGEMENT, Role.FINANCE)
+  @ApiOperation({ summary: "What the customer asked for (inward unit: reported fault, equipment, serial, DC) + the default first quote line. The customer quote describes this, never the engineer's material request." })
+  @ApiOkResponse({ type: QuoteCustomerRequest })
+  getCustomerRequest(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: Actor) {
+    return this.svc.getCustomerRequest(id, actor);
   }
 
   @Get('quotes/:id')

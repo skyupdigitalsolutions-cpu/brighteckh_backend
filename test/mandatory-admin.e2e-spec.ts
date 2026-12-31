@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import request from 'supertest';
-import { BASE, Fixtures, api, db, fails, setupFixtures } from './helpers';
+import { BASE, Fixtures, api, db, fails, ok, setupFixtures } from './helpers';
 
 /**
  * Mandatory fields — Admin, users, settings (auth, admin settings, company config, calendar, BR-10 governance, BR-09
@@ -87,15 +87,25 @@ describe('Mandatory fields: admin, users, settings', () => {
       /Legal name cannot be blank/);
   });
 
-  it('GST rate: line type key + IGST rate; HSN / SAC cannot be cleared except for PRODUCT_SALE', async () => {
+  it('GST rate: line type key + IGST rate; service rows never ask for a SAC (fixed 998732, 061)', async () => {
+    const saved = (await c.query(`SELECT id, is_active FROM br08_gst_rate_config WHERE quote_line_type='FREIGHT'`)).rows;
+    try {
     await eachMissing('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', hsn_sac: '998732', igst_rate: 18 }, [
       ['quote_line_type', /Quote line type is required/],
       ['igst_rate', /Igst rate is required/],
     ]);
-    fails(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', hsn_sac: null, igst_rate: 18 }), 400,
-      /HSN \/ SAC code is required/);
-    fails(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: null, hsn_sac: '  ', igst_rate: 18 }), 400,
-      /HSN \/ SAC code is required/);
+    // no SAC needed for a service row: it is always 998732
+    const rows = ok<any[]>(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', hsn_sac: null, igst_rate: 18 }));
+    expect(rows.find((r) => r.quote_line_type === 'FREIGHT').hsn_sac).toBe('998732');
+    fails(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'PRODUCT_SALE', hsn_sac: '85A4', igst_rate: 18 }), 400,
+      /HSN code must be 4 to 8 digits/);
+    expect(ok<any[]>(await api('put', '/admin/settings/gst-rates', f.admin, { quote_line_type: 'FREIGHT', hsn_sac: '  ', igst_rate: 18 }))
+      .find((r) => r.quote_line_type === 'FREIGHT').hsn_sac).toBe('998732');
+    } finally {
+      // drop the FREIGHT rows this test created, restore any earlier ones' active flag
+      await c.query(`DELETE FROM br08_gst_rate_config WHERE quote_line_type='FREIGHT' AND NOT (id = ANY($1::uuid[]))`, [saved.map((r) => r.id)]);
+      for (const r of saved) await c.query(`UPDATE br08_gst_rate_config SET is_active=$2 WHERE id=$1`, [r.id, r.is_active]);
+    }
   });
 
   it('test-start SLA target: priority, amount, unit', async () => {

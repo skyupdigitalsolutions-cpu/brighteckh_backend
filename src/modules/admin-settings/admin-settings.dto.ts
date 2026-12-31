@@ -97,11 +97,9 @@ export class WorkingHoursDto {
 export class GstRateDto {
   @ApiProperty({ enum: GST_LINE_TYPES, nullable: true, description: 'null = the default row used by every line type without its own row' })
   @ValidateIf(notNull) @IsIn(GST_LINE_TYPES) quote_line_type!: string | null;
-  @ApiPropertyOptional({ type: 'string', nullable: true, example: '998732', description: 'Omitted = keep the current HSN/SAC. Required unless PRODUCT_SALE (item HSN applies): null / blank is refused for every other line type (DB check br08_gst_rate_config).' })
-  // Omitted = keep the current one. Sent: null clears it, which the DB allows only for PRODUCT_SALE.
-  @ValidateIf((o: GstRateDto, v) => v !== undefined && (v !== null || o.quote_line_type !== 'PRODUCT_SALE'))
-  @IsNotBlank({ message: 'HSN / SAC code is required (only the product-sale rate may leave it empty).' })
-  @Matches(/^[0-9]{4,8}$/) hsn_sac?: string | null;
+  @ApiPropertyOptional({ type: 'string', nullable: true, example: '8504', description: 'PRODUCT_SALE only: fallback HSN (omitted = keep, null = none, the item HSN applies). Service / repair rows always carry SAC 998732 (061): omit it; any other value is refused.' })
+  @ValidateIf((_o: GstRateDto, v) => v != null && String(v).trim() !== '')
+  @Matches(/^[0-9]{4,8}$/, { message: 'HSN code must be 4 to 8 digits.' }) hsn_sac?: string | null;
   @ApiProperty({ example: 18, description: 'IGST %. CGST = SGST = IGST / 2.' })
   @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) igst_rate!: number;
 }

@@ -70,7 +70,7 @@ These are your answers. They are in force, and a System Admin can change each on
 | Credit notes | Finance raises and approves; full cancellation for warranty failure (within the warranty period from proof of delivery) or invoice correction |
 | No-charge closure (waiver) | Sales only |
 | Warranty | Set per equipment model (1–120 months), default 3 months from proof of delivery |
-| Repair quote pricing | No formula: Purchase picks any supplier quote as reference and types the customer price. Supplier cost is hidden from the customer. Full component breakup is shown. One RFQ per job. |
+| Repair quote pricing | No formula: Purchase picks any supplier quote as reference and types the customer price. Supplier cost is hidden from the customer. One RFQ per job. **Changed 31 Dec 2026 (client feedback):** the customer quote presents what the customer asked for (the repair of the reported fault), priced; the engineer's parts list stays internal to Purchase (it replaces the earlier "full component breakup is shown"). |
 | Repair quote discount | More than **5%** below the authorised price needs a named approver and a reason |
 | Material requests | No approval step: the engineer's request goes straight to Purchase. Editable for 1 working hour or until Purchase starts processing. |
 | Test-start targets | Critical 2 working hours, Urgent 4 working hours, Normal 1 working day |
@@ -86,7 +86,7 @@ These are your answers. They are in force, and a System Admin can change each on
 
 ---
 
-## 3. Section B: still open (160 decisions)
+## 3. Section B: still open (162 decisions)
 
 ### Repair quotes and pricing
 
@@ -99,7 +99,7 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-5 | Discount / margin bands on product sales | 11A-05, G22 | Sales & Supply → quote | **NOT ENFORCED**: no band warning; the repair 5% rule does not apply to product sales | Do product sales have discount or margin limits? Who approves exceptions? |
 | B-6 | Supplier PO approval limits | DOFA | Purchase → Purchase orders → Release | **NOT ENFORCED**: any Purchase user can release a PO of any value | Value limits per role, and who approves above them |
 | B-7 | Choosing a supplier offer other than the cheapest | G23 | Purchase → sourcing (repair and sales) | **DEFAULT**: needs an approver name, a date and an evidence file; anyone can be named as the MD approver | Must the approver be the MD (or a named role)? Is uploaded evidence enough, or should the MD approve inside the app? |
-| B-8 | GST rate for spare parts on repair invoices | — | Finance → repair invoice | **DEFAULT**: every repair line uses SAC 998732 @ 18% | Should parts on a repair invoice carry a goods HSN and rate instead? |
+| ~~B-8~~ | ~~GST rate for spare parts on repair invoices~~ | — | Finance → repair invoice | **DECIDED 31 Dec 2026** (client): service / repair SAC is ALWAYS 998732, set automatically on every repair invoice line, never asked and never a blocker (migration 061 fixes it in the invoice builder and refuses any other code on a service rate row; Admin › Company & tax shows it locked). Product sales keep the per-item HSN. | — |
 
 ### Invoicing, payments and credit notes
 
@@ -319,6 +319,14 @@ These are your answers. They are in force, and a System Admin can change each on
 | B-138 | External engineers | — | Purchase → Stock → External engineers; Assign engineer → External engineers | **DEFAULT**: an external engineer is a Purchase-managed record (name, mobile, email, skills) linked to one service-subcontractor vendor. Assigning a job to one creates a send-out to that vendor (reason, expected return date, agreed cost), with the job-work challan and receive-back as usual. External engineers have no login, so after the unit comes back an in-house engineer writes the repair report, tests and hands off. A job can be given to an external engineer before inspection or customer authorisation | Confirm. Should external engineers log in? Can a freelance engineer have no vendor? Should the external assignment wait for the customer's authorisation (see B-130)? |
 | B-139 | Sales seeing submitted inspection reports | — | Sales bell → job page (read-only) | **DEFAULT**: when an engineer submits an inspection report, every active Sales user gets an information-only alert (no badge, nothing to do) that opens a read-only job page with the report. It goes to all Sales users, not just one owner, because repair jobs have no Sales owner until a quote is released | Should it go only to a named Sales person (e.g. the account owner)? Should Sales see photos and the full findings? |
 
+### Client feedback: customer-scope repair quote, fixed service SAC, external engineer work (added 31 December 2026)
+
+| # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
+|---|---|---|---|---|---|
+| B-165 | What the customer repair quote is built from | — | Purchase → job → Quote (new quote); Sales quote view / preview / print | **DEFAULT**: a new quote starts with ONE repair-service line written from the inward unit: "Repair of <equipment model> (S/N …) — reported fault: <what the customer reported at inward>", which Purchase prices. The customer's reported fault is also printed on the quote ("Your request"). The engineer's material request is shown to Purchase only, labelled "internal, for costing only", and is never copied into lines. Purchase can still edit the line and add lines of any type (labour, freight, a named part) if it chooses; nothing blocks that. Repair invoices no longer print part numbers. | Should the customer quote be limited to repair-service lines only (no parts lines at all), or is Purchase free to add lines? Is the inward "reported fault" the right wording to quote from, or should Sales confirm the scope with the customer first? |
+| B-166 | What Purchase-entered external engineer work does | — | Job → Repair & test → External vendor card; Outsourced → send-out | **DEFAULT**: Purchase records, on the send-out, the external engineer's inspection (finding + outcome), material needed (part, qty, UoM), repair result (work, root cause, parts replaced) and photos, in the engineer's name with the Purchase user kept as the person who entered it. Entries can't be edited (add a new one to correct) and can be added from planning until the job is closed. These are records only: a material need does NOT create an engineer material request / supplier enquiry, the inspection does NOT count as the BR-03 inspection report (the job's Inspection stage is not ticked), and the repair result does NOT replace the internal engineer's repair report, test and handoff after the unit comes back. | Should an external engineer's material need start the normal sourcing (enquiry → PO) and their inspection / repair result count as the job's official report, so no internal engineer is needed on an outsourced job? |
+| B-167 | What counts as "work done" in the Management engineer breakdown | — | Management → Jobs → Engineer work; Overview "Work done this month" | **DEFAULT**: one count per completed job, never twice. External = the unit came back from an external engineer (send-out received back), dated by the receipt and counted for the engineer named on the send-out (a vendor send-out with no named engineer is counted under the vendor). Internal = any other job whose repair was tested and handed off by an internal engineer, dated by the first handoff, counted for that engineer. Dates are in India time; Management only. | Is "received back" / "handed off" the right moment, or should work count at dispatch or at invoice? Should Purchase see this breakdown too? |
+
 ### Sign-in and passwords
 
 | # | Decision | Code | Where it shows | What the system does now | What Brightech must decide |
@@ -347,4 +355,4 @@ These are not policy choices. The system is waiting for the values.
 
 ---
 
-**Totals: 160 open decisions (section 3) and 11 items of information to supply (section 4).**
+**Totals: 162 open decisions (section 3) and 11 items of information to supply (section 4).**

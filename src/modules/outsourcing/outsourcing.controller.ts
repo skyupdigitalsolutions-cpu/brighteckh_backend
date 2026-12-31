@@ -7,7 +7,8 @@ import { Role } from '../../common/auth/roles.enum';
 import { CurrentActor } from '../../common/auth/current-actor.decorator';
 import { OutsourcingService } from './outsourcing.service';
 import {
-  CancelOutsourcingDto, CreateExternalEngineerDto, CreateOutsourcingDto, ExternalEngineerListQueryDto, ExternalEngineerPage,
+  CancelOutsourcingDto, CreateExternalEngineerDto, CreateExternalWorkDto, CreateOutsourcingDto, EngineerWorkQueryDto, EngineerWorkSummary,
+  ExternalWorkList, ExternalEngineerListQueryDto, ExternalEngineerPage,
   ExternalEngineerRow, JobCostSummary, JobOutsourcingState, OutsourcingDetail, OutsourcingListQueryDto,
   OutsourcingPage, OutsourcingProgressDto, ReceiveOutsourcingDto, ShipOutsourcingDto, UpdateExternalEngineerDto, VendorInvoiceDto,
 } from './dto/outsourcing.dto';
@@ -123,4 +124,25 @@ export class OutsourcingController {
   cancel(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelOutsourcingDto, @CurrentActor() a: Actor) {
     return this.svc.cancel(id, dto, a);
   }
+
+  // ---------------------------------------------------------------- 062: external engineer work entered by Purchase
+  @Get('outsourcings/:id/work-entries')
+  @Roles(Role.PURCHASE, Role.MANAGEMENT)
+  @ApiOperation({ summary: "The external engineer's work on this send-out (inspection, material needs, repair result, photos), oldest first" })
+  @ApiOkResponse({ type: ExternalWorkList })
+  listWork(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() a: Actor) { return this.svc.listWork(id, a); }
+
+  @Post('outsourcings/:id/work-entries')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: "PURCHASE: record the external engineer's work on their behalf (they have no login). Append-only; attributed to the send-out's named external engineer. Audit BR02_EXTERNAL_WORK_RECORDED." })
+  @ApiCreatedResponse({ type: ExternalWorkList })
+  recordWork(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateExternalWorkDto, @CurrentActor() a: Actor) {
+    return this.svc.recordWork(id, dto, a);
+  }
+
+  @Get('management/engineer-work')
+  @Roles(Role.MANAGEMENT)
+  @ApiOperation({ summary: 'MANAGEMENT: completed jobs by INTERNAL vs EXTERNAL engineers, per engineer, in a date range (one count per job; see basis)' })
+  @ApiOkResponse({ type: EngineerWorkSummary })
+  engineerWork(@Query() q: EngineerWorkQueryDto, @CurrentActor() a: Actor) { return this.svc.engineerWork(q, a); }
 }
