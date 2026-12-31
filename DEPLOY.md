@@ -13,21 +13,26 @@ The frontend is on Cloudflare Workers (see `DEPLOY.md` in brightech-frontend).
 If either address changes, update this table, the frontend `DEPLOY.md` and the comment in brightech-frontend
 `src/api/http.ts`. To check a deploy is current, compare `/api/health` `version` with `git log -1 --format=%h`.
 
-> **No migrations run on deploy.** The build only runs `prisma generate` (it creates the typed client from
-> `prisma/schema.prisma` and never touches the database). Nothing in install, build or start calls `db:migrate`,
-> `prisma migrate` or `prisma db push`. Migrations are run by hand only (`npm run db:migrate`), against a reviewed
-> target. Never point a migration at Neon from Railway.
+> **Migrations run on every deploy** (since 31 Dec 2026), as Railway's pre-deploy step: `npm run db:migrate:deploy`
+> (= `node dist/db/migrate.js`, the compiled runner, so no dev dependency is needed at that point). It applies only the
+> `db/migrations/*.sql` files not yet in the database's `_migrations` ledger, each in its own transaction; a failure stops the
+> deploy and the old version keeps serving. On the Neon staging database every file is already applied, so it just skips them.
+> **Safety:** it refuses (and changes nothing) on a database that already has tables but no `_migrations` ledger, so it can
+> never run 001 over a real, populated company database. Never `prisma migrate` / `prisma db push`.
 
 ## What the repo already defines
 
 | File | Purpose |
 |---|---|
-| `nixpacks.toml` | Node 22 (`NIXPACKS_NODE_VERSION`). Install: `npm ci --include=dev`. Build: `npm run build` (= `prisma generate && nest build` → `dist/`). Start: `npm run start:prod` (= `node dist/src/main.js`). |
-| `railway.json` | Nixpacks builder, start command, health check `GET /api/health` (120 s), restart on failure. |
-| `package.json` `engines` + `.nvmrc` | Node 22.x |
+| `railway.json` | Builder **Railpack**. Build: `npm run build` (= `prisma generate && nest build` → `dist/`). Pre-deploy: `npm run db:migrate:deploy`. Start: `node dist/src/main.js`. Health check `GET /api/health` (120 s), restart on failure. |
+| `railpack.json` | Start command for Railpack (`node dist/src/main.js`), in case the service ignores `railway.json`. |
+| `package.json` | Single package (no workspaces). `start` = `node dist/src/main.js`; `engines` Node 22.x (also `.nvmrc`). |
 
-The install runs with `--include=dev` because the build needs the Nest CLI, TypeScript and the Prisma CLI, which are
-devDependencies. With `NODE_ENV=production`, a plain `npm ci` would skip them and the build would fail.
+The repo is ONE package at the repository root: on Railway the service's **Root Directory must be empty** (repo root). A Railpack
+log saying "Found workspace with N packages" means the service is building some other repository or folder.
+
+The build needs the Nest CLI, TypeScript and the Prisma CLI (devDependencies). Railpack installs them for the build step; don't set
+`NPM_CONFIG_PRODUCTION=true` or `RAILPACK_PRUNE_DEPS` before the build.
 
 The server listens on `0.0.0.0:$PORT`. Railway injects `PORT`; don't set it yourself.
 
@@ -53,8 +58,8 @@ Optional:
 
 ## Steps
 
-1. Railway → **New Project** → **Deploy from GitHub repo** → pick this repo, branch `main`. Railway reads
-   `railway.json` and `nixpacks.toml`.
+1. Railway → **New Project** → **Deploy from GitHub repo** → pick this repo (`brighteckh_backend`), branch `main`, Root Directory
+   empty. Railway reads `railway.json` (Railpack build, pre-deploy migrations, start command, health check).
 2. Set the variables above. For `CORS_ORIGIN`, use the frontend origin (`https://brighteckh-frontend.skyupdigitalsolutions.workers.dev`).
 3. (Recommended) Add a Volume mounted at `/data` and set `UPLOAD_DIR=/data/uploads`.
 4. Deploy. When it's green: **Settings → Networking → Generate Domain**. Check
