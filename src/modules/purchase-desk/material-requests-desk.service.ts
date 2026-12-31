@@ -17,7 +17,10 @@ const BASE_SQL = `
            m.created_at, m.submitted_at, m.self_edit_deadline_at, m.purchase_processing_started_at,
            ps.full_name AS purchase_started_by_name, m.closed_at,
            m.job_id, j.job_number, c.customer_name,
-           m.responsible_engineer_id, e.full_name AS responsible_engineer_name
+           m.responsible_engineer_id,
+           -- 063: a request Purchase entered for an external engineer shows that engineer
+           COALESCE((SELECT xe.full_name || ' (external)' FROM br03_inspection_report_versions v JOIN job_assignments ja ON ja.id = v.assignment_id
+                       JOIN br02_external_engineers xe ON xe.id = ja.external_engineer_id WHERE v.id = m.inspection_version_id), e.full_name) AS responsible_engineer_name
       FROM br03_material_requests m
       JOIN service_jobs j     ON j.id = m.job_id AND j.company_id = m.company_id
       JOIN inward_receipts r  ON r.id = j.inward_id AND r.company_id = j.company_id

@@ -114,7 +114,9 @@ export class PurchaseDeskService {
       u.serial_number, u.observed_make, u.observed_model,
       g.assembly_id, asm.assembly_code, asm.assembly_name,
       r.customer_id, c.customer_code, c.customer_name,
-      a.id AS current_assignment_id, a.engineer_id AS current_engineer_id, e.full_name AS current_engineer_name,
+      a.id AS current_assignment_id, a.engineer_id AS current_engineer_id,
+      COALESCE((SELECT xe.full_name || ' (external)' FROM br02_external_engineers xe WHERE xe.id = a.external_engineer_id), e.full_name) AS current_engineer_name,
+      a.external_engineer_id AS current_external_engineer_id,
       a.response AS assignment_response, a.assigned_at`;
     // last activity = the job's / assignment's timestamps + audit rows about the job (also the sort key, so the "last activity"
     // column and "Newest first" agree)

@@ -241,7 +241,8 @@ export class Br02Service {
       throw new ForbiddenException('job belongs to another company');
     }
     const assignment = await this.pg.query(
-      `SELECT * FROM job_assignments WHERE job_id=$1 AND is_current`, [id],
+      `SELECT a.*, xe.full_name AS external_engineer_name FROM job_assignments a
+         LEFT JOIN br02_external_engineers xe ON xe.id = a.external_engineer_id WHERE a.job_id=$1 AND a.is_current`, [id],
     );
     // 028: the term the BR-08 / BR-09 warranty checks use (equipment model's own term, else the default)
     const w = (await this.pg.query(

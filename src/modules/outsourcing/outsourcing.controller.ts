@@ -6,7 +6,9 @@ import { Roles } from '../../common/auth/roles.decorator';
 import { Role } from '../../common/auth/roles.enum';
 import { CurrentActor } from '../../common/auth/current-actor.decorator';
 import { OutsourcingService } from './outsourcing.service';
+import { DispatchReleaseDto, ExternalRepairDto, RequestReturnDto } from '../br07/dto/br07.dto';
 import {
+  ExternalInspectionDto, ExternalPartsDto,
   CancelOutsourcingDto, CreateExternalEngineerDto, CreateExternalWorkDto, CreateOutsourcingDto, EngineerWorkQueryDto, EngineerWorkSummary,
   ExternalWorkList, ExternalEngineerListQueryDto, ExternalEngineerPage,
   ExternalEngineerRow, JobCostSummary, JobOutsourcingState, OutsourcingDetail, OutsourcingListQueryDto,
@@ -134,10 +136,52 @@ export class OutsourcingController {
 
   @Post('outsourcings/:id/work-entries')
   @Roles(Role.PURCHASE)
-  @ApiOperation({ summary: "PURCHASE: record the external engineer's work on their behalf (they have no login). Append-only; attributed to the send-out's named external engineer. Audit BR02_EXTERNAL_WORK_RECORDED." })
+  @ApiOperation({ summary: "PURCHASE: add a PHOTO of the external engineer's work (since 063 inspection / parts / repair are recorded with the external-inspection / external-parts / external-repair actions; other kinds = 400). Append-only. Audit BR02_EXTERNAL_WORK_RECORDED." })
   @ApiCreatedResponse({ type: ExternalWorkList })
   recordWork(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateExternalWorkDto, @CurrentActor() a: Actor) {
     return this.svc.recordWork(id, dto, a);
+  }
+
+  // ---------------------------------------------------------------- 063: the external engineer's official path (Purchase acts for them)
+  @Post('outsourcings/:id/external-inspection')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: "PURCHASE: record the external engineer's inspection (findings, outcome, >= 1 photo) = the job's inspection report, accepted at once; optional parts = a material request in processing. Audit BR03_EXTERNAL_INSPECTION_RECORDED." })
+  @ApiCreatedResponse({ type: ExternalWorkList })
+  recordInspection(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ExternalInspectionDto, @CurrentActor() a: Actor) {
+    return this.svc.recordInspection(id, dto, a);
+  }
+
+  @Post('outsourcings/:id/external-parts')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: 'PURCHASE: more parts the external engineer needs (another material request on their inspection). Audit BR03_EXTERNAL_MATERIAL_REQUEST_RECORDED.' })
+  @ApiCreatedResponse({ type: ExternalWorkList })
+  recordParts(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ExternalPartsDto, @CurrentActor() a: Actor) {
+    return this.svc.recordParts(id, dto, a);
+  }
+
+  @Post('outsourcings/:id/external-repair')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: "PURCHASE: record the external engineer's repair result (= the job's repair report) + the issued parts they used. No in-house test / handoff follows. Audit BR07_EXTERNAL_REPAIR_RECORDED." })
+  @ApiCreatedResponse({ type: ExternalWorkList })
+  recordRepair(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ExternalRepairDto, @CurrentActor() a: Actor) {
+    return this.svc.recordRepair(id, dto, a);
+  }
+
+  @Post('outsourcings/:id/issues/:issueId/return')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: 'PURCHASE: return parts the external engineer did not use to stock (one step). Audit BR07_EXTERNAL_RETURN_RECORDED.' })
+  @ApiCreatedResponse({ type: ExternalWorkList })
+  returnParts(@Param('id', ParseUUIDPipe) id: string, @Param('issueId', ParseUUIDPipe) issueId: string, @Body() dto: RequestReturnDto,
+    @CurrentActor() a: Actor) {
+    return this.svc.returnParts(id, issueId, dto, a);
+  }
+
+  @Post('outsourcings/:id/release-for-dispatch')
+  @Roles(Role.PURCHASE)
+  @ApiOperation({ summary: 'PURCHASE: release the external job for dispatch on its recorded repair result (no test / handoff; the unit must be back).' })
+  @ApiCreatedResponse({ type: ExternalWorkList })
+  releaseForDispatch(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DispatchReleaseDto, @CurrentActor() a: Actor) {
+    return this.svc.releaseForDispatch(id, dto, a);
   }
 
   @Get('management/engineer-work')

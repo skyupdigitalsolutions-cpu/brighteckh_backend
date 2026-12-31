@@ -344,6 +344,8 @@ export class JobAssignmentsRow {
   response_reason!: string | null;
   @ApiProperty({ type: "string", nullable: true })
   reassignment_reason!: string | null;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  external_engineer_id!: string | null;
 }
 
 /** Row of `br03_inspection_sessions` as returned by SELECT * */
@@ -1356,6 +1358,8 @@ export class Br07MaterialReturnsRow {
   movement_ref!: string | null;
   @ApiProperty({ type: "string", format: "date-time", nullable: true })
   posted_at!: string | null;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  external_engineer_id!: string | null;
 }
 
 /** Row of `br07_repair_sessions` as returned by SELECT * */
@@ -1546,14 +1550,16 @@ export class Br07DispatchReleasesRow {
   company_id!: string;
   @ApiProperty({ type: "string", format: "uuid" })
   job_id!: string;
-  @ApiProperty({ type: "string", format: "uuid" })
-  handoff_id!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  handoff_id!: string | null;
   @ApiProperty({ type: "string", format: "uuid" })
   released_by_id!: string;
   @ApiProperty({ type: "string", nullable: true })
   release_note!: string | null;
   @ApiProperty({ type: "string", format: "date-time" })
   released_at!: string;
+  @ApiProperty({ type: "string", format: "uuid", nullable: true })
+  repair_report_version_id!: string | null;
 }
 
 /** Row of `working_calendars` as returned by SELECT * */

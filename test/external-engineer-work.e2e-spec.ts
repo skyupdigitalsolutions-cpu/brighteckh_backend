@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { Client } from 'pg';
-import { api, BASE, db, fails, Fixtures, ok, RUN, setupFixtures, tokenFor, uniqueMobile } from './helpers';
+import { api, balances, BASE, db, createItem, fails, Fixtures, masterSupplier, ok, RUN, setupFixtures, tokenFor, uniqueMobile } from './helpers';
 
 /**
  * Client feedback 31 Dec 2026.
@@ -90,7 +90,7 @@ describe('client feedback: customer-scope quote, fixed service SAC, external eng
     }
   });
 
-  it('(3) Purchase records the external engineer\'s work on the send-out; guards; photos show on the job', async () => {
+  it('(3) Purchase adds photos of the external engineer\'s work (063: inspection / parts / repair go through the official actions)', async () => {
     s.o = ok(await api('post', `/jobs/${s.job.id}/outsourcing`, f.purchase, {
       external_engineer_id: s.xeng.id, reason: 'Specialist VFD repair', expected_return_date: s.due, agreed_cost_paise: 250000,
     }));
@@ -98,44 +98,33 @@ describe('client feedback: customer-scope quote, fixed service SAC, external eng
     const url = `/outsourcings/${s.o.id}/work-entries`;
 
     // no login for external engineers: only Purchase records; Management reads; others refused
-    const insp = { entry_kind: 'INSPECTION', description: 'IGBT module shorted on phase W', inspection_outcome: 'REPAIR_REQUIRED' };
-    fails(await api('post', url, f.engineer, insp), 403);
-    fails(await api('post', url, f.mgmt, insp), 403);
-    fails(await api('post', url, f.purchase, { entry_kind: 'INSPECTION', description: 'x' }), 400, /Inspection outcome is required/);
-    fails(await api('post', url, f.purchase, { entry_kind: 'MATERIAL_NEED', description: 'IGBT module', uom: 'NOS' }), 400, /Quantity is required/);
-    fails(await api('post', url, f.purchase, { entry_kind: 'REPAIR_RESULT', description: '  ' }), 400, /Details are required/);
-    fails(await api('post', url, f.purchase, { entry_kind: 'PHOTO', file_uri: '/api/uploads/00000000-0000-4000-8000-000000000000', file_name: 'a.png' }),
-      400, /Upload the photo first/);
+    const photoProbe = { entry_kind: 'PHOTO', file_uri: '/api/uploads/00000000-0000-4000-8000-000000000000', file_name: 'a.png' };
+    fails(await api('post', url, f.engineer, photoProbe), 403);
+    fails(await api('post', url, f.mgmt, photoProbe), 403);
+    fails(await api('post', url, f.purchase, { entry_kind: 'PHOTO', file_uri: 'https://x/y.png', file_name: 'a.png' }), 400, /Upload the photo first/);
+    // 063: notes of the official kinds are refused with a pointer to the action that advances the job
+    fails(await api('post', url, f.purchase, { entry_kind: 'INSPECTION', description: 'IGBT shorted', inspection_outcome: 'REPAIR_REQUIRED' }), 400,
+      /Record inspection & parts/);
+    fails(await api('post', url, f.purchase, { entry_kind: 'MATERIAL_NEED', description: 'IGBT module', quantity: 1, uom: 'NOS' }), 400, /Add parts needed/);
+    fails(await api('post', url, f.purchase, { entry_kind: 'REPAIR_RESULT', description: 'Replaced IGBT' }), 400, /Record repair result/);
 
-    ok(await api('post', url, f.purchase, insp));
-    ok(await api('post', url, f.purchase, { entry_kind: 'MATERIAL_NEED', description: 'IGBT module 1200 V 75 A', quantity: 1, uom: 'NOS' }));
-    ok(await api('post', url, f.purchase, {
-      entry_kind: 'REPAIR_RESULT', description: 'Replaced IGBT module, tested at no load', root_cause: 'Overvoltage', parts_replaced_summary: 'IGBT x1',
-    }));
     const up = ok(await request(BASE).post('/uploads').set('Authorization', `Bearer ${await tokenFor(f.purchase)}`)
       .attach('file', png(), { filename: 'xw.png', contentType: 'image/png' }));
     const list = ok(await api('post', url, f.purchase, { entry_kind: 'PHOTO', file_uri: up.file_uri, file_name: 'xw.png' }));
     expect(list).toMatchObject({ external_engineer_id: s.xeng.id, can_record: true });
-    expect(list.entries.map((e: any) => e.entry_kind)).toEqual(['INSPECTION', 'MATERIAL_NEED', 'REPAIR_RESULT', 'PHOTO']);
-    for (const e of list.entries) {
-      expect(e).toMatchObject({ external_engineer_id: s.xeng.id, external_engineer_name: `Ravi External ${RUN}`, recorded_by_id: f.purchase });
-    }
-    expect(list.entries[1]).toMatchObject({ quantity: '1', uom: 'NOS' });
+    expect(list.entries.map((e: any) => e.entry_kind)).toEqual(['PHOTO']);
+    expect(list.entries[0]).toMatchObject({ external_engineer_id: s.xeng.id, external_engineer_name: `Ravi External ${RUN}`, recorded_by_id: f.purchase });
+    expect(list.official).toMatchObject({ is_current_engineer: true, inspection: null, can_record_inspection: true,
+      can_record_repair: false, repair_blocker: "Record the external engineer's inspection first." });
 
-    // Management reads (cannot record)
     const mg = ok(await api('get', url, f.mgmt));
-    expect(mg.entries).toHaveLength(4);
+    expect(mg.entries).toHaveLength(1);
     expect(mg.can_record).toBe(false);
-    // audit per entry, job_id in after_state
+    expect(mg.official.inspection_blocker).toMatch(/Only Purchase/);
     expect((await c.query(`SELECT count(*)::int n FROM activity_audit_log WHERE action='BR02_EXTERNAL_WORK_RECORDED' AND after_state->>'job_id'=$1`,
-      [s.job.id])).rows[0].n).toBe(4);
-    // append-only + attribution fixed by the DB
-    await expect(c.query(`UPDATE br02_external_work_entries SET description='x' WHERE id=$1`, [list.entries[0].id])).rejects.toThrow(/cannot be changed/);
-    await expect(c.query(
-      `INSERT INTO br02_external_work_entries(company_id,outsourcing_id,job_id,external_engineer_id,entry_kind,description,recorded_by_id)
-       VALUES ($1,$2,$3,$4,'REPAIR_RESULT','x',$5)`, [f.companyId, s.o.id, s.job.id, s.xeng.id, f.engineer])).rejects.toThrow(/Only Purchase/);
+      [s.job.id])).rows[0].n).toBe(1);
+    await expect(c.query(`UPDATE br02_external_work_entries SET file_name='x' WHERE id=$1`, [list.entries[0].id])).rejects.toThrow(/cannot be changed/);
 
-    // the photo shows on the job's photo read (stage EXTERNAL, attributed to the external engineer)
     const photos = ok(await api('get', `/jobs/${s.job.id}/photos`, f.sales));
     expect(photos.find((p: any) => p.stage === 'EXTERNAL')).toMatchObject({
       file_uri: up.file_uri, external_engineer_name: `Ravi External ${RUN}`, uploaded_by_id: f.purchase, viewable: true,
@@ -164,5 +153,220 @@ describe('client feedback: customer-scope quote, fixed service SAC, external eng
 
     // after the receive-back Purchase can still add (e.g. a late photo); a cancelled send-out cannot take entries (guard)
     expect(ok(await api('get', `/outsourcings/${s.o.id}/work-entries`, f.purchase)).can_record).toBe(true);
+  });
+
+  // ================================================================ 063: the external engineer's path is a complete alternative
+  describe('(4) external engineer path (063): assign -> inspection + parts -> sourcing -> quote -> acceptance -> PO / GRN -> issue -> repair -> return -> dispatch', () => {
+    const x: Record<string, any> = {};
+    const ns = async (who = f.purchase) => ok(await api('get', `/next-step/JOB/${x.job}`, who));
+    const keys = (n: any) => [n.primary, ...n.also].filter(Boolean).map((t: any) => t.key);
+    const step = (n: any, k: string) => n.steps.find((st: any) => st.key === k);
+
+    beforeAll(async () => {
+      const jin = ok(await api('post', '/inward-receipts', f.purchase, {
+        customer_id: f.customerId, receipt_at: new Date().toISOString(), receipt_channel: 'WALK_IN', customer_dc_number: `DC-XP-${RUN}`,
+      }));
+      const g = ok(await api('post', `/inward-receipts/${jin.id}/equipment-groups`, f.purchase, { assembly_id: f.assemblyId, quantity_received: 1 }));
+      const unit = ok(await api('post', `/equipment-groups/${g.id}/expand`, f.purchase, { location_id: f.custodyLocationId, custodian_id: f.purchase })).units[0].id;
+      ok(await api('patch', `/equipment-units/${unit}`, f.purchase, { serial_number: `SN-XP-${RUN}`, reported_fault: 'Trips on start' }));
+      ok(await api('post', `/equipment-units/${unit}/photos`, f.purchase, { file_uri: `s3://it/xp-${unit}.jpg`, file_name: 'unit.jpg' }));
+      x.job = ok(await api('post', `/equipment-units/${unit}/verify`, f.purchase)).job.id;
+      // an internal engineer was assigned first: the external assignment takes over
+      ok(await api('post', `/jobs/${x.job}/assign`, f.purchase, { engineer_id: f.engineer }));
+      x.item = await createItem(f.purchase, true, 'XP IGBT');
+      x.up = async (name: string) => ok(await request(BASE).post('/uploads').set('Authorization', `Bearer ${await tokenFor(f.purchase)}`)
+        .attach('file', png(), { filename: name, contentType: 'image/png' }));
+    });
+
+    it('assign: the external engineer becomes the job\'s engineer (no parts, no custody step); Next step = record their inspection', async () => {
+      x.o = ok(await api('post', `/jobs/${x.job}/outsourcing`, f.purchase, {
+        external_engineer_id: s.xeng.id, reason: 'Workload exceeded', expected_return_date: s.due, agreed_cost_paise: 150000,
+      }));
+      const a = (await c.query(`SELECT * FROM job_assignments WHERE job_id=$1 ORDER BY assigned_at`, [x.job])).rows;
+      expect(a).toHaveLength(2);
+      expect(a[0]).toMatchObject({ is_current: false, engineer_id: f.engineer });
+      expect(a[1]).toMatchObject({ is_current: true, external_engineer_id: s.xeng.id, engineer_id: f.purchase, response: 'ACCEPTED' });
+      expect(ok(await api('get', `/jobs/${x.job}`, f.purchase)).current_assignment).toMatchObject({ external_engineer_name: `Ravi External ${RUN}` });
+      expect((await c.query(`SELECT count(*)::int n FROM activity_audit_log WHERE action='BR02_JOB_ASSIGNED_EXTERNAL' AND after_state->>'job_id'=$1`,
+        [x.job])).rows[0].n).toBe(1);
+      const n = await ns();
+      expect(n.primary).toMatchObject({ key: 'RECORD_EXTERNAL_INSPECTION', role: 'PURCHASE', href: `/p/jobs/${x.job}/repair-test` });
+      expect(keys(n)).toContain('SHIP_TO_VENDOR');
+      expect(step(n, 'CUSTODY').state).toBe('skipped');
+      // the internal engineer has nothing to do on it any more
+      expect(keys(await ns(f.engineer)).some((k: string) => ['ACK_CUSTODY', 'START_INSPECTION'].includes(k))).toBe(false);
+      fails(await api('post', `/jobs/${x.job}/custody-ack`, f.engineer, {}), 400);
+    });
+
+    it('inspection + parts entered by Purchase = the job\'s inspection (accepted) + a material request in processing', async () => {
+      const url = `/outsourcings/${x.o.id}/external-inspection`;
+      const body = { inspection_description: 'IGBT module shorted', outcome: 'REPAIR_REQUIRED', photos: [] as any[],
+        parts: { lines: [{ item_id: x.item, quantity: 2 }] } };
+      fails(await api('post', url, f.engineer, body), 403);
+      fails(await api('post', url, f.purchase, body), 400, /at least one inspection photo/i);
+      const up = await x.up('insp.png');
+      body.photos = [{ file_uri: up.file_uri, file_name: 'insp.png' }];
+      fails(await api('post', url, f.purchase, { ...body, parts: { lines: [{ item_id: await createItem(f.purchase, false, 'XP draft'), quantity: 1 }] } }),
+        400, /not approved in the Item Master/);
+      const w = ok(await api('post', url, f.purchase, body));
+      expect(w.official.inspection).toMatchObject({ outcome: 'REPAIR_REQUIRED', inspection_description: 'IGBT module shorted' });
+      expect(w.official.material_requests).toHaveLength(1);
+      expect(w.official.material_requests[0]).toMatchObject({ status: 'PROCESSING', lines: [expect.objectContaining({ quantity: '2' })] });
+      x.mr = w.official.material_requests[0].id;
+      const rep = (await c.query(`SELECT status, latest_outcome FROM br03_inspection_reports WHERE job_id=$1`, [x.job])).rows[0];
+      expect(rep).toMatchObject({ status: 'ACCEPTED', latest_outcome: 'REPAIR_REQUIRED' });
+      // Sales is told, as for an engineer's report; no "review report" task for Purchase
+      expect((await c.query(`SELECT count(*)::int n FROM user_notifications WHERE employee_id=$1 AND link LIKE $2`,
+        [f.sales, `/s/jobs/${x.job}%`])).rows[0].n).toBeGreaterThan(0);
+      const n = await ns();
+      expect(n.primary).toMatchObject({ key: 'CHECK_STOCK' });
+      expect(step(n, 'INSPECTION').state).toBe('done');
+      expect(step(n, 'REVIEW').state).toBe('done');
+      expect(step(n, 'TEST').state).toBe('skipped');
+      // MR inbox + job progress name the external engineer
+      const inbox = ok(await api('get', `/purchase/material-requests?job_id=${x.job}`, f.purchase));
+      expect(inbox.rows[0].responsible_engineer_name).toBe(`Ravi External ${RUN} (external)`);
+      const prog = ok(await api('get', `/jobs/${x.job}/progress`, f.purchase));
+      expect(prog.stages.find((st: any) => st.key === 'CUSTODY').status).toBe('done');
+    });
+
+    it('sourcing: stock check -> RFQ to a Supplier Master supplier -> offer; no PO before the customer accepts', async () => {
+      const chk = ok(await api('post', `/jobs/${x.job}/stock-checks`, f.purchase, { material_request_id: x.mr }));
+      expect(Number(chk.lines[0].shortage_quantity)).toBe(2);
+      const sh = ok(await api('get', `/jobs/${x.job}/shortages`, f.purchase));
+      const rfq = ok(await api('post', `/jobs/${x.job}/rfqs`, f.purchase, { lines: [{ shortage_source_id: sh[0].id, technical_specification: 'IGBT 1200V' }] }));
+      const sup = await masterSupplier(f.purchase, 'XP');
+      const sent = ok(await api('post', `/rfqs/${rfq.id}/supplier-invites`, f.purchase, { supplier_ids: [sup.id], channel: 'EMAIL' }));
+      ok(await api('post', `/rfqs/${rfq.id}/offers`, f.purchase, {
+        supplier_invite_id: sent.invites[0].id, lines: [{ rfq_line_id: rfq.lines[0].id, offered_quantity: 2, quoted_unit_price: 900 }],
+      }));
+      x.offerLine = ok(await api('get', `/rfqs/${rfq.id}`, f.purchase)).offers[0].lines[0].id;
+      ok(await api('post', `/offer-lines/${x.offerLine}/mark-validity`, f.purchase, { valid: true }));
+      expect((await ns()).primary).toMatchObject({ key: 'CREATE_QUOTE' });
+      fails(await api('post', `/jobs/${x.job}/purchase-orders`, f.purchase, { offer_line_ids: [x.offerLine] }), 400);
+    });
+
+    it('customer quote shows what the customer asked for; Sales sends; the customer accepts; the job is authorised', async () => {
+      const req = ok(await api('get', `/jobs/${x.job}/customer-request`, f.purchase));
+      const valid = (await c.query(`SELECT to_char(br08_local_today($1)+30,'YYYY-MM-DD') AS d`, [f.companyId])).rows[0].d;
+      const q = ok(await api('post', `/jobs/${x.job}/quotes`, f.purchase, {
+        quote_type: 'ITEM', valid_until: valid, reference_offer_line_id: x.offerLine, procurement_offer_line_id: x.offerLine,
+        lines: [{ line_type: 'REPAIR_SERVICE', line_description: req.suggested_line_description, quantity: 1, uom: 'NOS', net_unit_price_pre_tax: 6000 }],
+      }));
+      expect(q.lines.map((l: any) => l.line_type)).toEqual(['REPAIR_SERVICE']);
+      ok(await api('post', `/quotes/${q.id}/release-to-sales`, f.purchase, { assigned_sales_id: f.sales }));
+      ok(await api('post', `/quotes/${q.id}/send`, f.sales));
+      const resp = ok(await api('post', `/jobs/${x.job}/quote-responses`, f.sales, {
+        br04_quote_revision_id: q.revision.id, response_type: 'ACCEPTED', response_channel: 'EMAIL',
+      }));
+      const o = ok(await api('post', `/jobs/${x.job}/customer-authority`, f.purchase, {
+        authority_type: 'EMAIL_AUTHORISATION', customer_email_sender: 'buyer@example.com', customer_email_received_at: new Date().toISOString(),
+      }));
+      ok(await api('post', `/customer-authority/${o.id}/verify`, f.purchase, {}));
+      const alloc = ok(await api('post', `/jobs/${x.job}/order-allocations`, f.purchase, {
+        order_id: o.id, quote_revision_ref_id: resp.quote_revision_ref_id, allocated_pre_tax: 6000,
+      }));
+      ok(await api('post', `/order-allocations/${alloc.id}/verify`, f.purchase));
+      x.alloc = alloc.id;
+      ok(await api('post', `/jobs/${x.job}/authorisations`, f.purchase, { order_job_allocation_id: x.alloc }));
+      ok(await api('post', `/jobs/${x.job}/stock-rechecks`, f.purchase, { material_request_id: x.mr }));
+      ok(await api('post', `/jobs/${x.job}/release`, f.purchase, { release_notes: 'external path' }));
+      expect(keys(await ns())).toContain('RAISE_PO');
+    });
+
+    it('only after acceptance: supplier PO -> GRN -> stock; parts reserved for the job', async () => {
+      const po = ok(await api('post', `/jobs/${x.job}/purchase-orders`, f.purchase, { offer_line_ids: [x.offerLine] }));
+      ok(await api('post', `/purchase-orders/${po.id}/release`, f.purchase));
+      ok(await api('post', `/purchase-orders/${po.id}/acknowledge`, f.purchase, { supplier_reference: `XP-${RUN}` }));
+      const grn = ok(await api('post', `/purchase-orders/${po.id}/grns`, f.stores, { lines: [{ po_line_id: po.lines[0].id, received_quantity: 2 }] }));
+      ok(await api('post', `/grn-lines/${grn.lines[0].id}/media`, f.stores, { file_uri: `s3://it/xp-grn-${RUN}.jpg`, file_name: 'grn.jpg' }));
+      ok(await api('post', `/grn-lines/${grn.lines[0].id}/post`, f.stores, { accepted_quantity: 2, rejected_quantity: 0, held_quantity: 0 }));
+      expect((await balances(f.companyId, x.item, f.purchase)).main).toBe(2);
+      // B-160: stock after the release -> authorise again -> recheck -> release -> reserve
+      ok(await api('post', `/jobs/${x.job}/authorisations`, f.purchase, { order_job_allocation_id: x.alloc }));
+      const rc = ok(await api('post', `/jobs/${x.job}/stock-rechecks`, f.purchase, { material_request_id: x.mr })).lines[0];
+      ok(await api('post', `/jobs/${x.job}/release`, f.purchase, { release_notes: 'post-GRN' }));
+      x.reservation = ok(await api('post', `/jobs/${x.job}/reservations`, f.purchase, { stock_recheck_line_id: rc.id, reserved_quantity: 2 })).id;
+      const n = await ns();
+      expect(n.primary).toMatchObject({ key: 'ISSUE_PARTS' });
+      expect(n.primary.title).toContain(`Ravi External ${RUN}`);
+      // the repair result waits for the parts to be handed over
+      fails(await api('post', `/outsourcings/${x.o.id}/external-repair`, f.purchase, { work_performed: 'x' }), 400, /Issue the reserved part/);
+    });
+
+    it('ship to the engineer, issue the parts to them (handed over at once, while the unit is away)', async () => {
+      ok(await api('post', `/outsourcings/${x.o.id}/ship`, f.purchase, { carrier_name: 'Own vehicle' }));
+      expect(ok(await api('get', `/jobs/${x.job}`, f.purchase)).status).toBe('OUTSOURCED');
+      const iss = ok(await api('post', `/jobs/${x.job}/material-issues`, f.purchase, { br05_material_reservation_id: x.reservation }));
+      expect(iss).toMatchObject({ issue_status: 'ACKNOWLEDGED', issued_to_engineer_id: f.purchase });
+      expect(iss.acknowledgement_note).toContain(`Ravi External ${RUN}`);
+      x.issue = iss.id;
+      expect(await balances(f.companyId, x.item, f.purchase)).toMatchObject({ main: 0, held: 2 });
+      const n = await ns();
+      expect(n.primary).toMatchObject({ key: 'RECORD_EXTERNAL_REPAIR' });
+      expect(keys(n)).not.toContain('ACK_PARTS');
+    });
+
+    it('repair result entered by Purchase = the job\'s repair report; parts used posted; release refused while the unit is away', async () => {
+      const w = ok(await api('post', `/outsourcings/${x.o.id}/external-repair`, f.purchase, {
+        work_performed: 'Replaced one IGBT module, load-tested', root_cause: 'Overvoltage', parts_used: [{ issue_id: x.issue, quantity: 1 }],
+      }));
+      expect(w.official.repair).toMatchObject({ work_performed: 'Replaced one IGBT module, load-tested' });
+      expect(w.official.issues[0]).toMatchObject({ used: '1', held: '1' });
+      expect(await balances(f.companyId, x.item, f.purchase)).toMatchObject({ held: 1, consumed: 1 });
+      // no in-house test SLA opened, no test task for anyone
+      expect((await c.query(`SELECT count(*)::int n FROM sla_instances WHERE job_id=$1`, [x.job])).rows[0].n).toBe(0);
+      const n = await ns();
+      expect(keys(n)).toEqual(expect.arrayContaining(['RECEIVE_FROM_VENDOR', 'RETURN_EXTERNAL_PARTS']));
+      expect(keys(n).some((k: string) => ['START_TEST', 'HANDOFF', 'RELEASE_FOR_DISPATCH'].includes(k))).toBe(false);
+      fails(await api('post', `/outsourcings/${x.o.id}/release-for-dispatch`, f.purchase, {}), 400, /still with the external engineer/);
+    });
+
+    it('unused part back to stock (one step); unit received back; released for dispatch with no test / handoff; dispatched', async () => {
+      fails(await api('post', `/outsourcings/${x.o.id}/issues/${x.issue}/return`, f.purchase, { quantity: 5 }), 400);
+      ok(await api('post', `/outsourcings/${x.o.id}/issues/${x.issue}/return`, f.purchase, { quantity: 1, return_reason: 'Not needed' }));
+      expect(await balances(f.companyId, x.item, f.purchase)).toMatchObject({ main: 1, held: 0 });
+      ok(await api('post', `/outsourcings/${x.o.id}/receive`, f.purchase, { condition: 'Repaired' }));
+      let n = await ns();
+      expect(n.primary).toMatchObject({ key: 'RELEASE_FOR_DISPATCH' });
+      expect(n.primary.detail).toMatch(/no in-house test/);
+      fails(await api('post', `/jobs/${x.job}/technical-handoff`, f.engineer, {}), 403);
+      const w = ok(await api('post', `/outsourcings/${x.o.id}/release-for-dispatch`, f.purchase, { note: 'external' }));
+      expect(w.official.dispatch_released_at).toBeTruthy();
+      const rel = (await c.query(`SELECT handoff_id, repair_report_version_id FROM br07_dispatch_releases WHERE job_id=$1`, [x.job])).rows[0];
+      expect(rel.handoff_id).toBeNull();
+      expect(rel.repair_report_version_id).toBe(w.official.repair.id);
+      n = await ns();
+      expect(n.primary).toMatchObject({ key: 'ADD_TO_DISPATCH' });
+      const b = ok(await api('post', '/dispatch-batches', f.purchase, {
+        customer_id: f.customerId, carrier_name: 'IT Carrier', destination_address: 'IT customer site', job_ids: [x.job],
+      }));
+      ok(await api('post', `/dispatch-batches/${b.id}/dispatch`, f.purchase, { carrier_reference: `AWB-XP-${RUN}` }));
+      expect((await ns()).primary).toMatchObject({ key: 'RAISE_INVOICE' });
+      const prog = ok(await api('get', `/jobs/${x.job}/progress`, f.purchase));
+      expect(prog.stages.find((st: any) => st.key === 'REPAIR_TEST').status).toBe('done');
+    });
+
+    it('Management: counted once as EXTERNAL work by the engineer whose repair result was recorded', async () => {
+      const today = (await c.query(`SELECT to_char(br08_local_today($1),'YYYY-MM-DD') AS d`, [f.companyId])).rows[0].d;
+      const w = ok(await api('get', `/management/engineer-work?from=${today}&to=${today}`, f.mgmt));
+      expect(w.jobs.filter((j: any) => j.job_id === x.job)).toEqual([expect.objectContaining({ kind: 'EXTERNAL', engineer_id: s.xeng.id })]);
+    });
+
+    it('guards: cancelling a planned external send-out ends the assignment; the DB refuses a non-Purchase external assignment', async () => {
+      const jin = ok(await api('post', '/inward-receipts', f.purchase, { customer_id: f.customerId, receipt_at: new Date().toISOString(), receipt_channel: 'WALK_IN', customer_dc_number: `DC-XG-${RUN}` }));
+      const g = ok(await api('post', `/inward-receipts/${jin.id}/equipment-groups`, f.purchase, { assembly_id: f.assemblyId, quantity_received: 1 }));
+      const unit = ok(await api('post', `/equipment-groups/${g.id}/expand`, f.purchase, { location_id: f.custodyLocationId, custodian_id: f.purchase })).units[0].id;
+      ok(await api('post', `/equipment-units/${unit}/photos`, f.purchase, { file_uri: `s3://it/xg-${unit}.jpg`, file_name: 'unit.jpg' }));
+      const job = ok(await api('post', `/equipment-units/${unit}/verify`, f.purchase)).job.id;
+      const o = ok(await api('post', `/jobs/${job}/outsourcing`, f.purchase, {
+        external_engineer_id: s.xeng.id, reason: 'Workload', expected_return_date: s.due, agreed_cost_paise: 1000,
+      }));
+      await expect(c.query(`INSERT INTO job_assignments(company_id,job_id,assigned_by_id,engineer_id,response,external_engineer_id)
+                            VALUES ($1,$2,$3,$3,'ACCEPTED',$4)`, [f.companyId, job, f.engineer, s.xeng.id])).rejects.toThrow(/Only Purchase/);
+      ok(await api('post', `/outsourcings/${o.id}/cancel`, f.purchase, { reason: 'Changed plan' }));
+      expect((await c.query(`SELECT count(*)::int n FROM job_assignments WHERE job_id=$1 AND is_current`, [job])).rows[0].n).toBe(0);
+      expect(ok(await api('get', `/next-step/JOB/${job}`, f.purchase)).primary).toMatchObject({ key: 'ASSIGN_ENGINEER' });
+    });
   });
 });

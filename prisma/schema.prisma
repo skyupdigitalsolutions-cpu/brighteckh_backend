@@ -1591,18 +1591,20 @@ model br06_supplier_purchase_orders {
 }
 
 model br07_dispatch_releases {
-  id                       String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id               String                    @db.Uuid
-  job_id                   String                    @unique @db.Uuid
-  handoff_id               String                    @unique @db.Uuid
-  released_by_id           String                    @db.Uuid
-  release_note             String?
-  released_at              DateTime                  @default(now()) @db.Timestamptz(6)
-  legal_entities           legal_entities            @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  service_jobs             service_jobs              @relation(fields: [company_id, job_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-  employees                employees                 @relation(fields: [company_id, released_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-  br07_technical_handoffs  br07_technical_handoffs   @relation(fields: [handoff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  br08_dispatch_batch_jobs br08_dispatch_batch_jobs?
+  id                          String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                  String                       @db.Uuid
+  job_id                      String                       @unique @db.Uuid
+  handoff_id                  String?                      @unique @db.Uuid
+  released_by_id              String                       @db.Uuid
+  release_note                String?
+  released_at                 DateTime                     @default(now()) @db.Timestamptz(6)
+  repair_report_version_id    String?                      @db.Uuid
+  legal_entities              legal_entities               @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  service_jobs                service_jobs                 @relation(fields: [company_id, job_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  employees                   employees                    @relation(fields: [company_id, released_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br07_technical_handoffs     br07_technical_handoffs?     @relation(fields: [handoff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br07_repair_report_versions br07_repair_report_versions? @relation(fields: [repair_report_version_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br08_dispatch_batch_jobs    br08_dispatch_batch_jobs?
 
   @@unique([company_id, job_id], map: "br07_dispatch_releases_company_job_uniq")
 }
@@ -1695,6 +1697,7 @@ model br07_material_returns {
   verification_note                                                     String?
   movement_ref                                                          String?                @db.Uuid
   posted_at                                                             DateTime?              @db.Timestamptz(6)
+  external_engineer_id                                                  String?                @db.Uuid
   legal_entities                                                        legal_entities         @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   service_jobs                                                          service_jobs           @relation(fields: [company_id, job_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   employees_br07_material_returns_company_id_requested_by_idToemployees employees              @relation("br07_material_returns_company_id_requested_by_idToemployees", fields: [company_id, requested_by_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
@@ -1707,18 +1710,19 @@ model br07_material_returns {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model br07_repair_report_versions {
-  id                     String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  report_id              String              @db.Uuid
+  id                     String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  report_id              String                   @db.Uuid
   version_no             Int
-  engineer_id            String              @db.Uuid
-  assignment_id          String              @db.Uuid
+  engineer_id            String                   @db.Uuid
+  assignment_id          String                   @db.Uuid
   work_performed         String
   root_cause             String?
   parts_replaced_summary String?
-  submitted_at           DateTime            @default(now()) @db.Timestamptz(6)
-  job_assignments        job_assignments     @relation(fields: [assignment_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  employees              employees           @relation(fields: [engineer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  br07_repair_reports    br07_repair_reports @relation(fields: [report_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  submitted_at           DateTime                 @default(now()) @db.Timestamptz(6)
+  br07_dispatch_releases br07_dispatch_releases[]
+  job_assignments        job_assignments          @relation(fields: [assignment_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  employees              employees                @relation(fields: [engineer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  br07_repair_reports    br07_repair_reports      @relation(fields: [report_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   br07_test_runs         br07_test_runs[]
 
   @@unique([report_id, version_no])
@@ -4538,6 +4542,7 @@ model job_assignments {
   responded_at                                                   DateTime?                         @db.Timestamptz(6)
   response_reason                                                String?
   reassignment_reason                                            String?
+  external_engineer_id                                           String?                           @db.Uuid
   br03_custody_acknowledgements                                  br03_custody_acknowledgements[]
   br03_inspection_report_versions                                br03_inspection_report_versions[]
   br03_inspection_sessions                                       br03_inspection_sessions[]
@@ -4549,6 +4554,7 @@ model job_assignments {
   employees_job_assignments_company_id_engineer_idToemployees    employees                         @relation("job_assignments_company_id_engineer_idToemployees", fields: [company_id, engineer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   legal_entities                                                 legal_entities                    @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   service_jobs                                                   service_jobs                      @relation(fields: [company_id, job_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  br02_external_engineers                                        br02_external_engineers?          @relation(fields: [company_id, external_engineer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "job_assignments_external_engineer_fk")
   sla_instances                                                  sla_instances[]
 }
 
@@ -5504,6 +5510,7 @@ model br02_external_engineers {
   fdn_suppliers                                                         fdn_suppliers                @relation(fields: [vendor_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   br02_external_work_entries                                            br02_external_work_entries[]
   br02_job_outsourcings                                                 br02_job_outsourcings[]
+  job_assignments                                                       job_assignments[]
 
   @@unique([company_id, engineer_code])
   @@unique([company_id, id])

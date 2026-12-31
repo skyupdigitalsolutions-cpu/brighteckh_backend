@@ -7,14 +7,14 @@ import {
 import {
   ConsumptionResult, DispatchReleased, JobMaterialResponse, MaterialIssued, RepairReportDetail,
   RepairReportSubmitted, RepairSessionsResponse, RepairStatusResponse, ReturnVerified, TestResultRecorded,
-  TestRunStarted, TestRunsResponse,
+  TestRunStarted, TestRunsResponse, ExternalRepairRecorded,
 } from './dto/br07.responses';
 import { ApiAuth, ApiStdErrors } from '../../common/swagger/api-docs';
 import { Br07Service } from './br07.service';
 import {
   AcknowledgeIssueDto, ConsumeMaterialDto, DispatchReleaseDto, FailureReviewDto, IssueMaterialDto,
   PauseRepairSessionDto, RecordTestResultDto, RequestReturnDto, StartTestRunDto, SubmitRepairReportDto,
-  TechnicalHandoffDto, VerifyReturnDto,
+  TechnicalHandoffDto, VerifyReturnDto, ExternalRepairDto,
 } from './dto/br07.dto';
 import { RolesGuard } from '../../common/auth/roles.guard';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -187,6 +187,22 @@ export class Br07Controller {
   @Roles(Role.PURCHASE)
   dispatchRelease(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DispatchReleaseDto, @CurrentActor() actor: Actor) {
     return this.svc.dispatchRelease(id, dto, actor);
+  }
+
+  @ApiOperation({ summary: "063: Purchase records the external engineer's repair result (the job's official repair report) + parts used" })
+  @ApiCreatedResponse({ type: ExternalRepairRecorded })
+  @Post('jobs/:id/external-repair')
+  @Roles(Role.PURCHASE)
+  recordExternalRepair(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ExternalRepairDto, @CurrentActor() actor: Actor) {
+    return this.svc.recordExternalRepair(id, dto, actor);
+  }
+
+  @ApiOperation({ summary: '063: Purchase returns parts the external engineer did not use to stock (one step, no second verifier)' })
+  @ApiCreatedResponse({ type: ReturnVerified })
+  @Post('material-issues/:id/external-return')
+  @Roles(Role.PURCHASE)
+  returnExternalParts(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RequestReturnDto, @CurrentActor() actor: Actor) {
+    return this.svc.returnExternalParts(id, dto, actor);
   }
 
   @Get('jobs/:id/repair-status')

@@ -1,7 +1,7 @@
 import { SortParam, type ListSort } from '../../../common/list-sort';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsNumber, IsPositive, ValidateNested, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { IsIndianMobile } from '../../../common/validation/indian-mobile';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 import { PageQueryDto } from '../../purchase-desk/dto/purchase-desk.dto';
@@ -260,6 +260,53 @@ export class CreateExternalWorkDto {
   @IsOptional() @IsIn(['PHOTO', 'VIDEO']) media_type?: string;
 }
 
+// ------------------------------------------------------------------ the external engineer's official path (063)
+export class ExternalPhotoDto {
+  @ApiProperty({ example: '/api/uploads/00000000-0000-4000-8000-000000000000', description: 'POST /uploads first' })
+  @IsNotBlank({ message: 'Photo is required.' }) @Matches(/^\/api\/uploads\/[0-9a-f-]{36}$/, { message: 'Upload the photo first.' }) file_uri!: string;
+  @ApiProperty({ maxLength: 255 })
+  @IsNotBlank({ message: 'File name is required.' }) @IsString() @MaxLength(255) file_name!: string;
+}
+
+export class ExternalPartLineDto {
+  @ApiProperty({ format: 'uuid', description: 'Item Master item (APPROVED / ACTIVE: the material request takes requestable items only)' })
+  @IsNotBlank({ message: 'Part is required.' }) @IsUUID('4', { message: 'Part is not valid.' }) item_id!: string;
+  @ApiProperty({ example: 2 })
+  @Type(() => Number) @IsNumber({}, { message: 'Quantity must be a number.' }) @IsPositive({ message: 'Quantity must be more than 0.' }) quantity!: number;
+  @ApiPropertyOptional({ maxLength: 200 }) @IsOptional() @IsString() @MaxLength(200) preferred_manufacturer?: string;
+  @ApiPropertyOptional({ maxLength: 200 }) @IsOptional() @IsString() @MaxLength(200) preferred_part_number?: string;
+  @ApiPropertyOptional({ maxLength: 1000, description: 'required with a preferred manufacturer / part (same rule as the engineer request)' })
+  @IsOptional() @IsString() @MaxLength(1000) preference_reason?: string;
+  @ApiPropertyOptional({ maxLength: 2000 }) @IsOptional() @IsString() @MaxLength(2000) technical_note?: string;
+}
+
+export class ExternalPartsDto {
+  @ApiProperty({ type: [ExternalPartLineDto], description: 'The parts the external engineer said are needed' })
+  @IsArray() @ArrayMinSize(1, { message: 'Add at least one part.' }) @ArrayMaxSize(50)
+  @ValidateNested({ each: true }) @Type(() => ExternalPartLineDto) lines!: ExternalPartLineDto[];
+  @ApiPropertyOptional({ enum: ['NORMAL', 'URGENT', 'CRITICAL'], default: 'NORMAL' })
+  @IsOptional() @IsIn(['NORMAL', 'URGENT', 'CRITICAL'], { message: 'Priority is not valid.' }) priority?: string;
+  @ApiPropertyOptional({ example: '2027-01-10' })
+  @IsOptional() @Matches(DATE_RE, { message: 'Required by must be a date (YYYY-MM-DD).' }) @NotPast('Required by') required_by_date?: string;
+  @ApiPropertyOptional({ description: 'required with a required-by date' })
+  @ValidateIf((o) => !!o.required_by_date)
+  @IsNotBlank({ message: 'Reason for the required-by date is required.' }) @IsString() @MaxLength(1000) required_by_reason?: string;
+}
+
+export class ExternalInspectionDto {
+  @ApiProperty({ maxLength: 4000, description: "What the external engineer found (they tell Purchase; Purchase enters it)" })
+  @IsNotBlank({ message: 'Findings are required.' }) @IsString() @MaxLength(4000) inspection_description!: string;
+  @ApiProperty({ enum: INSPECTION_OUTCOMES })
+  @IsNotBlank({ message: 'Inspection outcome is required.' }) @IsIn(INSPECTION_OUTCOMES, { message: 'Inspection outcome is not valid.' }) outcome!: string;
+  @ApiProperty({ type: [ExternalPhotoDto], description: 'At least one inspection photo (the inspection report already requires one)' })
+  @IsArray() @ArrayMinSize(1, { message: 'Add at least one inspection photo.' }) @ArrayMaxSize(20)
+  @ValidateNested({ each: true }) @Type(() => ExternalPhotoDto) photos!: ExternalPhotoDto[];
+  @ApiPropertyOptional({ maxLength: 1000, description: 'What changed, when the job already has an inspection report (default: names the external engineer)' })
+  @IsOptional() @IsString() @MaxLength(1000) amendment_reason?: string;
+  @ApiPropertyOptional({ type: ExternalPartsDto, description: 'The parts needed, if any: becomes the material request that drives sourcing' })
+  @IsOptional() @ValidateNested() @Type(() => ExternalPartsDto) parts?: ExternalPartsDto;
+}
+
 export class ExternalWorkEntry {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'uuid' }) outsourcing_id!: string;
@@ -285,6 +332,76 @@ export class ExternalWorkEntry {
   @ApiProperty({ format: 'date-time' }) recorded_at!: string;
 }
 
+export class ExternalInspectionRead {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() version_no!: number;
+  @ApiProperty({ enum: INSPECTION_OUTCOMES }) outcome!: string;
+  @ApiProperty() inspection_description!: string;
+  @ApiProperty({ format: 'date-time' }) submitted_at!: string;
+  @ApiProperty({ nullable: true, type: String, description: 'the Purchase user who entered it' }) recorded_by_name!: string | null;
+}
+export class ExternalPartRead {
+  @ApiProperty() item_code!: string;
+  @ApiProperty() item_name!: string;
+  @ApiProperty({ description: 'decimal string' }) quantity!: string;
+  @ApiProperty() uom!: string;
+}
+export class ExternalMaterialRequestRead {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() request_number!: string;
+  @ApiProperty() status!: string;
+  @ApiProperty({ nullable: true, type: String, format: 'date-time' }) submitted_at!: string | null;
+  @ApiProperty({ type: [ExternalPartRead] }) lines!: ExternalPartRead[];
+}
+export class ExternalPartToIssue {
+  @ApiProperty({ format: 'uuid', description: 'BR-05 reservation: issue it with POST /jobs/:id/material-issues' }) reservation_id!: string;
+  @ApiProperty({ nullable: true, type: String }) item_code!: string | null;
+  @ApiProperty({ nullable: true, type: String }) item_name!: string | null;
+  @ApiProperty() quantity!: string;
+  @ApiProperty({ nullable: true, type: String }) uom!: string | null;
+}
+export class ExternalIssueRead {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ nullable: true, type: String }) item_code!: string | null;
+  @ApiProperty({ nullable: true, type: String }) item_name!: string | null;
+  @ApiProperty() uom!: string;
+  @ApiProperty() issued!: string;
+  @ApiProperty() used!: string;
+  @ApiProperty() returned!: string;
+  @ApiProperty({ description: 'still with the external engineer' }) held!: string;
+  @ApiProperty() issue_status!: string;
+  @ApiProperty({ nullable: true, type: String, format: 'date-time' }) issued_at!: string | null;
+}
+export class ExternalRepairRead {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() version_no!: number;
+  @ApiProperty() work_performed!: string;
+  @ApiProperty({ nullable: true, type: String }) root_cause!: string | null;
+  @ApiProperty({ nullable: true, type: String }) parts_replaced_summary!: string | null;
+  @ApiProperty({ format: 'date-time' }) submitted_at!: string;
+  @ApiProperty({ nullable: true, type: String }) recorded_by_name!: string | null;
+}
+export class ExternalOfficialPath {
+  @ApiProperty({ description: 'this external engineer is the job\'s current engineer' }) is_current_engineer!: boolean;
+  @ApiProperty({ type: ExternalInspectionRead, nullable: true }) inspection!: ExternalInspectionRead | null;
+  @ApiProperty({ type: [ExternalMaterialRequestRead] }) material_requests!: ExternalMaterialRequestRead[];
+  @ApiProperty({ type: [ExternalPartToIssue], description: 'reserved for the job, not yet handed to the external engineer' }) parts_to_issue!: ExternalPartToIssue[];
+  @ApiProperty({ type: [ExternalIssueRead] }) issues!: ExternalIssueRead[];
+  @ApiProperty({ type: ExternalRepairRead, nullable: true }) repair!: ExternalRepairRead | null;
+  @ApiProperty({ nullable: true, type: String, format: 'date-time' }) dispatch_released_at!: string | null;
+  @ApiProperty() can_record_inspection!: boolean;
+  @ApiProperty({ nullable: true, type: String }) inspection_blocker!: string | null;
+  @ApiProperty() can_add_parts!: boolean;
+  @ApiProperty({ nullable: true, type: String }) parts_blocker!: string | null;
+  @ApiProperty() can_issue_parts!: boolean;
+  @ApiProperty() can_record_repair!: boolean;
+  @ApiProperty({ nullable: true, type: String }) repair_blocker!: string | null;
+  @ApiProperty() can_return_parts!: boolean;
+  @ApiProperty({ nullable: true, type: String }) return_blocker!: string | null;
+  @ApiProperty() can_release!: boolean;
+  @ApiProperty({ nullable: true, type: String }) release_blocker!: string | null;
+}
+
 export class ExternalWorkList {
   @ApiProperty({ format: 'uuid' }) outsourcing_id!: string;
   @ApiProperty({ nullable: true, type: String, format: 'uuid' }) external_engineer_id!: string | null;
@@ -292,6 +409,8 @@ export class ExternalWorkList {
   @ApiProperty({ description: 'false = no named external engineer, or the send-out / job is closed: nothing can be added' }) can_record!: boolean;
   @ApiProperty({ nullable: true, type: String, description: 'why entries cannot be added (plain sentence)' }) record_blocker!: string | null;
   @ApiProperty({ type: [ExternalWorkEntry], description: 'oldest first' }) entries!: ExternalWorkEntry[];
+  @ApiProperty({ type: ExternalOfficialPath, nullable: true, description: "063: the external engineer's official records + what can be recorded next (null = no named engineer)" })
+  official!: ExternalOfficialPath | null;
 }
 
 // ------------------------------------------------------------------ Management: work done by internal vs external engineers (062)

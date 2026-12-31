@@ -2,9 +2,10 @@ import { listOrder } from '../../common/list-sort';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { PgService } from '../../common/database/pg.service';
+import { Br07Service } from '../br07/br07.service';
 import { likeTerm, paging } from '../purchase-desk/purchase-desk.service';
 import {
-  CancelOutsourcingDto, CreateExternalEngineerDto, CreateExternalWorkDto, CreateOutsourcingDto, EngineerWorkQueryDto,
+  CancelOutsourcingDto, CreateExternalEngineerDto, ExternalInspectionDto, ExternalPartsDto, CreateExternalWorkDto, CreateOutsourcingDto, EngineerWorkQueryDto,
   ExternalEngineerListQueryDto, OUTSOURCE_STATUSES,
   OutsourcingListQueryDto, OutsourcingProgressDto, ReceiveOutsourcingDto, ShipOutsourcingDto, UpdateExternalEngineerDto, VendorInvoiceDto,
 } from './dto/outsourcing.dto';
@@ -49,7 +50,7 @@ const FROM_SQL = `
  */
 @Injectable()
 export class OutsourcingService {
-  constructor(private readonly pg: PgService) {}
+  constructor(private readonly pg: PgService, private readonly br07: Br07Service) {}
 
   private moneyVisible(actor: Actor) { return actor.role === 'PURCHASE'; }
 
@@ -134,6 +135,8 @@ export class OutsourcingService {
         ...this.snap(row), reason: row.reason,
         ...(engineer ? { external_engineer_id: engineer.id, external_engineer_name: engineer.full_name } : {}),
       });
+      // 063: the external engineer becomes the job's engineer (an EXTERNAL assignment; Purchase acts for them on every step)
+      if (engineer) await this.assignExternal(c, job.id, engineer, dto.reason.trim(), actor);
       return row.id as string;
     });
     return this.get(id, actor);
@@ -190,6 +193,18 @@ export class OutsourcingService {
     await this.tx(async (c) => {
       const before = await this.lock(c, id, actor);
       if (before.status !== 'PLANNED') throw new BadRequestException('Only a send-out that has not been shipped can be cancelled.');
+      if (before.external_engineer_id) {
+        // 063: cancelling the external engineer's send-out ends their assignment (the job is then assigned again)
+        const a = (await c.query(
+          `SELECT id FROM job_assignments WHERE job_id=$1 AND is_current AND external_engineer_id=$2 FOR UPDATE`,
+          [before.job_id, before.external_engineer_id])).rows[0];
+        if (a) {
+          if (await this.partsHeld(c, a.id)) {
+            throw new BadRequestException('The external engineer still holds parts issued on this job: record them used or return them to stock first.');
+          }
+          await c.query(`UPDATE job_assignments SET is_current=false WHERE id=$1`, [a.id]);
+        }
+      }
       const after = (await c.query(
         `UPDATE br02_job_outsourcings SET status='CANCELLED', cancelled_at=now(), cancelled_by_id=$2, cancel_reason=$3
           WHERE id=$1 RETURNING *`, [id, actor.id, dto.reason.trim()])).rows[0];
@@ -284,6 +299,211 @@ export class OutsourcingService {
   }
 
 
+
+  // ---------------------------------------------------------------- the external engineer's official path (063)
+  /** Parts issued on an assignment and not yet used / returned (a reassignment would strand them). */
+  private async partsHeld(c: PoolClient, assignmentId: string): Promise<boolean> {
+    const r = (await c.query(
+      `SELECT COALESCE(sum(issued_quantity - consumed_quantity - returned_quantity - return_pending_quantity), 0) > 0 AS held
+         FROM br07_material_issues WHERE assignment_id=$1 AND issue_status <> 'PENDING_POST'`, [assignmentId])).rows[0];
+    return !!r.held;
+  }
+
+  /** The external engineer becomes the job's current engineer: an EXTERNAL job_assignments row (accepted at once, engineer_id = the
+   *  Purchase user, who acts for them). The previous engineer's assignment ends (refused while they still hold parts). */
+  private async assignExternal(c: PoolClient, jobId: string, engineer: { id: string; full_name: string }, reason: string, actor: Actor) {
+    const cur = (await c.query(`SELECT id, engineer_id, external_engineer_id FROM job_assignments WHERE job_id=$1 AND is_current FOR UPDATE`, [jobId])).rows[0];
+    if (cur) {
+      if (await this.partsHeld(c, cur.id)) {
+        throw new BadRequestException('The current engineer still holds parts issued on this job: record them used or return them to stock first.');
+      }
+      await c.query(`UPDATE job_assignments SET is_current=false WHERE id=$1`, [cur.id]);
+    }
+    const a = (await c.query(
+      `INSERT INTO job_assignments (company_id, job_id, assigned_by_id, engineer_id, response, responded_at, reassignment_reason, external_engineer_id)
+       VALUES ($1,$2,$3,$3,'ACCEPTED',now(),$4,$5) RETURNING *`,
+      [actor.companyId, jobId, actor.id, cur ? `Assigned to external engineer ${engineer.full_name}: ${reason}` : null, engineer.id])).rows[0];
+    await c.query(`UPDATE service_jobs SET status='ASSIGNED' WHERE id=$1 AND status NOT IN ('OUTSOURCED','ON_HOLD','CLOSED','CANCELLED')`, [jobId]);
+    await c.query(
+      `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+       VALUES ($1,$2,'job_assignments',$3,'BR02_JOB_ASSIGNED_EXTERNAL',$4,$5)`,
+      [actor.companyId, actor.id, a.id, cur ? { assignment_id: cur.id, engineer_id: cur.engineer_id, external_engineer_id: cur.external_engineer_id } : null,
+        { ...a, job_id: jobId, external_engineer_name: engineer.full_name }]);
+  }
+
+  /** Locks the send-out and checks it is the external engineer's live path on the job (else a plain reason). */
+  private async externalPath(c: PoolClient, id: string, actor: Actor) {
+    const o = await this.lock(c, id, actor);
+    const job = (await c.query(`SELECT id, status FROM service_jobs WHERE id=$1 FOR UPDATE`, [o.job_id])).rows[0];
+    const a = (await c.query(
+      `SELECT a.id, a.external_engineer_id, xe.full_name FROM job_assignments a
+         LEFT JOIN br02_external_engineers xe ON xe.id = a.external_engineer_id
+        WHERE a.job_id=$1 AND a.is_current AND a.response='ACCEPTED'`, [o.job_id])).rows[0];
+    const why = this.pathBlocker(o, job.status, a?.external_engineer_id ?? null);
+    if (why) throw new BadRequestException(why);
+    return { o, job, assignmentId: a.id as string, engineerName: a.full_name as string };
+  }
+
+  private pathBlocker(o: { external_engineer_id: string | null; status: string }, jobStatus: string, currentExternal: string | null): string | null {
+    if (!o.external_engineer_id) return 'This send-out has no named external engineer: their work is recorded only on an external engineer\'s send-out.';
+    if (o.status === 'CANCELLED') return 'This send-out was cancelled.';
+    if (jobStatus === 'CLOSED' || jobStatus === 'CANCELLED') return `This job is ${jobStatus.toLowerCase()}.`;
+    if (jobStatus === 'ON_HOLD') return 'This job is on hold: resume it first.';
+    if (currentExternal !== o.external_engineer_id) return 'This external engineer is no longer the job\'s engineer.';
+    return null;
+  }
+
+  /** Bridge rows (requestable catalogue) for the Item Master items, in the order given. */
+  private async bridgeFor(c: PoolClient, itemIds: string[]) {
+    const r = (await c.query(
+      `SELECT b.id, b.br01_item_id, b.uom, b.approval_status, b.is_active, im.standard_name
+         FROM br03_item_catalog_bridge b JOIN fdn_item_master im ON im.id = b.br01_item_id WHERE b.br01_item_id = ANY($1::uuid[])`, [itemIds])).rows;
+    const by = new Map(r.map((x) => [x.br01_item_id, x]));
+    return itemIds.map((id, n) => {
+      const b = by.get(id);
+      if (!b) throw new BadRequestException(`Part ${n + 1}: not found in the Item Master.`);
+      if (b.approval_status !== 'APPROVED' || !b.is_active) {
+        throw new BadRequestException(`Part ${n + 1} (${b.standard_name}) is not approved in the Item Master yet: approve it first (Stock › Items).`);
+      }
+      return b;
+    });
+  }
+
+  /** A material request in the external engineer's name, sent and already in processing (Purchase entered it). */
+  private async createParts(c: PoolClient, jobId: string, versionId: string, dto: ExternalPartsDto, engineerName: string, actor: Actor) {
+    const bridges = await this.bridgeFor(c, dto.lines.map((l) => l.item_id));
+    const num = (await c.query(`SELECT br03_next_request_number($1) AS n`, [actor.companyId])).rows[0].n;
+    const mr = (await c.query(
+      `INSERT INTO br03_material_requests (company_id, job_id, inspection_version_id, responsible_engineer_id, request_number, priority,
+         required_by_date, required_by_reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [actor.companyId, jobId, versionId, actor.id, num, dto.priority ?? 'NORMAL', dto.required_by_date || null,
+        dto.required_by_date ? dto.required_by_reason?.trim() || null : null])).rows[0];
+    const lines: any[] = [];
+    for (const [n, l] of dto.lines.entries()) {
+      lines.push((await c.query(
+        `INSERT INTO br03_material_request_lines (request_id, item_bridge_id, quantity, uom_snapshot, preferred_manufacturer,
+           preferred_part_number, preference_reason, technical_note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [mr.id, bridges[n].id, l.quantity, bridges[n].uom, l.preferred_manufacturer?.trim() || null, l.preferred_part_number?.trim() || null,
+          l.preference_reason?.trim() || null, l.technical_note?.trim() || null])).rows[0]);
+    }
+    await c.query(
+      `INSERT INTO br03_material_request_versions (request_id, version_no, change_action, changed_by_id, lines_snapshot) VALUES ($1,1,'SUBMIT',$2,$3)`,
+      [mr.id, actor.id, JSON.stringify(lines)]);
+    const after = (await c.query(
+      `UPDATE br03_material_requests SET status='PROCESSING', submitted_at=now(), current_version_no=1,
+              self_edit_deadline_at=now(), purchase_processing_started_at=now(), purchase_started_by_id=$2
+        WHERE id=$1 RETURNING *`, [mr.id, actor.id])).rows[0];
+    await c.query(
+      `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+       VALUES ($1,$2,'br03_material_requests',$3,'BR03_EXTERNAL_MATERIAL_REQUEST_RECORDED',NULL,$4)`,
+      [actor.companyId, actor.id, mr.id, { ...after, lines: lines.length, external_engineer_name: engineerName }]);
+    return after;
+  }
+
+  /** Purchase records the external engineer's inspection: a real inspection report version, accepted at once (Purchase entered it),
+   *  so the job goes on to the quote with no in-house inspection; optional parts = a material request that drives sourcing. */
+  async recordInspection(id: string, dto: ExternalInspectionDto, actor: Actor) {
+    await this.tx(async (c) => {
+      const { o, assignmentId, engineerName } = await this.externalPath(c, id, actor);
+      let report = (await c.query(`SELECT * FROM br03_inspection_reports WHERE job_id=$1 FOR UPDATE`, [o.job_id])).rows[0];
+      if (!report) {
+        report = (await c.query(`INSERT INTO br03_inspection_reports (company_id, job_id, engineer_id) VALUES ($1,$2,$3) RETURNING *`,
+          [actor.companyId, o.job_id, actor.id])).rows[0];
+      }
+      if (report.status === 'SUBMITTED') {
+        throw new BadRequestException('An inspection report from the previous engineer is waiting for review: review it first (Inspection tab).');
+      }
+      for (const p of dto.photos) {
+        await c.query(
+          `INSERT INTO br03_inspection_media (report_id, version_id, job_id, media_type, file_uri, file_name, uploaded_by_id, customer_visible)
+           VALUES ($1,NULL,$2,'PHOTO',$3,$4,$5,false)`, [report.id, o.job_id, p.file_uri, p.file_name.trim(), actor.id]);
+      }
+      const versionNo = report.status === 'DRAFT' ? 0 : report.current_version_no + 1;
+      const v = (await c.query(
+        `INSERT INTO br03_inspection_report_versions (report_id, version_no, assignment_id, engineer_id, inspection_description, outcome, amendment_reason)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [report.id, versionNo, assignmentId, actor.id, dto.inspection_description.trim(), dto.outcome,
+          versionNo === 0 ? null : (dto.amendment_reason?.trim() || `Inspected by external engineer ${engineerName}`)])).rows[0];
+      await c.query(`UPDATE br03_inspection_report_versions SET version_status='ACCEPTED' WHERE id=$1`, [v.id]);
+      await c.query(`INSERT INTO br03_inspection_reviews (version_id, reviewer_id, review_decision, review_comment) VALUES ($1,$2,'ACCEPT',$3)`,
+        [v.id, actor.id, `Entered by Purchase for external engineer ${engineerName}`]);
+      await c.query(
+        `UPDATE br03_inspection_reports SET current_version_no=$2, status='ACCEPTED', latest_outcome=$3, updated_at=now() WHERE id=$1`,
+        [report.id, versionNo, dto.outcome]);
+      let mr: any = null;
+      if (dto.parts) mr = await this.createParts(c, o.job_id, v.id, dto.parts, engineerName, actor);
+      await c.query(
+        `INSERT INTO activity_audit_log(company_id,actor_id,entity_table,entity_id,action,before_state,after_state)
+         VALUES ($1,$2,'br03_inspection_report_versions',$3,'BR03_EXTERNAL_INSPECTION_RECORDED',NULL,$4)`,
+        [actor.companyId, actor.id, v.id, { job_id: o.job_id, outsourcing_id: o.id, version_no: versionNo, outcome: dto.outcome,
+          photos: dto.photos.length, material_request_id: mr?.id ?? null, external_engineer_id: o.external_engineer_id, external_engineer_name: engineerName }]);
+    });
+    return this.listWork(id, actor);
+  }
+
+  /** More parts the external engineer said are needed, after the inspection: another material request on the accepted inspection. */
+  async recordParts(id: string, dto: ExternalPartsDto, actor: Actor) {
+    await this.tx(async (c) => {
+      const { o, engineerName } = await this.externalPath(c, id, actor);
+      const v = (await c.query(
+        `SELECT v.id FROM br03_inspection_report_versions v JOIN br03_inspection_reports r ON r.id = v.report_id
+          JOIN job_assignments a ON a.id = v.assignment_id
+          WHERE r.job_id=$1 AND v.version_status='ACCEPTED' AND a.external_engineer_id=$2 ORDER BY v.version_no DESC LIMIT 1`,
+        [o.job_id, o.external_engineer_id])).rows[0];
+      if (!v) throw new BadRequestException('Record the external engineer\'s inspection first.');
+      await this.createParts(c, o.job_id, v.id, dto, engineerName, actor);
+    });
+    return this.listWork(id, actor);
+  }
+
+  private async externalJob(id: string, actor: Actor) {
+    const o = (await this.pg.query(`SELECT * FROM br02_job_outsourcings WHERE id=$1`, [id])).rows[0];
+    if (!o) throw new NotFoundException('Send-out not found.');
+    if (o.company_id !== actor.companyId) throw new ForbiddenException('This send-out belongs to another company.');
+    const st = (await this.pg.query(
+      `SELECT sj.status, br02_job_external_engineer(sj.id) AS cur FROM service_jobs sj WHERE sj.id=$1`, [o.job_id])).rows[0];
+    const why = this.pathBlocker(o, st.status, st.cur);
+    if (why) throw new BadRequestException(why);
+    return o;
+  }
+
+  async recordRepair(id: string, dto: import('../br07/dto/br07.dto').ExternalRepairDto, actor: Actor) {
+    const o = await this.externalJob(id, actor);
+    const why = await this.repairBlocker(o.job_id, o.external_engineer_id);
+    if (why) throw new BadRequestException(why);
+    await this.br07.recordExternalRepair(o.job_id, dto, actor);
+    return this.listWork(id, actor);
+  }
+
+  async returnParts(id: string, issueId: string, dto: import('../br07/dto/br07.dto').RequestReturnDto, actor: Actor) {
+    const o = await this.externalJob(id, actor);
+    const i = (await this.pg.query(`SELECT job_id FROM br07_material_issues WHERE id=$1`, [issueId])).rows[0];
+    if (!i || i.job_id !== o.job_id) throw new BadRequestException('Those parts were not issued on this job.');
+    await this.br07.returnExternalParts(issueId, dto, actor);
+    return this.listWork(id, actor);
+  }
+
+  async releaseForDispatch(id: string, dto: { note?: string }, actor: Actor) {
+    const o = await this.externalJob(id, actor);
+    await this.br07.dispatchRelease(o.job_id, dto, actor);
+    return this.listWork(id, actor);
+  }
+
+  /** Why the external engineer's repair result can't be recorded now (inspection first; reserved parts handed over first). */
+  private async repairBlocker(jobId: string, engineerId: string): Promise<string | null> {
+    const r = (await this.pg.query(
+      `SELECT EXISTS (SELECT 1 FROM br03_inspection_report_versions v JOIN br03_inspection_reports rr ON rr.id = v.report_id
+                       JOIN job_assignments a ON a.id = v.assignment_id
+                      WHERE rr.job_id=$1 AND v.version_status='ACCEPTED' AND a.external_engineer_id=$2) AS inspected,
+              (SELECT count(*)::int FROM br05_material_reservations m WHERE m.job_id=$1 AND m.reservation_status='COMMITTED'
+                 AND NOT EXISTS (SELECT 1 FROM br07_material_issues i WHERE i.br05_material_reservation_id = m.id)) AS to_issue,
+              EXISTS (SELECT 1 FROM br07_dispatch_releases d WHERE d.job_id=$1) AS released`, [jobId, engineerId])).rows[0];
+    if (r.released) return 'This job is already released for dispatch.';
+    if (!r.inspected) return 'Record the external engineer\'s inspection first.';
+    if (r.to_issue > 0) return `Issue the ${r.to_issue === 1 ? 'reserved part' : `${r.to_issue} reserved parts`} to the external engineer first.`;
+    return null;
+  }
+
   // ---------------------------------------------------------------- external engineer work entered by Purchase (062)
   private workSelect = `
     SELECT w.id, w.outsourcing_id, w.job_id, w.external_engineer_id, xe.full_name AS external_engineer_name,
@@ -306,7 +526,7 @@ export class OutsourcingService {
 
   async listWork(id: string, actor: Actor) {
     const o = (await this.pg.query(
-      `SELECT o.id, o.company_id, o.external_engineer_id, o.status, sj.status AS job_status, xe.full_name AS external_engineer_name
+      `SELECT o.id, o.company_id, o.job_id, o.external_engineer_id, o.status, sj.status AS job_status, xe.full_name AS external_engineer_name
          FROM br02_job_outsourcings o JOIN service_jobs sj ON sj.id = o.job_id
          LEFT JOIN br02_external_engineers xe ON xe.id = o.external_engineer_id WHERE o.id=$1`, [id])).rows[0];
     if (!o) throw new NotFoundException('Send-out not found.');
@@ -316,10 +536,91 @@ export class OutsourcingService {
     return {
       outsourcing_id: o.id, external_engineer_id: o.external_engineer_id, external_engineer_name: o.external_engineer_name ?? null,
       can_record: blocker == null, record_blocker: blocker, entries: rows,
+      official: o.external_engineer_id ? await this.officialPath(o, actor) : null,
+    };
+  }
+
+
+  /** The external engineer's official records on the job (063): inspection, parts requested / reserved / issued, repair result,
+   *  release, and what Purchase can record next (each with the plain reason when it can't). */
+  private async officialPath(o: { id: string; job_id: string; external_engineer_id: string; status: string; job_status: string }, actor: Actor) {
+    const job = o.job_id;
+    const [cur, insp, mrs, toIssue, issues, repair, rel] = await Promise.all([
+      this.pg.query(`SELECT br02_job_external_engineer($1) AS x`, [job]),
+      this.pg.query(
+        `SELECT v.id, v.version_no, v.outcome, v.inspection_description, v.submitted_at, e.full_name AS recorded_by_name,
+                (a.external_engineer_id = $2) AS by_this_engineer
+           FROM br03_inspection_report_versions v JOIN br03_inspection_reports r ON r.id = v.report_id
+           JOIN job_assignments a ON a.id = v.assignment_id LEFT JOIN employees e ON e.id = v.engineer_id
+          WHERE r.job_id=$1 AND a.external_engineer_id IS NOT NULL ORDER BY v.version_no DESC LIMIT 1`, [job, o.external_engineer_id]),
+      this.pg.query(
+        `SELECT m.id, m.request_number, m.status, m.submitted_at,
+                COALESCE((SELECT json_agg(json_build_object('item_code', b.item_code, 'item_name', b.item_name,
+                          'quantity', trim_scale(l.quantity)::text, 'uom', l.uom_snapshot) ORDER BY l.created_at)
+                            FROM br03_material_request_lines l JOIN br03_item_catalog_bridge b ON b.id = l.item_bridge_id
+                           WHERE l.request_id = m.id), '[]'::json) AS lines
+           FROM br03_material_requests m JOIN br03_inspection_report_versions v ON v.id = m.inspection_version_id
+           JOIN job_assignments a ON a.id = v.assignment_id
+          WHERE m.job_id=$1 AND a.external_engineer_id IS NOT NULL AND m.status <> 'WITHDRAWN' ORDER BY m.created_at`, [job]),
+      this.pg.query(
+        `SELECT m.id AS reservation_id, b.item_code, b.item_name, trim_scale(m.reserved_quantity)::text AS quantity, b.uom
+           FROM br05_material_reservations m
+           LEFT JOIN br05_stock_recheck_lines l ON l.id = m.stock_recheck_line_id
+           LEFT JOIN br03_item_catalog_bridge b ON b.id = l.item_bridge_id
+          WHERE m.job_id=$1 AND m.reservation_status='COMMITTED'
+            AND NOT EXISTS (SELECT 1 FROM br07_material_issues i WHERE i.br05_material_reservation_id = m.id) ORDER BY m.created_at`, [job]),
+      this.pg.query(
+        `SELECT i.id, b.item_code, b.item_name, i.uom, trim_scale(i.issued_quantity)::text AS issued, trim_scale(i.consumed_quantity)::text AS used,
+                trim_scale(i.returned_quantity)::text AS returned,
+                trim_scale(i.issued_quantity - i.consumed_quantity - i.returned_quantity - i.return_pending_quantity)::text AS held,
+                i.issue_status, i.posted_at AS issued_at
+           FROM br07_material_issues i JOIN job_assignments a ON a.id = i.assignment_id
+           LEFT JOIN br03_item_catalog_bridge b ON b.id = i.item_bridge_id
+          WHERE i.job_id=$1 AND a.external_engineer_id IS NOT NULL ORDER BY i.created_at`, [job]),
+      this.pg.query(
+        `SELECT v.id, v.version_no, v.work_performed, v.root_cause, v.parts_replaced_summary, v.submitted_at, e.full_name AS recorded_by_name
+           FROM br07_repair_report_versions v JOIN br07_repair_reports r ON r.id = v.report_id
+           JOIN job_assignments a ON a.id = v.assignment_id LEFT JOIN employees e ON e.id = v.engineer_id
+          WHERE r.job_id=$1 AND a.external_engineer_id IS NOT NULL ORDER BY v.version_no DESC LIMIT 1`, [job]),
+      this.pg.query(`SELECT released_at FROM br07_dispatch_releases WHERE job_id=$1 LIMIT 1`, [job]),
+    ]);
+    const purchase = actor.role === 'PURCHASE';
+    const path = this.pathBlocker(o, o.job_status, cur.rows[0].x);
+    const only = purchase ? null : 'Only Purchase records an external engineer\'s work.';
+    const inspected = !!insp.rows[0]?.by_this_engineer;
+    const released = !!rel.rows[0];
+    const inspectionBlocker = only ?? path ?? (released ? 'This job is already released for dispatch.' : null);
+    const partsBlocker = only ?? path ?? (released ? 'This job is already released for dispatch.' : !inspected ? 'Record the external engineer\'s inspection first.' : null);
+    const repairBlocker = only ?? path ?? (await this.repairBlocker(job, o.external_engineer_id));
+    const returnBlocker = only ?? path;
+    const releaseBlocker = only ?? (released ? 'This job is already released for dispatch.' : path ?? (await this.br07.externalReleaseBlocker(this.pg, job)));
+    return {
+      is_current_engineer: cur.rows[0].x === o.external_engineer_id,
+      inspection: insp.rows[0] ? { ...insp.rows[0], by_this_engineer: undefined } : null,
+      material_requests: mrs.rows,
+      parts_to_issue: toIssue.rows,
+      issues: issues.rows,
+      repair: repair.rows[0] ?? null,
+      dispatch_released_at: rel.rows[0]?.released_at ?? null,
+      can_record_inspection: !inspectionBlocker, inspection_blocker: inspectionBlocker,
+      can_add_parts: !partsBlocker, parts_blocker: partsBlocker,
+      can_issue_parts: !only && !path && toIssue.rows.length > 0,
+      can_record_repair: !repairBlocker, repair_blocker: repairBlocker,
+      can_return_parts: !returnBlocker, return_blocker: returnBlocker,
+      can_release: !releaseBlocker, release_blocker: releaseBlocker,
     };
   }
 
   async recordWork(id: string, dto: CreateExternalWorkDto, actor: Actor) {
+    // 063: inspection, parts and the repair result are the job's OFFICIAL records now (they advance the job); notes of those kinds
+    // would sit beside them and advance nothing, so only photos are added here (entries recorded before 063 stay listed).
+    if (dto.entry_kind !== 'PHOTO') {
+      throw new BadRequestException({
+        INSPECTION: 'Record the inspection with "Record inspection & parts": it becomes the job\'s inspection report.',
+        MATERIAL_NEED: 'Add parts with "Add parts needed": they become a material request that Purchase sources.',
+        REPAIR_RESULT: 'Record the repair with "Record repair result": it becomes the job\'s repair report.',
+      }[dto.entry_kind] ?? 'Only photos can be added here.');
+    }
     await this.tx(async (c) => {
       const o = await this.lock(c, id, actor);
       const job = (await c.query(`SELECT status FROM service_jobs WHERE id=$1`, [o.job_id])).rows[0];
@@ -366,12 +667,22 @@ export class OutsourcingService {
     const from = q.from ?? d.month_start, to = q.to ?? d.today;
     if (from > to) throw new BadRequestException('From must be on or before To.');
     const done = `
-      WITH ext AS (
-        SELECT DISTINCT ON (o.job_id) o.job_id, 'EXTERNAL'::text AS kind, o.external_engineer_id AS engineer_id,
+      WITH xrep AS (
+        -- 063: the external engineer's repair result recorded by Purchase = the job's official repair report (first one)
+        SELECT DISTINCT ON (r.job_id) r.job_id, 'EXTERNAL'::text AS kind, a.external_engineer_id AS engineer_id, xe.full_name AS engineer_name,
+               v.submitted_at AS completed_at
+          FROM br07_repair_report_versions v JOIN br07_repair_reports r ON r.id = v.report_id
+          JOIN job_assignments a ON a.id = v.assignment_id JOIN br02_external_engineers xe ON xe.id = a.external_engineer_id
+         WHERE r.company_id = $1
+         ORDER BY r.job_id, v.submitted_at),
+      ext AS (
+        SELECT * FROM xrep
+        UNION ALL
+        (SELECT DISTINCT ON (o.job_id) o.job_id, 'EXTERNAL'::text AS kind, o.external_engineer_id AS engineer_id,
                COALESCE(xe.full_name, o.vendor_name_snapshot || ' (no named engineer)') AS engineer_name, o.received_at AS completed_at
           FROM br02_job_outsourcings o LEFT JOIN br02_external_engineers xe ON xe.id = o.external_engineer_id
-         WHERE o.company_id = $1 AND o.status = 'RECEIVED_BACK'
-         ORDER BY o.job_id, o.received_at DESC),
+         WHERE o.company_id = $1 AND o.status = 'RECEIVED_BACK' AND NOT EXISTS (SELECT 1 FROM xrep WHERE xrep.job_id = o.job_id)
+         ORDER BY o.job_id, o.received_at DESC)),
       int AS (
         SELECT DISTINCT ON (h.job_id) h.job_id, 'INTERNAL'::text AS kind, h.engineer_id, e.full_name AS engineer_name,
                h.handed_off_at AS completed_at
@@ -417,7 +728,8 @@ export class OutsourcingService {
     const external = counts.rows.filter((r) => r.kind === 'EXTERNAL').reduce((t, r) => t + r.n, 0);
     return {
       from, to,
-      basis: 'One count per completed job. External = received back from an external engineer (or vendor) in the period. '
+      basis: 'One count per completed job. External = the external engineer\'s repair result was recorded in the period (else, for a '
+        + 'vendor send-out, the unit was received back in the period). '
         + 'Internal = every other job whose repair was tested and handed off by an internal engineer in the period (first handoff).',
       totals: { internal, external, all: internal + external },
       rows, jobs: jobs.rows.slice(0, 500), jobs_truncated: jobs.rows.length > 500,

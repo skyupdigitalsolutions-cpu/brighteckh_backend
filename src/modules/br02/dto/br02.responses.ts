@@ -20,9 +20,15 @@ export class InwardReceiptDetail extends InwardReceiptsRow {
 }
 
 /** GET /jobs/:id — service job with its current engineer assignment. */
+export class CurrentAssignment extends JobAssignmentsRow {
+  @ApiProperty({ type: String, nullable: true,
+    description: '063: the external engineer of an EXTERNAL assignment (engineer_id is then the Purchase user who acts for them); null = internal' })
+  external_engineer_name!: string | null;
+}
+
 export class JobDetail extends ServiceJobsRow {
-  @ApiProperty({ type: JobAssignmentsRow, nullable: true, description: 'Current assignment, null if unassigned' })
-  current_assignment!: JobAssignmentsRow | null;
+  @ApiProperty({ type: () => CurrentAssignment, nullable: true, description: 'Current assignment, null if unassigned' })
+  current_assignment!: CurrentAssignment | null;
   @ApiProperty({ type: String, nullable: true, description: 'Why POST /jobs/:id/cancel would be refused now (br02_job_cancel_blocker, same text); null = it can be cancelled.' })
   cancel_blocker!: string | null;
   @ApiProperty({ type: String, nullable: true, description: "057: customer's DC number (inward receipt, live)" }) customer_dc_number!: string | null;

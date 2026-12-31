@@ -7,7 +7,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import {
   AcknowledgeIssueDto, ConsumeMaterialDto, DispatchReleaseDto, FailureReviewDto, IssueMaterialDto,
   PauseRepairSessionDto, RecordTestResultDto, RequestReturnDto, StartTestRunDto, SubmitRepairReportDto,
-  TechnicalHandoffDto, VerifyReturnDto,
+  TechnicalHandoffDto, VerifyReturnDto, ExternalRepairDto,
 } from './dto/br07.dto';
 
 interface Actor { id: string; role: string; companyId: string }
@@ -68,8 +68,10 @@ export class Br07Service {
   }
 
   private async currentAssignment(client: PoolClient, jobId: string) {
-    const r = await client.query<{ id: string; engineer_id: string }>(
-      `SELECT id, engineer_id FROM job_assignments WHERE job_id=$1 AND is_current AND response='ACCEPTED'`, [jobId],
+    const r = await client.query<{ id: string; engineer_id: string; external_engineer_id: string | null; external_engineer_name: string | null }>(
+      `SELECT a.id, a.engineer_id, a.external_engineer_id, xe.full_name AS external_engineer_name
+         FROM job_assignments a LEFT JOIN br02_external_engineers xe ON xe.id = a.external_engineer_id
+        WHERE a.job_id=$1 AND a.is_current AND a.response='ACCEPTED'`, [jobId],
     );
     if (!r.rows[0]) throw new BadRequestException('job has no current accepted engineer');
     return r.rows[0];
@@ -134,6 +136,8 @@ export class Br07Service {
         if (!item.rows[0]) throw new BadRequestException('item bridge row missing for this reservation');
 
         const assignment = await this.currentAssignment(client, jobId);
+        // 063: on an external assignment Purchase hands the parts to the external engineer (holder of record = Purchase)
+        const holder = assignment.external_engineer_id ? actor.id : assignment.engineer_id;
 
         const ins = await client.query(
           `INSERT INTO br07_material_issues
@@ -142,7 +146,7 @@ export class Br07Service {
               from_location_id,to_location_id,issued_by_id)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
           [actor.companyId, jobId, r.job_release_id, r.id, r.inventory_reservation_ref, line.rows[0].item_bridge_id,
-            item.rows[0].br01_item_id, line.rows[0].uom, r.reserved_quantity, assignment.engineer_id, assignment.id,
+            item.rows[0].br01_item_id, line.rows[0].uom, r.reserved_quantity, holder, assignment.id,
             fromLoc, toLoc, actor.id],
         );
         await this.audit(client, actor.companyId, actor.id, 'br07_material_issues', ins.rows[0].id,
@@ -170,7 +174,17 @@ export class Br07Service {
             WHERE id=$1 AND issue_status='PENDING_POST' RETURNING *`,
           [issue.id, posted.transaction_id],
         );
-        const after = r.rows[0] ?? (await client.query(`SELECT * FROM br07_material_issues WHERE id=$1`, [issue.id])).rows[0];
+        let after = r.rows[0] ?? (await client.query(`SELECT * FROM br07_material_issues WHERE id=$1`, [issue.id])).rows[0];
+        // 063: the external engineer has no login: the hand-over Purchase records IS the custody acknowledgement
+        const ext = (await client.query(
+          `SELECT xe.full_name FROM job_assignments a JOIN br02_external_engineers xe ON xe.id = a.external_engineer_id
+            WHERE a.id=$1`, [after.assignment_id])).rows[0];
+        if (ext && after.issue_status === 'ISSUED') {
+          after = (await client.query(
+            `UPDATE br07_material_issues SET issue_status='ACKNOWLEDGED', acknowledged_by_id=issued_to_engineer_id, acknowledged_at=now(),
+                    acknowledgement_note=$2 WHERE id=$1 RETURNING *`,
+            [issue.id, `Handed over to external engineer ${ext.full_name}`])).rows[0];
+        }
         await this.audit(client, actor.companyId, actor.id, 'br07_material_issues', issue.id,
           'BR07_MATERIAL_ISSUED', issue, { ...after, ledger_reservation: reservation });
         return { ...after, ledger_reservation_status: reservation?.status, allocatable_after: posted.available_after };
@@ -685,7 +699,27 @@ export class Br07Service {
         const h = (await client.query(
           `SELECT * FROM br07_technical_handoffs WHERE job_id=$1 ORDER BY handed_off_at DESC LIMIT 1`, [jobId],
         )).rows[0];
-        if (!h) throw new BadRequestException('no technical handoff exists for this job');
+        if (!h) {
+          // 063: an external engineer's job goes straight to dispatch on the recorded repair result (no test / handoff)
+          const ext = (await client.query(`SELECT br02_job_external_engineer($1) AS x`, [jobId])).rows[0].x;
+          if (!ext) throw new BadRequestException('no technical handoff exists for this job');
+          const block = await this.externalReleaseBlocker(client, jobId);
+          if (block) throw new BadRequestException(block);
+          const v = (await client.query(
+            `SELECT v.id FROM br07_repair_reports rr JOIN br07_repair_report_versions v ON v.report_id = rr.id
+              WHERE rr.job_id=$1 ORDER BY v.version_no DESC LIMIT 1`, [jobId])).rows[0];
+          const r = await client.query(
+            `INSERT INTO br07_dispatch_releases (company_id,job_id,handoff_id,repair_report_version_id,released_by_id,release_note)
+             VALUES ($1,$2,NULL,$3,$4,$5) RETURNING *`,
+            [actor.companyId, jobId, v.id, actor.id, dto.note ?? null],
+          );
+          const held = (await client.query(
+            `SELECT COALESCE(sum(issued_quantity - consumed_quantity - returned_quantity),0) AS q
+               FROM br07_material_issues WHERE job_id=$1 AND issue_status<>'PENDING_POST'`, [jobId])).rows[0].q;
+          await this.audit(client, actor.companyId, actor.id, 'br07_dispatch_releases', r.rows[0].id,
+            'BR07_DISPATCH_RELEASED', null, { ...r.rows[0], external_engineer_id: ext });
+          return { ...r.rows[0], outstanding_engineer_held_qty: Number(held) };
+        }
         // Trigger enforces: releaser is PURCHASE; handoff's PASS is still current.
         const r = await client.query(
           `INSERT INTO br07_dispatch_releases (company_id,job_id,handoff_id,released_by_id,release_note)
@@ -705,6 +739,90 @@ export class Br07Service {
     }
   }
 
+  // ================================================================ external engineer path (063)
+
+  /** Why an external job can't be released for dispatch now: the DB rule (br07_external_release_blocker) + the unit must have
+   *  gone to the external engineer and come back (a send-out still PLANNED was never shipped: the engineer repairs offsite). */
+  async externalReleaseBlocker(db: { query: (sql: string, args: unknown[]) => Promise<{ rows: any[] }> }, jobId: string): Promise<string | null> {
+    const r = (await db.query(
+      `SELECT br07_external_release_blocker($1) AS b,
+              (SELECT xe.full_name FROM br02_job_outsourcings o JOIN br02_external_engineers xe ON xe.id = o.external_engineer_id
+                WHERE o.job_id=$1 AND o.status='PLANNED' AND o.external_engineer_id = br02_job_external_engineer($1) LIMIT 1) AS planned`,
+      [jobId])).rows[0];
+    if (r.b) return r.b;
+    if (r.planned) return `The unit was never sent to ${r.planned}: record the dispatch to them and the receipt back first.`;
+    return null;
+  }
+
+  /** Purchase records the external engineer's repair result (= the official repair report) and the parts they used. */
+  async recordExternalRepair(jobId: string, dto: ExternalRepairDto, actor: Actor) {
+    let consumptions: string[] = [];
+    let versionId = '';
+    try {
+      await this.pg.tx(async (client) => {
+        await this.loadJob(client, jobId, actor, true);
+        const a = await this.currentAssignment(client, jobId);
+        if (!a.external_engineer_id) throw new BadRequestException('This job is not with an external engineer.');
+        let report = (await client.query(`SELECT * FROM br07_repair_reports WHERE job_id=$1 FOR UPDATE`, [jobId])).rows[0];
+        if (!report) {
+          report = (await client.query(
+            `INSERT INTO br07_repair_reports (company_id,job_id,engineer_id) VALUES ($1,$2,$3) RETURNING *`,
+            [actor.companyId, jobId, actor.id])).rows[0];
+        }
+        const versionNo = report.current_version_no + 1;
+        const v = (await client.query(
+          `INSERT INTO br07_repair_report_versions
+             (report_id,version_no,engineer_id,assignment_id,work_performed,root_cause,parts_replaced_summary)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+          [report.id, versionNo, actor.id, a.id, dto.work_performed.trim(), dto.root_cause?.trim() || null,
+            dto.parts_replaced_summary?.trim() || null])).rows[0];
+        versionId = v.id;
+        await client.query(
+          `UPDATE br07_repair_reports SET current_version_no=$2, status='SUBMITTED', engineer_id=$3, updated_at=now() WHERE id=$1`,
+          [report.id, versionNo, actor.id]);
+        for (const u of dto.parts_used ?? []) {
+          const i = (await client.query(`SELECT job_id FROM br07_material_issues WHERE id=$1`, [u.issue_id])).rows[0];
+          if (!i || i.job_id !== jobId) throw new BadRequestException('Parts used: that issue is not on this job.');
+          const c = (await client.query(
+            `INSERT INTO br07_material_consumptions (company_id,job_id,issue_id,quantity,consumed_by_id,note)
+             VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+            [actor.companyId, jobId, u.issue_id, u.quantity, actor.id, `Used by external engineer ${a.external_engineer_name}`])).rows[0];
+          consumptions.push(c.id);
+          await this.audit(client, actor.companyId, actor.id, 'br07_material_consumptions', c.id, 'BR07_CONSUMPTION_RECORDED', null,
+            { ...c, external_engineer_id: a.external_engineer_id });
+        }
+        await this.audit(client, actor.companyId, actor.id, 'br07_repair_report_versions', v.id, 'BR07_EXTERNAL_REPAIR_RECORDED', null,
+          { job_id: jobId, version: v, external_engineer_id: a.external_engineer_id, external_engineer_name: a.external_engineer_name,
+            parts_used: dto.parts_used ?? [] });
+      });
+    } catch (e) { this.rethrow(e); }
+    for (const id of consumptions) await this.postConsumption(id, actor);
+    return { repair_report_version_id: versionId, consumptions: consumptions.length };
+  }
+
+  /** Purchase returns parts the external engineer did not use to stock (recorded and verified in one step). */
+  async returnExternalParts(issueId: string, dto: RequestReturnDto, actor: Actor) {
+    let ret: any;
+    try {
+      ret = await this.pg.tx(async (client) => {
+        const i = (await client.query(
+          `SELECT i.company_id, i.job_id, a.external_engineer_id FROM br07_material_issues i
+             JOIN job_assignments a ON a.id = i.assignment_id WHERE i.id=$1`, [issueId])).rows[0];
+        if (!i) throw new NotFoundException('material issue not found');
+        if (i.company_id !== actor.companyId) throw new ForbiddenException('issue belongs to another company');
+        if (!i.external_engineer_id) throw new BadRequestException('These parts were issued to an internal engineer: they request the return.');
+        const r = (await client.query(
+          `INSERT INTO br07_material_returns (company_id,job_id,issue_id,quantity,return_reason,requested_by_id)
+           VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+          [actor.companyId, i.job_id, issueId, dto.quantity, dto.return_reason ?? null, actor.id])).rows[0];
+        await this.audit(client, actor.companyId, actor.id, 'br07_material_returns', r.id, 'BR07_EXTERNAL_RETURN_RECORDED', null,
+          { ...r, job_id: i.job_id });
+        return r;
+      });
+    } catch (e) { this.rethrow(e); }
+    return this.verifyReturn(ret.id, { decision: 'VERIFY', note: 'Returned by Purchase for the external engineer' } as VerifyReturnDto, actor);
+  }
+
   async getRepairStatus(jobId: string, actor: Actor) {
     await this.loadJob(this.pg, jobId, actor);
     const [material, sessions, tests, handoffs, release] = await Promise.all([
@@ -717,7 +835,12 @@ export class Br07Service {
     const report = (await this.pg.query(`SELECT * FROM br07_repair_reports WHERE job_id=$1`, [jobId])).rows[0] ?? null;
     // Same rule as the repair-session trigger (038): null = the caller could start a repair session now.
     const blocker = (await this.pg.query(`SELECT br07_repair_start_blocker($1,$2) AS b`, [jobId, actor.id])).rows[0].b ?? null;
+    const ext = (await this.pg.query(
+      `SELECT xe.id, xe.full_name FROM br02_external_engineers xe WHERE xe.id = br02_job_external_engineer($1)`, [jobId])).rows[0];
+    if (ext) ext.release_blocker = await this.externalReleaseBlocker(this.pg, jobId);
     return {
+      external_engineer: ext ? { id: ext.id, full_name: ext.full_name } : null,
+      external_release_blocker: ext ? ext.release_blocker ?? null : null,
       material, repair_sessions: sessions, repair_report: report, tests,
       handoffs: handoffs.rows, dispatch_release: release.rows[0] ?? null,
       repair_start_blocker: blocker,

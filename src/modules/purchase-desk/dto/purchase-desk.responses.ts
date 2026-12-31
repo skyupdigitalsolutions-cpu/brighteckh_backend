@@ -46,7 +46,8 @@ export class JobListRow extends ServiceJobsRow {
   @ApiProperty({ type: 'string', format: 'uuid', nullable: true, description: 'Current job_assignments row, null if unassigned' })
   current_assignment_id!: string | null;
   @ApiProperty({ type: 'string', format: 'uuid', nullable: true }) current_engineer_id!: string | null;
-  @nullableStr('employees.full_name of the current engineer') current_engineer_name!: string | null;
+  @nullableStr('the current engineer (an external engineer shows as "<name> (external)", 063)') current_engineer_name!: string | null;
+  @nullableStr('063: the current external engineer id (null = internal engineer / none)') current_external_engineer_id!: string | null;
   @ApiProperty({ type: 'string', nullable: true, enum: ['PENDING', 'ACCEPTED', 'DECLINED', 'REASSIGNED'], description: 'Current assignment response (PENDING = custody not yet acknowledged)' })
   assignment_response!: string | null;
   @ApiProperty({ type: 'string', format: 'date-time', nullable: true }) assigned_at!: string | null;

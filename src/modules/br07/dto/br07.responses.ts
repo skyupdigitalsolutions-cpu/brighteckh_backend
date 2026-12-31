@@ -70,6 +70,22 @@ export class RepairStatusResponse {
       + 'unacknowledged issued parts or reserved-but-unissued parts block the start.',
   })
   repair_start_blocker!: string | null;
+  @ApiProperty({ type: () => ExternalEngineerRef, nullable: true,
+    description: '063: the external engineer of the current assignment (Purchase records their work), or null for an internal engineer' })
+  external_engineer!: ExternalEngineerRef | null;
+  @ApiProperty({ type: String, nullable: true,
+    description: '063: why this external job cannot be released for dispatch now (br07_external_release_blocker), null when it can (or not external)' })
+  external_release_blocker!: string | null;
+}
+
+export class ExternalEngineerRef {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() full_name!: string;
+}
+
+export class ExternalRepairRecorded {
+  @ApiProperty({ format: 'uuid' }) repair_report_version_id!: string;
+  @ApiProperty({ description: 'Parts-used rows posted to the ledger (ENGINEER_HELD -> CONSUMED)' }) consumptions!: number;
 }
 
 // ---------------------------------------------------------------- write responses

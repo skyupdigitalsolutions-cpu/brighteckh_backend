@@ -1615,12 +1615,55 @@ Tests: `test/external-engineer-work.e2e-spec.ts` (all three), `test/flow.e2e-spe
   RFQ, no BR-03 report, the internal engineer still reports / tests / hands off after the receive-back. Internal engineers unchanged.
   UI: "External engineer work · <name>" section inside the send-out view (job Repair & test card + Outsourced drawer), with Record
   inspection / Add material needed / Record repair result / Add photo drawers.
+  **SUPERSEDED by 063 (§4zg):** the external path is now official; work entries are PHOTO only (other kinds = 400 pointing at the
+  063 actions), older notes are still listed.
 - **Management work done:** `GET /management/engineer-work?from=&to=` (MANAGEMENT; default this month to today, company timezone,
   inclusive): totals internal / external / all, `rows` per engineer (INTERNAL employees with role ENGINEER, EXTERNAL `br02_external_engineers`;
   active ones with 0 included; vendor send-outs with no named engineer as an extra EXTERNAL row), `jobs` (max 500, `jobs_truncated`),
-  `basis`. One count per job (B-167): EXTERNAL = latest RECEIVED_BACK send-out (received_at); INTERNAL = every other job's first
-  `br07_technical_handoffs` row. UI: Management › Jobs › "Engineer work" (`/mg/jobs/engineer-work`, From / To) + Overview card "Work done
+  `basis`. One count per job (B-167): EXTERNAL = first external repair report version (063), else the latest RECEIVED_BACK
+  send-out (received_at); INTERNAL = every other job's first `br07_technical_handoffs` row. UI: Management › Jobs › "Engineer work" (`/mg/jobs/engineer-work`, From / To) + Overview card "Work done
   this month".
+
+## 4zg. External engineer path = a complete alternative to the internal flow — migration 063 (31 Dec 2026)
+
+Client (31 Dec 2026), SUPERSEDES B-166 "records only". External engineers have NO login: PURCHASE does every step in the Purchase
+panel in the named external engineer's name, and those records ARE the job's official BR-03 / BR-07 rows. Internal jobs unchanged.
+Tests: `test/external-engineer-work.e2e-spec.ts` (describe 4 = the whole path to RAISE_INVOICE + guards), `test/outsourcing.e2e-spec.ts`,
+`test/flow.e2e-spec.ts`; UI `e2e/client-feedback-dec31.spec.ts` (3). Decisions B-166 (superseded), B-167 (basis), B-168..B-171.
+- **Proxy assignment (063):** `job_assignments.external_engineer_id` (FK `br02_external_engineers`, CHECK external => ACCEPTED). The row's
+  `engineer_id` = `assigned_by_id` = the Purchase actor; `br02_guard_external_assignment` (immutable, inserter must be PURCHASE, a live send-out
+  must name that engineer). `br02_job_external_engineer(job)`. `br03_is_current_accepted_engineer` accepts ANY PURCHASE employee while the
+  current accepted assignment is external, so the real BR-03 report / MR and BR-07 issue / consumption / return / repair report triggers are
+  reused unchanged otherwise. Re-created from their latest definitions: `br07_guard_material_issue` / `_consumption` / `_return`
+  (+ `br07_material_returns.external_engineer_id`), `br02_block_work_on_held_job` (issue allowed while OUTSOURCED on an external assignment),
+  `br07_guard_repair_report_version` (external send-out replaces the repair session), `br07_guard_dispatch_release`.
+- **Assign:** `POST /jobs/:id/outsourcing {external_engineer_id, ...}` also inserts the external assignment (ends the internal one; refused
+  while parts are held; job -> ASSIGNED unless OUTSOURCED / ON_HOLD / CLOSED / CANCELLED; audit `BR02_JOB_ASSIGNED_EXTERNAL`). Cancel of a
+  PLANNED send-out ends it. No parts at this step.
+- **Inspection + parts:** `POST /outsourcings/:id/external-inspection {inspection_description, outcome, photos[>=1], parts?}` = BR-03 report
+  version submitted + ACCEPTED in one tx (review ACCEPT by the same user; INSPECTION / REPORT_REVIEW stages done) + optional MR (lines =
+  APPROVED Item Master items via the bridge, inserted PROCESSING = already in Purchase's hands). `POST /outsourcings/:id/external-parts`
+  adds another MR. The MR drives normal sourcing (stock check, RFQ "Send to supplier", offers, customer quote of the customer's request
+  §4zf, Sales send, acceptance, authorise, PO only after acceptance (053 / BR-05 gates unchanged), GRN, reserve).
+- **Issue:** `POST /jobs/:id/material-issues` (unchanged route): holder = the Purchase actor, then the issue is ACKNOWLEDGED at once with the
+  note "Handed over to external engineer <name>". **Repair:** `POST /outsourcings/:id/external-repair` (or `POST /jobs/:id/external-repair`)
+  `{work_performed, root_cause?, parts_replaced_summary?, parts_used[{issue_id, quantity}]}` = BR-07 repair report version SUBMITTED (no
+  SLA) + consumptions posted to the ledger; needs the external inspection first and every reserved part issued. **Return:** `POST
+  /outsourcings/:id/issues/:issueId/return {quantity, return_reason?}` (or `/material-issues/:id/external-return`) = return + verify in one
+  step (ledger ENGINEER_HELD -> MAIN). Audits `BR03_EXTERNAL_INSPECTION_RECORDED`, `BR03_EXTERNAL_MATERIAL_REQUEST_RECORDED`,
+  `BR07_EXTERNAL_REPAIR_RECORDED`, `BR07_EXTERNAL_RETURN_RECORDED` (distinct actions, so engineer-facing alerts never go to the proxy).
+- **Release without test:** `br07_dispatch_releases.handoff_id` nullable + `repair_report_version_id` (CHECK one basis);
+  `br07_external_release_blocker(job)`: external repair result recorded, unit shipped AND received back (B-170). `POST /jobs/:id/dispatch-release`
+  (unchanged route) or `POST /outsourcings/:id/release-for-dispatch`. Then dispatch -> invoice unchanged. Held parts don't block (shown).
+- **Reads:** `GET /outsourcings/:id/work-entries` adds `official` (inspection, MRs + lines, parts_to_issue, issues issued / used / returned /
+  held, repair, dispatch_released_at, `can_*` + `*_blocker` per action). `GET /jobs/:id/repair-status` adds `external_engineer` +
+  `external_release_blocker`; `GET /jobs/:id` `current_assignment.external_engineer_name`; jobs list / MR inbox / job progress show
+  "<name> (external)".
+- **Next step (JOB):** CUSTODY + TEST skipped; RECORD_EXTERNAL_INSPECTION, ADD_EXTERNAL_PARTS, SHIP_TO_VENDOR, ISSUE_PARTS, RECORD_EXTERNAL_REPAIR,
+  RECEIVE_FROM_VENDOR, RETURN_EXTERNAL_PARTS, RELEASE_FOR_DISPATCH (all PURCHASE, href `/p/jobs/<id>/repair-test`); never waits on an internal
+  engineer. Alerts: `ntf_on_063_audit` (Sales info on the external inspection, DISPATCH_RELEASE_DUE); `ntf_task_pending` renamed `_053` and wrapped.
+- UI: `src/pages/purchase/outsourcing/ExternalWork.tsx` (4 steps with drawers, bound to the step keys), Repair & test right panel = external
+  release (no test), assign drawer + send-out copy explain the path.
 
 ## 4e. Working calendar — migration 012, src/modules/calendar
 

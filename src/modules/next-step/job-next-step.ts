@@ -42,6 +42,11 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
     SELECT j.id, j.company_id, j.job_number, j.status, ir.customer_id, cu.customer_name, cu.status AS customer_status, cu.gstin AS customer_gstin, cu.state_code AS customer_state,
            asm.status AS assembly_status, asm.assembly_name,
            ca.id AS asg_id, ca.engineer_id, ca.response, en.full_name AS engineer_name, en.is_active AS engineer_active,
+           ca.external_engineer_id AS ext_id, xe.full_name AS ext_name,
+           (ca.external_engineer_id IS NOT NULL AND EXISTS (SELECT 1 FROM br03_inspection_report_versions v JOIN br03_inspection_reports rr ON rr.id = v.report_id
+              JOIN job_assignments va ON va.id = v.assignment_id
+             WHERE rr.job_id = j.id AND v.version_status = 'ACCEPTED' AND va.external_engineer_id = ca.external_engineer_id)) AS ext_inspected,
+           CASE WHEN ca.external_engineer_id IS NOT NULL THEN br07_external_release_blocker(j.id) END AS ext_release_blocker,
            EXISTS (SELECT 1 FROM br03_custody_acknowledgements k WHERE k.assignment_id = ca.id) AS custody,
            EXISTS (SELECT 1 FROM br03_inspection_sessions s WHERE s.job_id = j.id AND s.assignment_id = ca.id) AS insp_session,
            r.status AS report_status, r.latest_outcome,
@@ -63,6 +68,7 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
       LEFT JOIN assemblies asm ON asm.id = g.assembly_id
       LEFT JOIN job_assignments ca ON ca.job_id = j.id AND ca.is_current
       LEFT JOIN employees en ON en.id = ca.engineer_id
+      LEFT JOIN br02_external_engineers xe ON xe.id = ca.external_engineer_id AND ca.response = 'ACCEPTED'
       LEFT JOIN br03_inspection_reports r ON r.job_id = j.id
      WHERE j.id = $1`, [id])).rows[0];
   if (!j) throw new NotFoundException('Job not found.');
@@ -117,7 +123,9 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
                        OR COALESCE((SELECT sum(b.qty_on_hand) FROM fdn_inventory_balances b JOIN fdn_inventory_locations loc ON loc.id = b.location_id
                                      WHERE b.company_id = fr.company_id AND b.item_id = fr.item_id AND loc.role = 'MAIN_STORE'), 0) < fr.qty)) AS issue_broken,
               (SELECT count(*)::int FROM br07_material_issues i WHERE i.job_id = $1 AND i.posted_at IS NOT NULL AND i.acknowledged_at IS NULL) AS to_ack,
-              (SELECT count(*)::int FROM br07_material_issues i WHERE i.job_id = $1) AS issued) x) AS "issues",
+              (SELECT count(*)::int FROM br07_material_issues i WHERE i.job_id = $1) AS issued,
+              (SELECT count(*)::int FROM br07_material_issues i WHERE i.job_id = $1 AND i.issue_status <> 'PENDING_POST'
+                 AND i.issued_quantity - i.consumed_quantity - i.returned_quantity - i.return_pending_quantity > 0) AS held) x) AS "issues",
       (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT count(*)::int AS n FROM br07_material_returns m WHERE m.job_id = $1 AND m.return_status = 'REQUESTED') x) AS "returns",
       (SELECT COALESCE(json_agg(x), '[]'::json) FROM (SELECT p.id, p.po_number, p.po_status,
               (SELECT g.id FROM br06_grns g WHERE g.po_id = p.id
@@ -183,7 +191,10 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
   const accepted = quote && ['ACCEPTED', 'PARTIAL_ACCEPTANCE'].includes(quote.response ?? '');
   const inspectionAccepted = j.report_status === 'ACCEPTED';
   const engineerId: string | null = j.response === 'ACCEPTED' || j.response === 'PENDING' ? j.engineer_id : null;
-  const eng = j.engineer_name ?? 'the engineer';
+  // 063: an EXTERNAL engineer (no login): Purchase records every step for them; no custody, review, test or handoff
+  const ext = !!j.ext_id;
+  const xname: string = j.ext_name ?? 'the external engineer';
+  const eng = ext ? `${xname} (external engineer)` : j.engineer_name ?? 'the engineer';
   // the authorised allocation's invoice outcome (authorised amount = its allocated_pre_tax, copied by authoriseJob)
   const authTerms = authorised ? terms.find((t) => t.allocation_id === auth[0].order_job_allocation_id) ?? null : null;
   const invoiceRefused = !!authTerms?.invoice_blocker && !waived && !invoice[0];
@@ -193,15 +204,17 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
   });
 
   const steps = stages([
-    { key: 'ASSIGN', label: 'Engineer assigned', done: !!j.asg_id && j.response !== 'DECLINED' },
-    { key: 'CUSTODY', label: 'Custody accepted', done: !!j.custody },
-    { key: 'INSPECTION', label: 'Inspection report', done: ['SUBMITTED', 'ACCEPTED'].includes(j.report_status ?? '') },
-    { key: 'REVIEW', label: 'Report reviewed', done: inspectionAccepted, note: j.latest_outcome ? OUTCOME_LABEL[j.latest_outcome] ?? null : null },
+    { key: 'ASSIGN', label: ext ? 'External engineer assigned' : 'Engineer assigned', done: !!j.asg_id && j.response !== 'DECLINED',
+      note: ext ? xname : null },
+    { key: 'CUSTODY', label: 'Custody accepted', done: !ext && !!j.custody, skipped: ext },
+    { key: 'INSPECTION', label: ext ? 'Inspection (external)' : 'Inspection report',
+      done: ext ? !!j.ext_inspected : ['SUBMITTED', 'ACCEPTED'].includes(j.report_status ?? '') },
+    { key: 'REVIEW', label: 'Report reviewed', done: ext ? !!j.ext_inspected : inspectionAccepted, note: j.latest_outcome ? OUTCOME_LABEL[j.latest_outcome] ?? null : null },
     { key: 'QUOTE', label: 'Quote sent', done: !!quote && ['SENT', 'ACCEPTED'].includes(quote.quote_status), skipped: waived && !quote },
     { key: 'AUTHORISATION', label: 'Customer authorisation', done: authorised, skipped: waived && !authorised },
     { key: 'PARTS', label: 'Parts issued', done: needsParts && issues[0].issued > 0 && issues[0].to_issue === 0, skipped: !needsParts },
-    { key: 'REPAIR', label: 'Repair & report', done: reportSubmitted },
-    { key: 'TEST', label: 'Tested & handed off', done: !!handoff[0] },
+    { key: 'REPAIR', label: ext ? 'Repair result (external)' : 'Repair & report', done: reportSubmitted },
+    { key: 'TEST', label: 'Tested & handed off', done: !!handoff[0], skipped: ext && !handoff[0], note: ext ? 'Not needed for an external engineer\'s job' : null },
     { key: 'RELEASE', label: 'Released for dispatch', done: !!dispatchRel[0] },
     { key: 'DISPATCH', label: 'Dispatched', done: dispatched },
     { key: 'INVOICE', label: 'Invoiced', done: !!inv, skipped: waived, blocked: invoiceRefused,
@@ -220,7 +233,7 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
   }
 
   // ---------------------------------------------------------------- external vendor (052): the unit is away
-  if (j.live_out_id) {
+  if (j.live_out_id && !ext) {
     if (j.live_out_status === 'PLANNED') {
       add({ key: 'SHIP_TO_VENDOR', title: `Send the unit to ${j.live_out_vendor}`, detail: 'Print the job-work challan and record the dispatch.',
         role: 'PURCHASE', label: 'Ship to vendor', href: `/p/outsourced?id=${j.live_out_id}` });
@@ -244,6 +257,25 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
   if (j.response === 'PENDING') {
     add({ key: 'ACK_CUSTODY', title: `${eng}: confirm you have the unit`, detail: 'Acknowledge custody to start the inspection.',
       role: 'ENGINEER', label: 'Acknowledge custody', href: E(), only_employee_id: engineerId });
+    return respond(base, tasks, steps, null);
+  }
+  // 063: the unit goes to the external engineer (they repair offsite); shown alongside their steps until it is shipped
+  const shipToExternal = () => {
+    if (ext && j.live_out_status === 'PLANNED' && !dispatchRel[0]) {
+      add({ key: 'SHIP_TO_VENDOR', title: `Send the unit to ${xname}`, detail: 'Print the job-work challan and record the dispatch: the external engineer repairs offsite.',
+        role: 'PURCHASE', label: 'Ship to engineer', href: `/p/outsourced?id=${j.live_out_id}` });
+    }
+  };
+  if (ext && !j.ext_inspected) {
+    if (j.report_status === 'SUBMITTED') {
+      add({ key: 'REVIEW_INSPECTION', title: 'Review the previous engineer\'s inspection report', detail: 'It was submitted before the job went to the external engineer.',
+        role: 'PURCHASE', label: 'Review report', href: P('inspection') });
+    } else {
+      add({ key: 'RECORD_EXTERNAL_INSPECTION', title: `Record ${xname}'s inspection`,
+        detail: 'Enter what they found, the outcome, a photo and the parts they say are needed. It counts as the job\'s inspection.',
+        role: 'PURCHASE', label: 'Record inspection', href: P('repair-test') });
+    }
+    shipToExternal();
     return respond(base, tasks, steps, null);
   }
   if (!j.report_status || j.report_status === 'DRAFT') {
@@ -270,7 +302,13 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
   // ---------------------------------------------------------------- inspection ACCEPTED: commercial chain
   const commercial: Parameters<typeof task>[1][] = [];
   const quoteLabel = quote ? `${quote.quote_number} revision ${quote.revision_no}` : '';
-  const engineerMustRequest = j.latest_outcome === 'REPAIR_REQUIRED' && (!mr || mr.status === 'DRAFT') && sessions.length === 0;
+  const engineerMustRequest = !ext && j.latest_outcome === 'REPAIR_REQUIRED' && (!mr || mr.status === 'DRAFT') && sessions.length === 0;
+  if (ext && j.latest_outcome === 'REPAIR_REQUIRED' && !mr && !reportSubmitted) {
+    // 063: the external engineer tells Purchase the parts; Purchase enters them (a material request that drives sourcing)
+    commercial.push({ key: 'ADD_EXTERNAL_PARTS', title: `Add the parts ${xname} needs`,
+      detail: 'They become a material request Purchase sources (stock check, RFQ). Skip it if the repair needs no parts.',
+      role: 'PURCHASE', label: 'Add parts needed', href: P('repair-test') });
+  }
   if (engineerMustRequest) {
     // 051 INSPECTION_ACCEPTED: the engineer's next step is the material request (or starting a labour-only repair)
     commercial.push({ key: 'SUBMIT_MR', title: 'Request the parts needed', detail: `${eng} sends the material request to Purchase (or starts the repair if no parts are needed).`,
@@ -433,16 +471,33 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
         fix: 'Purchase authorises the job again, rechecks stock and releases it, then reserves or orders the parts.',
         fix_role: 'PURCHASE', fix_key: 'AUTHORISE_JOB', fix_label: 'Open authorisation', fix_href: P('authorisation') } : null });
   }
-  if (issues[0].to_ack > 0) {
+  if (issues[0].to_ack > 0 && !ext) {
     add({ key: 'ACK_PARTS', title: 'Confirm the parts you received', detail: `${plural(issues[0].to_ack, 'issue')} waiting for ${eng}.`, role: 'ENGINEER',
       label: 'Confirm parts', href: E('/repair/material'), only_employee_id: engineerId });
   }
-  if (returns[0].n > 0) {
+  if (returns[0].n > 0 && !ext) {
     add({ key: 'VERIFY_PART_RETURN', title: `Verify ${plural(returns[0].n, 'part return')} from ${eng}`, role: 'PURCHASE', label: 'Verify return', href: P('repair-test') });
   }
   const partsPending = needsParts && (issues[0].issued === 0 || issues[0].to_issue > 0);
   const lastFailUnreviewed = lastTest?.result === 'FAIL' && fails >= 2 && !lastTest.reviewed;
-  if (!j.live_out_id && !engineerMustRequest) {
+  if (ext) {
+    // 063: Purchase records the external engineer's repair result (= the job's repair report); no in-house test / handoff
+    if (!reportSubmitted) {
+      if (!partsPending) {
+        add({ key: 'RECORD_EXTERNAL_REPAIR', title: `Record ${xname}'s repair result`,
+          detail: needsParts ? 'Enter the work done and the parts they used.' : 'Enter the work done (no parts were requested).',
+          role: 'PURCHASE', label: 'Record repair result', href: P('repair-test') });
+      }
+    } else if (j.live_out_id && j.live_out_status !== 'PLANNED') {
+      add({ key: 'RECEIVE_FROM_VENDOR', title: `Receive the unit back from ${xname}`, detail: 'The repair is recorded: record the return of the unit.',
+        role: 'PURCHASE', label: 'Receive back', href: `/p/outsourced?id=${j.live_out_id}` });
+    }
+    shipToExternal();
+    if (reportSubmitted && issues[0].held > 0) {
+      add({ key: 'RETURN_EXTERNAL_PARTS', title: `Return the parts ${xname} did not use`, detail: `${plural(issues[0].held, 'issued part')} still with them.`,
+        role: 'PURCHASE', label: 'Return to stock', href: P('repair-test') });
+    }
+  } else if (!j.live_out_id && !engineerMustRequest) {
     if (stopped) {
       add({ key: 'START_REPAIR', title: 'Work on this job was stopped', role: 'ENGINEER', label: 'Open job', href: E(),
         blocker: repairStartFix('Purchase decided to STOP work on this job.', id) });
@@ -479,8 +534,10 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
   }
 
   // ---------------------------------------------------------------- dispatch / invoice / payment (051 DISPATCH_RELEASE_DUE ... PAYMENT_TO_COLLECT)
-  if (handoff[0] && !dispatchRel[0]) {
-    add({ key: 'RELEASE_FOR_DISPATCH', title: 'Release the unit for dispatch', detail: 'The engineer handed off the tested unit.', role: 'PURCHASE',
+  const extReleasable = ext && reportSubmitted && !j.ext_release_blocker && j.live_out_status !== 'PLANNED';
+  if ((handoff[0] || extReleasable) && !dispatchRel[0]) {
+    add({ key: 'RELEASE_FOR_DISPATCH', title: 'Release the unit for dispatch',
+      detail: ext ? `${xname}'s repair is recorded and the unit is back: no in-house test is needed.` : 'The engineer handed off the tested unit.', role: 'PURCHASE',
       label: 'Release for dispatch', href: P('repair-test') });
   } else if (dispatchRel[0] && !dispatched) {
     if (batch[0]) {
@@ -532,7 +589,7 @@ export async function jobNextStep(c: PoolClient, id: string, actor: Actor): Prom
     add({ key: 'WAIVE_JOB', title: 'Or close it with no charge', detail: 'Sales can waive the charge on a job that is not invoiced.', role: 'SALES',
       label: 'Close with no charge', href: `/s/quotes/${quote.id}` });
   }
-  if (inspectionAccepted && j.latest_outcome === 'EXTERNAL_REPAIR_REQUIRED' && !j.live_out_id && !j.out_received && !repairDone) {
+  if (!ext && inspectionAccepted && j.latest_outcome === 'EXTERNAL_REPAIR_REQUIRED' && !j.live_out_id && !j.out_received && !repairDone) {
     add({ key: 'SEND_TO_VENDOR', title: 'Send the unit to an external vendor', detail: 'The engineer recommends an external repair.', role: 'PURCHASE',
       label: 'Send to vendor', href: P('repair-test') });
   }

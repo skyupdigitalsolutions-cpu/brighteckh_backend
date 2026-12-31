@@ -1,4 +1,5 @@
-import { IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsArray, IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, ValidateNested } from 'class-validator';
 import { IsNotBlank } from '../../../common/validation/is-not-blank';
 
 // Material issue: the caller names WHICH committed BR-05 reservation to issue.
@@ -37,6 +38,20 @@ export class SubmitRepairReportDto {
   @IsNotBlank() @IsString() work_performed!: string;
   @IsOptional() @IsString() root_cause?: string;
   @IsOptional() @IsString() parts_replaced_summary?: string;
+}
+
+/** 063: one issued part the external engineer used (posted ENGINEER_HELD -> CONSUMED). */
+export class ExternalPartUsedDto {
+  @IsUUID() issue_id!: string;
+  @IsNumber() @IsPositive({ message: 'Quantity used must be more than 0.' }) quantity!: number;
+}
+
+/** 063: Purchase records the external engineer's repair result (the official repair report of an external job). */
+export class ExternalRepairDto {
+  @IsNotBlank() @IsString() work_performed!: string;
+  @IsOptional() @IsString() root_cause?: string;
+  @IsOptional() @IsString() parts_replaced_summary?: string;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ExternalPartUsedDto) parts_used?: ExternalPartUsedDto[];
 }
 
 export class StartTestRunDto {

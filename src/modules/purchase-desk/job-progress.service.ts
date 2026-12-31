@@ -49,10 +49,13 @@ export class JobProgressService {
     const q = (sql: string) => this.pg.query(sql, [jobId]).then((r) => r.rows);
     const [
       assignments, acks, sessions, report, versions, accepts, mrs, quotes, sent, auth, pos, repairSessions, tests,
-      handoff, stops, dispatch, invoice, waiver,
+      handoff, stops, dispatch, invoice, waiver, extRepair,
     ] = await Promise.all([
-      q(`SELECT a.*, e.full_name AS engineer_name, b.full_name AS assigned_by_name
+      // 063: an EXTERNAL assignment shows the external engineer's name (engineer_id is the Purchase user acting for them)
+      q(`SELECT a.*, COALESCE(xe.full_name || ' (external)', e.full_name) AS engineer_name, xe.full_name AS external_engineer_name,
+                b.full_name AS assigned_by_name
            FROM job_assignments a JOIN employees e ON e.id = a.engineer_id JOIN employees b ON b.id = a.assigned_by_id
+           LEFT JOIN br02_external_engineers xe ON xe.id = a.external_engineer_id
           WHERE a.job_id=$1 ORDER BY a.assigned_at, a.id`),
       q(`SELECT assignment_id, acknowledged_at FROM br03_custody_acknowledgements WHERE job_id=$1`),
       q(`SELECT min(started_at) AS first_started FROM br03_inspection_sessions WHERE job_id=$1`),
@@ -89,6 +92,8 @@ export class JobProgressService {
       q(`SELECT i.invoice_number, i.invoice_status, i.issued_at FROM br08_invoice_jobs ij JOIN br08_invoices i ON i.id = ij.invoice_id
           WHERE ij.job_id=$1 AND ij.is_live ORDER BY i.issued_at DESC LIMIT 1`),
       q(`SELECT waived_at FROM br08_job_waivers WHERE job_id=$1 ORDER BY waived_at DESC LIMIT 1`),
+      q(`SELECT min(v.submitted_at) AS at FROM br07_repair_report_versions v JOIN br07_repair_reports r ON r.id = v.report_id
+           JOIN job_assignments a ON a.id = v.assignment_id WHERE r.job_id=$1 AND a.external_engineer_id IS NOT NULL`),
     ]);
 
     const current = assignments.find((a) => a.is_current) ?? null;
@@ -104,6 +109,8 @@ export class JobProgressService {
     const disp = dispatch[0];
     const inv = invoice[0];
     const dispatched = disp?.batch_status === 'DISPATCHED';
+    const external = !!current?.external_engineer_id;   // 063: no custody / test / handoff on an external engineer's job
+    const extRepairAt = extRepair[0]?.at ?? null;
 
     const stages: Stage[] = [
       {
@@ -114,8 +121,9 @@ export class JobProgressService {
       },
       {
         key: 'CUSTODY', label: 'Custody accepted', source: 'br03_custody_acknowledgements',
-        rule: 'done when the CURRENT assignment has a custody acknowledgement; at = acknowledged_at',
-        done: !!ack, at: ack?.acknowledged_at ?? null, detail: current ? `assignment ${current.response}` : null,
+        rule: 'done when the CURRENT assignment has a custody acknowledgement; at = acknowledged_at. An external engineer\'s assignment (063) has no custody step: done at assignment.',
+        done: !!ack || external, at: ack?.acknowledged_at ?? (external ? current.assigned_at : null),
+        detail: external ? 'external engineer: no custody step' : current ? `assignment ${current.response}` : null,
       },
       {
         key: 'INSPECTION', label: 'Inspection', source: 'br03_inspection_sessions, br03_inspection_report_versions',
@@ -155,9 +163,11 @@ export class JobProgressService {
       },
       {
         key: 'REPAIR_TEST', label: 'Repair & test', source: 'br07_repair_sessions, br07_test_runs, br07_technical_handoffs, br07_test_failure_reviews',
-        rule: 'done when a technical handoff exists (after a PASS); at = handed_off_at. Blocked by a STOP failure review.',
-        done: !!handoff[0], at: handoff[0]?.handed_off_at ?? test?.started_at ?? repairSessions[0]?.first_started ?? null,
-        detail: stops[0] ? 'STOP review recorded' : test ? `test cycle ${test.cycle_no} ${test.result ?? 'IN_PROGRESS'}` : null,
+        rule: 'done when a technical handoff exists (after a PASS); at = handed_off_at. Blocked by a STOP failure review. An external engineer\'s job (063): done when their repair result is recorded (no in-house test).',
+        done: !!handoff[0] || (external && !!extRepairAt),
+        at: handoff[0]?.handed_off_at ?? (external ? extRepairAt : null) ?? test?.started_at ?? repairSessions[0]?.first_started ?? null,
+        detail: stops[0] ? 'STOP review recorded' : external && extRepairAt ? 'external repair result recorded (no in-house test)'
+          : test ? `test cycle ${test.cycle_no} ${test.result ?? 'IN_PROGRESS'}` : null,
         stop: !!stops[0],
       },
       {
